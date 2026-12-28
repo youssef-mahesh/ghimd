@@ -352,6 +352,9 @@ pub struct Desktop {
 
     grid: bool,
     tint: u8,
+    /// Whether the caret is in its visible half of the blink, so a change is
+    /// one overlay repaint of the caret and not a repaint of the field.
+    caret_on: bool,
     /// Where the pointer-driven sheen is, in screen pixels. It lags the
     /// pointer: a highlight that snaps reads as a cursor.
     sheen_x: f32,
@@ -393,6 +396,7 @@ impl Desktop {
             notice_until: 0,
             grid: false,
             tint: kit::tokens::color::PANEL_TINT.a,
+            caret_on: true,
             sheen_x,
             sheen_y,
             wall: None,
@@ -861,11 +865,16 @@ impl Desktop {
             damage.add(self.window_frame().content_rect(self.layout.main));
         }
 
-        // The caret blinks, so the bar has to be repainted on the beat.
+        // The caret blinks on the beat, and it is an overlay like the sheen:
+        // the canvas holds the field without it, so the frame it goes out is
+        // restored from the canvas and the frame it comes back is drawn on
+        // top. Either way the damage is the caret's own rectangle, not the
+        // field's.
         if self.field_focused {
             let phase = (self.now % timing::CARET_BLINK_MS) < timing::CARET_BLINK_MS / 2;
-            if phase {
-                damage.add(self.field_rect());
+            if phase != self.caret_on {
+                self.caret_on = phase;
+                damage.add_overlay(self.caret_rect().inset(-1));
             }
         }
 
@@ -922,6 +931,46 @@ impl Desktop {
         bands
     }
 
+    /// Where the command bar's caret sits, which is the whole of what a blink
+    /// damages.
+    fn caret_rect(&self) -> Rect {
+        Field {
+            text: self.field.as_str(),
+            placeholder: "",
+            caret_on: true,
+        }
+        .caret_rect(self.field_rect())
+    }
+
+    /// The caret, drawn over the field on the screen. Only the bar has one:
+    /// the field in the input view is a second view of the same buffer, and it
+    /// is repainted whole whenever that view is on screen.
+    fn paint_caret(&self, screen: &Surface, clip: Rect) {
+        if !self.field_focused {
+            return;
+        }
+        let rect = self.field_rect();
+        if !rect.overlaps(clip) {
+            return;
+        }
+        Field {
+            text: self.field.as_str(),
+            placeholder: "",
+            caret_on: self.caret_on,
+        }
+        .paint_caret(
+            screen,
+            rect,
+            State {
+                hover: if self.hover == Hit::Field { 1.0 } else { 0.0 },
+                press: if self.pressed == Hit::Field { 1.0 } else { 0.0 },
+                focus: self.field_focus.value(self.now),
+                disabled: false,
+            },
+            clip,
+        );
+    }
+
     /// The disc the pointer-driven sheen covers, which is what has to be
     /// repainted when it moves.
     fn sheen_bounds(&self) -> Rect {
@@ -934,6 +983,7 @@ impl Desktop {
     /// glass alive when nothing is touched. Clipped to the panels, so a
     /// highlight only ever appears where there is glass.
     pub fn paint_overlay(&self, screen: &Surface, clip: Rect) {
+        self.paint_caret(screen, clip);
         let bounds = self.sheen_bounds();
         if !bounds.overlaps(clip) {
             return;
@@ -1644,11 +1694,12 @@ impl Desktop {
             focus,
             disabled: false,
         };
-        let caret_on = (self.now % timing::CARET_BLINK_MS) < timing::CARET_BLINK_MS / 2;
+        // No caret here: it blinks, so it is drawn in the overlay pass where a
+        // blink costs its own two pixels rather than this whole field.
         Field {
             text: self.field.as_str(),
             placeholder: "Type a command",
-            caret_on,
+            caret_on: false,
         }
         .paint(screen, field_rect, state, clip);
 

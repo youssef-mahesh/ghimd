@@ -58,14 +58,30 @@ impl<'a> Field<'a> {
             );
         }
 
-        if state.focus > 0.0 && self.caret_on {
-            let caret_x = text_x + text::width(self.text, typography::BODY) + 1;
-            let height = typography::BODY.line_height() - 2;
-            Shape::RoundedRect {
-                rect: Rect::new(caret_x, baseline - typography::BODY.ascent() + 1, 2, height),
-                radius: 1,
-            }
-            .fill(target, color::ACCENT.with_alpha((state.focus * 255.0) as u8), clip);
+        self.paint_caret(target, rect, state, clip);
+    }
+
+    /// Where the caret sits inside `rect`. The caret is the field's furniture,
+    /// but it blinks, and a blink must not repaint the field: the caller can
+    /// take this rectangle and draw the caret as an overlay over it, so the
+    /// beat costs two pixels wide of damage instead of the whole field.
+    pub fn caret_rect(&self, rect: Rect) -> Rect {
+        let baseline = text::baseline_in(rect, typography::BODY);
+        let caret_x = rect.x + space::MD + text::width(self.text, typography::BODY) + 1;
+        let height = typography::BODY.line_height() - 2;
+        Rect::new(caret_x, baseline - typography::BODY.ascent() + 1, 2, height)
+    }
+
+    /// The caret, if it is on and the field has focus. Drawn over the field,
+    /// never into the frame underneath it.
+    pub fn paint_caret(&self, target: &Surface, rect: Rect, state: State, clip: Rect) {
+        if state.focus <= 0.0 || !self.caret_on {
+            return;
         }
+        Shape::RoundedRect {
+            rect: self.caret_rect(rect),
+            radius: 1,
+        }
+        .fill(target, color::ACCENT.with_alpha((state.focus * 255.0) as u8), clip);
     }
 }
