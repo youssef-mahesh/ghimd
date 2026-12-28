@@ -263,6 +263,12 @@ pub struct Glass {
     panel: Rect,
     /// This panel's face, latched when the panel was made.
     face: Face,
+    /// The silhouette the layer was built for, as its parameters. The blit
+    /// needs it because the layer is a rectangle of pixels and the panel is
+    /// not: a pixel outside the rounded corner has no panel to show, and
+    /// copying it would paint whatever the buffer held there.
+    radius: i32,
+    exponent: i32,
     valid: bool,
 }
 
@@ -303,6 +309,8 @@ impl Glass {
             shadow: Shadow::new(buffers.shadow, shadow_width, shadow_height, panel),
             panel,
             face: Face::for_short_side(panel.w.min(panel.h)),
+            radius: 0,
+            exponent: 0,
             valid: false,
         }
     }
@@ -400,6 +408,20 @@ impl Glass {
 
         // 6. The shadow: the silhouette, pushed down, blurred.
         self.shadow.build(shape);
+        match *shape {
+            Shape::Squircle { radius, exponent, .. } => {
+                self.radius = radius;
+                self.exponent = exponent.max(2);
+            }
+            Shape::RoundedRect { radius, .. } => {
+                self.radius = radius;
+                self.exponent = 0;
+            }
+            _ => {
+                self.radius = 0;
+                self.exponent = 0;
+            }
+        }
 
         self.valid = true;
     }
@@ -417,7 +439,59 @@ impl Glass {
         if area.is_empty() {
             return;
         }
-        target.copy_rect(area, &self.layer, area);
+        if self.radius <= 0 {
+            target.copy_rect(area, &self.layer, area);
+            return;
+        }
+        // The layer is a rectangle; the panel is not. Outside the rounded
+        // corner there is no panel, so the destination keeps what it had - the
+        // scene - and the edge pixels are a mix of the two by coverage. A
+        // straight copy there paints the layer's untouched buffer, which is
+        // zero, which is a black wedge through every corner on the screen.
+        let silhouette = if self.exponent > 1 {
+            Shape::Squircle {
+                rect: self.panel,
+                radius: self.radius,
+                exponent: self.exponent,
+            }
+        } else {
+            Shape::RoundedRect {
+                rect: self.panel,
+                radius: self.radius,
+            }
+        };
+        let radius = self.radius;
+        let middle_left = (self.panel.x + radius).min(area.right());
+        let middle_right = (self.panel.right() - radius).max(area.x);
+        for y in area.y..area.bottom() {
+            let band = y < self.panel.y + radius || y >= self.panel.bottom() - radius;
+            if !band {
+                let row = Rect::new(area.x, y, area.w, 1);
+                target.copy_rect(row, &self.layer, row);
+                continue;
+            }
+            for x in area.x..area.right() {
+                let in_corner = x < middle_left || x >= middle_right;
+                if !in_corner {
+                    let color = self.layer.read(x, y);
+                    target.write(x, y, color);
+                    continue;
+                }
+                let coverage = silhouette.coverage(x, y);
+                if coverage == 0 {
+                    // Outside the panel: the destination stands, which is the
+                    // scene showing through the corner.
+                    continue;
+                }
+                let color = self.layer.read(x, y);
+                if coverage >= gfx::shape::SAMPLES {
+                    target.write(x, y, color);
+                } else {
+                    let alpha = (coverage * 255 / gfx::shape::SAMPLES) as u8;
+                    target.blend(x, y, Color::rgba(color.r, color.g, color.b, alpha));
+                }
+            }
+        }
     }
 
     /// Whether the panel's cache is current.
