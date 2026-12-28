@@ -31,10 +31,13 @@ use gfx::shape::{isqrt, Shape};
 use gfx::surface::{Rect, Surface};
 use tokens::tokens::glass as glass_tokens;
 
-/// The light direction the specular sheen comes from: up and to the left, as a
-/// unit vector in 16.16 fixed point.
+/// The light direction the specular sheen comes from, as a unit vector in
+/// 16.16 fixed point: down and to the left, because that is where the scene's
+/// one light sits. The rim has to agree with the room it is in - a rim lit from
+/// the top left over a light at the bottom left is the kind of disagreement
+/// that reads as wrong without anyone being able to say why.
 const LIGHT_X: i64 = -46341; // -0.7071
-const LIGHT_Y: i64 = -46341; // -0.7071
+const LIGHT_Y: i64 = 46341; // 0.7071
 
 /// Reflectance of glass at normal incidence, in 16.16 fixed point: 4%.
 const FRESNEL_NORMAL_INCIDENCE: i64 = 2621;
