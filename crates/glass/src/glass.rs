@@ -489,7 +489,7 @@ impl Glass {
             &self.backdrop,
             &mut self.wide_a,
             gt::DOWNSAMPLE,
-            self.panel,
+            shape,
             REFRACT_PUSH,
         );
         convolve_horizontal(&self.wide_a, &mut self.wide_b, TAPS);
@@ -721,32 +721,40 @@ impl Wide {
 /// Averages `step` x `step` blocks of `source` into `destination`, in linear
 /// light: every sample is converted before it is summed, so the average is an
 /// average of light rather than of encoded bytes.
-/// How far the sample at a world point walks outward: near zero at the centre of
-/// the face, `push` at its edge, with the reference's squared ease between.
-fn refraction_walk(panel: Rect, push: i32, x: i32, y: i32) -> (i32, i32) {
-    let edge = (x - panel.x)
-        .min(y - panel.y)
-        .min(panel.right() - x)
-        .min(panel.bottom() - y);
-    let reach = (panel.w.min(panel.h) / 2).max(1);
-    if edge >= reach {
+/// How far the sample at a world point walks outward, and in which direction.
+///
+/// The direction is the distance field's gradient, the same way the bevel band
+/// finds its normal: a box distance gives four flat pushes toward four edges
+/// and nothing turning at the corners, which is a bevelled frame rather than a
+/// lens. The gradient rotates smoothly around a rounded corner and is exact
+/// along a straight edge.
+///
+/// The amount is `push` at the edge and falls to nothing at `reach` into the
+/// face, with the reference's squared ease.
+fn refraction_walk(shape: &Shape, push: i32, reach: i32, x: i32, y: i32) -> (i32, i32) {
+    const ONE: i64 = 1 << 16;
+    let point_x = (x as i64) << 16;
+    let point_y = (y as i64) << 16;
+    let depth = -shape.distance(point_x, point_y);
+    if depth <= 0 || depth >= (reach as i64) << 16 {
         return (0, 0);
     }
-    let t = (reach - edge.max(0)) as i64;
-    let walk = push as i64 * t * t / (reach as i64 * reach as i64);
-    let (out_x, out_y) = if edge == x - panel.x {
-        (-1, 0)
-    } else if edge == panel.right() - x {
-        (1, 0)
-    } else if edge == y - panel.y {
-        (0, -1)
-    } else {
-        (0, 1)
-    };
-    ((walk * out_x) as i32, (walk * out_y) as i32)
+    let gradient_x =
+        shape.distance(point_x + ONE, point_y) - shape.distance(point_x - ONE, point_y);
+    let gradient_y =
+        shape.distance(point_x, point_y + ONE) - shape.distance(point_x, point_y - ONE);
+    let length = gfx::shape::isqrt(gradient_x * gradient_x + gradient_y * gradient_y).max(1);
+    let towards_edge = ((reach as i64) << 16) - depth;
+    let ease = towards_edge * towards_edge / ((reach as i64) << 16);
+    let walk = push as i64 * ease / (reach as i64);
+    // Both factors are 16.16, so the product is 32.32: divide the unit out to
+    // land back in pixels, which is what the caller adds to a pixel coordinate.
+    let walk_x = gradient_x * walk / (length * ONE);
+    let walk_y = gradient_y * walk / (length * ONE);
+    (walk_x as i32, walk_y as i32)
 }
 
-/// The same reduction, but each tap is read through the bend rather than
+/// The same reduction, but each cell is read through the bend rather than
 /// straight, so what gets blurred is the refracted backdrop.
 ///
 /// This is the order the reference uses and the order the eye expects: the
@@ -759,7 +767,7 @@ fn downsample_linear_refracted(
     source: &Surface,
     destination: &mut Wide,
     step: i32,
-    panel: Rect,
+    shape: &Shape,
     push: i32,
 ) {
     let width = destination.width as i32;
@@ -767,16 +775,22 @@ fn downsample_linear_refracted(
     let origin_x = source.origin_x;
     let origin_y = source.origin_y;
     let samples = (step * step) as i64;
+    let bounds = shape.bounds();
+    let reach = (bounds.w.min(bounds.h) / 2).max(1);
 
     for y in 0..height {
         for x in 0..width {
+            // One walk for the cell, at its centre: the cell is four pixels
+            // across, so the field does not change inside it.
+            let (walk_x, walk_y) =
+                refraction_walk(shape, push, reach, origin_x + x * step + step / 2, origin_y + y * step + step / 2);
             let mut sum = [0i64; 4];
             for dy in 0..step {
                 for dx in 0..step {
-                    let sample_x = origin_x + x * step + dx;
-                    let sample_y = origin_y + y * step + dy;
-                    let (walk_x, walk_y) = refraction_walk(panel, push, sample_x, sample_y);
-                    let color = source.read(sample_x + walk_x, sample_y + walk_y);
+                    let color = source.read(
+                        origin_x + x * step + dx + walk_x,
+                        origin_y + y * step + dy + walk_y,
+                    );
                     sum[0] += gfx::blend::to_linear(color.r) as i64;
                     sum[1] += gfx::blend::to_linear(color.g) as i64;
                     sum[2] += gfx::blend::to_linear(color.b) as i64;
