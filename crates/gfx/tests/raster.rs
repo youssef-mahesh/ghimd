@@ -50,3 +50,41 @@ fn half_alpha_lands_between_the_two_colours() {
     assert_eq!(mixed.r, mixed.g);
     assert_eq!(mixed.g, mixed.b);
 }
+
+/// The span that skips the interior must not change a single pixel: every
+/// pixel the walk visits has to carry exactly the coverage the distance field
+/// gives it, interior included.
+#[test]
+fn walking_a_shape_agrees_with_the_distance_field_everywhere() {
+    let shapes = [
+        Shape::squircle(Rect::new(4, 4, 56, 40), 12),
+        Shape::Pill {
+            rect: Rect::new(4, 20, 56, 24),
+        },
+        Shape::Circle {
+            center_x: 32,
+            center_y: 32,
+            radius: 20,
+        },
+    ];
+    for (index, shape) in shapes.into_iter().enumerate() {
+        let clip = Rect::new(0, 0, 64, 64);
+        let mut visited = vec![[0u32; 64]; 64];
+        shape.walk(clip, |x, y, coverage| {
+            visited[y as usize][x as usize] = coverage;
+        });
+        // The walk paints the shape's own bounds; a pixel outside them can
+        // still have partial coverage from the distance field, and never has.
+        let area = shape.bounds().intersect(clip);
+        for y in 0..64 {
+            for x in 0..64 {
+                let inside = x >= area.x && x < area.right() && y >= area.y && y < area.bottom();
+                let expected = if inside { shape.coverage(x, y) } else { 0 };
+                assert_eq!(
+                    visited[y as usize][x as usize], expected,
+                    "pixel ({x}, {y}) differs for shape {index}"
+                );
+            }
+        }
+    }
+}

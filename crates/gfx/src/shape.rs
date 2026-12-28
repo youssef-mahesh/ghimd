@@ -188,23 +188,19 @@ impl<'a> Shape<'a> {
         if area.is_empty() {
             return;
         }
-        // The interior is the expensive part: a distance field costs about a
-        // thousand cycles a pixel, and a panel is a million pixels of which
-        // almost all are well inside the edge. So the interior is found once,
-        // as a rectangle the shape certainly contains, and painted flat.
-        let core = self.core().intersect(area);
-        let full = if core.is_empty() {
-            0
-        } else {
-            self.coverage(core.x + core.w / 2, core.y + core.h / 2)
-        };
+        // The edge is the expensive part: a distance field costs about a
+        // thousand cycles a pixel, and the pixels that are wholly inside do not
+        // need it at all. So each row is walked in from both ends until the
+        // first pixel that is certainly inside, and the run between those two
+        // points is painted flat. A rectangle would be wrong here: on a pill 40
+        // pixels tall with a radius of 12, the largest rectangle the shape
+        // certainly contains is 12 rows of 40, so a rectangular interior leaves
+        // 70 percent of the shape on the expensive path.
         for y in area.y..area.bottom() {
-            let inside_row = !core.is_empty() && y >= core.y && y < core.bottom();
+            let (solid_start, solid_end) = self.solid_span(y, area.x, area.right()).unwrap_or((0, 0));
             for x in area.x..area.right() {
-                if inside_row && x >= core.x && x < core.right() {
-                    if full > 0 {
-                        visit(x, y, full);
-                    }
+                if x >= solid_start && x < solid_end {
+                    visit(x, y, SAMPLES);
                     continue;
                 }
                 let coverage = self.coverage(x, y);
@@ -212,6 +208,38 @@ impl<'a> Shape<'a> {
                     visit(x, y, coverage);
                 }
             }
+        }
+    }
+
+    /// The run of pixels in row `y` that are wholly inside the shape, found by
+    /// walking in from both ends of the row. `None` when the shape makes no
+    /// such promise: a path can leave a hole in the middle of a row, so paths
+    /// keep the per-pixel walk across the whole row.
+    fn solid_span(&self, y: i32, left: i32, right: i32) -> Option<(i32, i32)> {
+        if matches!(*self, Shape::Path(_) | Shape::Polyline(_)) {
+            return None;
+        }
+        let center_y = ((y as i64) << 16) + ONE / 2;
+        let mut start = left;
+        while start < right {
+            let center_x = ((start as i64) << 16) + ONE / 2;
+            if self.distance(center_x, center_y) <= -ONE {
+                break;
+            }
+            start += 1;
+        }
+        let mut end = right;
+        while end > start {
+            let center_x = (((end - 1) as i64) << 16) + ONE / 2;
+            if self.distance(center_x, center_y) <= -ONE {
+                break;
+            }
+            end -= 1;
+        }
+        if end > start {
+            Some((start, end))
+        } else {
+            None
         }
     }
 
