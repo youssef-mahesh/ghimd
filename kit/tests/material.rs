@@ -25,6 +25,17 @@ fn budget() -> Budget {
     Budget { last_two_ms: [7, 7] }
 }
 
+fn ask_as(
+    role: Role,
+    request: Request,
+    rect: Rect,
+    state: State,
+    budget: Budget,
+    world: &Surroundings,
+) -> (Realisation, Reason) {
+    resolve(request, role, rect, state, budget, world)
+}
+
 fn ask(
     request: Request,
     rect: Rect,
@@ -199,4 +210,31 @@ fn a_raised_fill_answers_the_pointer() {
     );
     assert!(matches!(realisation, Realisation::RaisedFill { .. }));
     assert_eq!(reason, Reason::AsRequested);
+}
+
+#[test]
+fn a_window_over_a_panel_is_above_the_stack_not_inside_it() {
+    // A window has its own opaque canvas, so the reason that makes a panel a
+    // fill inside another panel makes a window a surface above the stack. Same
+    // reason, different role, different realisation - and the role is the only
+    // thing that tells them apart.
+    let taken = [panel(200, 150)];
+    let (window, reason) = ask_as(
+        Role::Window,
+        Request::Glass,
+        panel(100, 100),
+        State::Resting,
+        budget(),
+        &surroundings(&taken),
+    );
+    assert!(matches!(window, Realisation::SurfaceAbove { .. }));
+    assert_eq!(reason, Reason::GlassOnGlass);
+    let (fill, _) = ask(
+        Request::Glass,
+        panel(100, 100),
+        State::Resting,
+        budget(),
+        &surroundings(&taken),
+    );
+    assert!(matches!(fill, Realisation::RaisedFill { .. }));
 }

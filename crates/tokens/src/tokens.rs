@@ -38,6 +38,18 @@ pub mod color {
     pub const RAISED: Color = Color::rgba(0xff, 0xff, 0xff, 0x0a);
     pub const RAISED_HOVER: Color = Color::rgba(0xff, 0xff, 0xff, 0x12);
     pub const RAISED_PRESSED: Color = Color::rgba(0xff, 0xff, 0xff, 0x1c);
+    /// The face a window paints, before its elevation. A window's canvas is
+    /// opaque and it is the same material as a panel, so this is the panel
+    /// band's own value: sRGB 29, which is where the face puts a panel over
+    /// this backdrop. It is not a tint and it is not translucent.
+    pub const WINDOW_FACE: Color = Color::rgb(0x1d, 0x1d, 0x1d);
+    /// The step a window takes above the stack it sits on. One, because the
+    /// blend is in linear light: white at alpha 1 over sRGB 29 mixes to sRGB
+    /// 34, which is five steps of elevation from a single step of alpha. Alpha
+    /// 15 - the obvious-looking value - reads 75, a card rather than a window.
+    /// The shadow and the hairline are what separate a window; this only stops
+    /// it from being exactly the panel band.
+    pub const SURFACE_ABOVE: Color = Color::rgba(0xff, 0xff, 0xff, 0x01);
 
     /// One-pixel separators. There is one edge per surface; a line inside a
     /// panel only ever separates two different things.
@@ -157,7 +169,7 @@ pub mod glass {
 
     /// Row of Pascal's triangle used as the blur kernel; sigma is
     /// `sqrt(order / 4)` at the downsampled scale.
-    pub const BLUR_ORDER: usize = 20;
+    pub const BLUR_ORDER: usize = 16;
     /// The backdrop is reduced by this factor before blurring.
     pub const DOWNSAMPLE: i32 = 4;
     /// Pixels of backdrop kept around a panel for the bevel to refract.

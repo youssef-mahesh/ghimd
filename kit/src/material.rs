@@ -65,6 +65,12 @@ pub enum Realisation {
     HairlineStroke { colour: Color },
     /// An opaque face, for when there is nothing to see through.
     SolidFill { colour: Color },
+    /// A surface that stands above the stack rather than inside it: a window.
+    /// A window has its own canvas and nothing behind it can composite
+    /// through, so it is never a raised fill - a raised fill sits below the
+    /// panel it is raised within, and a window over one would read as a hole
+    /// in it.
+    SurfaceAbove { colour: Color },
     /// Nothing is drawn.
     Nothing,
 }
@@ -158,31 +164,16 @@ pub fn resolve(
     // Geometry: glass on glass, then too small.
     for panel in surroundings.panels {
         if !rect.intersect(*panel).is_empty() {
-            return (
-                Realisation::RaisedFill {
-                    colour: raised_for(state),
-                },
-                Reason::GlassOnGlass,
-            );
+            return (degraded(role, state), Reason::GlassOnGlass);
         }
     }
     if rect.w.min(rect.h) < MIN_GLASS_SIDE {
-        return (
-            Realisation::RaisedFill {
-                colour: raised_for(state),
-            },
-            Reason::TooSmall,
-        );
+        return (degraded(role, state), Reason::TooSmall);
     }
 
     // Count.
     if surroundings.glass_count >= MAX_GLASS {
-        return (
-            Realisation::RaisedFill {
-                colour: raised_for(state),
-            },
-            Reason::OverCount,
-        );
+        return (degraded(role, state), Reason::OverCount);
     }
 
     // Budget: the last two frames both over the target.
@@ -192,12 +183,7 @@ pub fn resolve(
 
     // Three or more identical surfaces in a column stop being glass.
     if surroundings.repetitive_in_column >= REPETITIVE_LIMIT {
-        return (
-            Realisation::RaisedFill {
-                colour: raised_for(state),
-            },
-            Reason::RepetitiveContent,
-        );
+        return (degraded(role, state), Reason::RepetitiveContent);
     }
 
     (Realisation::GlassPanel, Reason::AsRequested)
@@ -231,6 +217,20 @@ fn fill_for(request: Request, state: State) -> Realisation {
         // Glass is handled above; this arm is what a new request kind hits
         // before anybody has decided what it should look like.
         Request::Glass | Request::GlassQuiet | Request::None => Realisation::Nothing,
+    }
+}
+
+/// What a surface becomes when it cannot be glass. A window is above the stack
+/// and a panel's fill is inside one, so the same reason lands differently
+/// depending on the role - which is why the role is an argument.
+fn degraded(role: Role, state: State) -> Realisation {
+    match role {
+        Role::Window => Realisation::SurfaceAbove {
+            colour: color::SURFACE_ABOVE,
+        },
+        _ => Realisation::RaisedFill {
+            colour: raised_for(state),
+        },
     }
 }
 
