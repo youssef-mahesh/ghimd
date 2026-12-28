@@ -73,7 +73,7 @@ pub enum Realisation {
     /// `lift` is the elevation as a percentage of the surface's own face: 138
     /// is a plane standing 38 percent above what it covers. An integer because
     /// a realisation is compared, and a float is not comparable.
-    SurfaceAbove { lift: u16 },
+    SurfaceAbove { lift: u16, whiten: u16 },
     /// Nothing is drawn.
     Nothing,
 }
@@ -230,6 +230,7 @@ fn degraded(role: Role, state: State) -> Realisation {
     match role {
         Role::Window => Realisation::SurfaceAbove {
             lift: color::SURFACE_ABOVE_LIFT,
+            whiten: color::SURFACE_ABOVE_WHITEN,
         },
         _ => Realisation::RaisedFill {
             colour: raised_for(state),

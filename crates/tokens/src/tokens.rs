@@ -58,9 +58,16 @@ pub mod color {
     /// further it lifts the more of the hue it spends - measured, an additive
     /// lift took 71,41,34 to 98,81,79, which is a warm surface turned mauve.
     ///
-    /// 1.38 puts the red channel 27 levels above the panel's face, which is the
-    /// order of the shadow the window casts.
-    pub const SURFACE_ABOVE_LIFT: u16 = 138;
+    /// 1.19 puts the red channel about twenty levels above the panel's face -
+    /// measured 76 against 56 - with the shadow left at forty-odd below: the
+    /// ratio is what says a surface floats, not either number on its own.
+    pub const SURFACE_ABOVE_LIFT: u16 = 119;
+    /// How far a lifted surface mixes toward its own white point, in percent.
+    /// Light landing on a translucent surface carries the white of the scene,
+    /// so a bright lift is slightly desaturated: the face then reads as lit
+    /// rather than as painted, and it stops being a saturated slab of the
+    /// colour behind it.
+    pub const SURFACE_ABOVE_WHITEN: u16 = 18;
 
     /// One-pixel separators. There is one edge per surface; a line inside a
     /// panel only ever separates two different things.

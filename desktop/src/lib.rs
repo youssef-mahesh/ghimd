@@ -47,6 +47,7 @@ pub fn paint_window(
     behind: &Surface,
     at: (i32, i32),
     elevation: f32,
+    whiten: f32,
     light: (f32, f32),
 ) {
     let clip = surface.bounds();
@@ -83,7 +84,19 @@ pub fn paint_window(
         // light on the same surface keeps the hue, and a warm face stays warm
         // as it rises.
         let lift = |v: u8| ((v as f32 * elevation).min(255.0)) as u8;
-        let lifted = Color::rgba(lift(derived.r), lift(derived.g), lift(derived.b), 255);
+        let (raised_r, raised_g, raised_b) = (lift(derived.r), lift(derived.g), lift(derived.b));
+        // Light landing on a translucent surface carries the white of the scene
+        // with it, so a lifted face mixes a little toward its own white point.
+        // Without this the face is a saturated slab of the colour behind it;
+        // with it, it reads as lit.
+        let white = raised_r.max(raised_g).max(raised_b) as f32;
+        let whiten_px = |v: u8| (v as f32 + (white - v as f32) * whiten).min(255.0) as u8;
+        let lifted = Color::rgba(
+            whiten_px(raised_r),
+            whiten_px(raised_g),
+            whiten_px(raised_b),
+            255,
+        );
         // The rim is a ramp over the first three pixels inside the edge, and
         // its strength is a function of how far inside the pixel is and
         // nothing else. So the straight runs and the arcs are the same
