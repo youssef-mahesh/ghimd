@@ -298,7 +298,7 @@ pub fn paint_dusk(target: &Surface, area: Rect) {
                 + (noise5(nx) - 0.5) * 0.055;
             ridge_index += 1;
         }
-        let sun_x = sq((nx - 0.30) / 0.26);
+        let sun_x = sq((nx - 0.26) / 0.24);
         let radius_x = sq((nx - 0.5) / 0.82);
 
         for y in area.y..area.bottom() {
@@ -316,12 +316,12 @@ pub fn paint_dusk(target: &Surface, area: Rect) {
             // The sun, low and left of centre. Past four sigmas the lobe is
             // below a thousandth of a level, so the exponential is skipped
             // rather than evaluated and found to be nothing.
-            let offset = sun_x + sq((ny - 0.60) / 0.20);
+            let offset = sun_x + sq((ny - 0.74) / 0.18);
             if offset < 16.0 {
                 let sun = f_exp(-offset);
-                r += sun * 150.0;
-                g += sun * 92.0;
-                b += sun * 40.0;
+                r += sun * 140.0;
+                g += sun * 86.0;
+                b += sun * 38.0;
             }
 
             // The ridges, far to near: everything below the crest is the

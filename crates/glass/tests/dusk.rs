@@ -67,7 +67,7 @@ fn the_dusk_lands_on_the_numbers_it_was_drawn_to() {
     }
 
     println!("mean {mean:.1} peak {peak:.1} local {low:.1} to {high:.1}");
-    assert!((mean - 24.7).abs() < 3.0, "mean {mean}");
-    assert!((peak - 124.7).abs() < 8.0, "peak {peak}");
+    assert!((mean - 19.7).abs() < 3.0, "mean {mean}");
+    assert!((peak - 74.0).abs() < 8.0, "peak {peak}");
     assert!(high - low > 8.0, "local range {} to {low} to {high}", high - low);
 }
