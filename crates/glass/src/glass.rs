@@ -42,6 +42,22 @@ const fn binomial_kernel(order: usize) -> [i64; 33] {
 
 const KERNEL: [i64; 33] = binomial_kernel(gt::BLUR_ORDER);
 const TAPS: usize = gt::BLUR_ORDER + 1;
+/// The frost cloud: a second, wider blur of the already-blurred backdrop,
+/// blended over it at half strength with a directional rule rather than with
+/// alpha.
+///
+/// A single narrow blur leaves the scene's edges intact - the dune crests read
+/// sharp through the rail - which is what clear glass looks like, not what
+/// frosted glass does. The reference's iOS 27 material is a base blur with an
+/// 8 pt cloud over it at 0.5, blended `Darken 0.90` in a dark appearance: where
+/// the cloud is darker than the base it takes 90 percent of the difference,
+/// and where it is lighter it leaves the base alone. That directional blend is
+/// what makes a cloud deepen a dark backdrop instead of greying everything.
+const CLOUD_ORDER: usize = 26;
+const CLOUD_KERNEL: [i64; 33] = binomial_kernel(CLOUD_ORDER);
+const CLOUD_TAPS: usize = CLOUD_ORDER + 1;
+const CLOUD_WEIGHT: i64 = 9;
+const CLOUD_WEIGHT_OF: i64 = 10;
 /// The silhouette's blur, as a Gaussian of sigma 4.9 mask pixels - 19.6 screen
 /// pixels, which is Apple's window shadow measured out of a capture.
 ///
@@ -492,8 +508,12 @@ impl Glass {
             shape,
             REFRACT_PUSH,
         );
-        convolve_horizontal(&self.wide_a, &mut self.wide_b, TAPS);
-        convolve_vertical(&self.wide_b, &mut self.wide_a, TAPS);
+        convolve_horizontal(&self.wide_a, &mut self.wide_b, TAPS, &KERNEL);
+        convolve_vertical(&self.wide_b, &mut self.wide_a, TAPS, &KERNEL);
+        // The frost cloud, over the base: a wider blur of what is already
+        // blurred, folded in as it is written, so it needs no third buffer.
+        convolve_horizontal(&self.wide_a, &mut self.wide_b, CLOUD_TAPS, &CLOUD_KERNEL);
+        convolve_vertical_frost(&self.wide_b, &mut self.wide_a, CLOUD_TAPS, &CLOUD_KERNEL);
         to_srgb(&self.wide_a, &self.blur);
 
         // 3. The interior: the blurred backdrop, tinted, under the panel's
@@ -845,7 +865,7 @@ fn downsample_linear(source: &Surface, destination: &mut Wide, step: i32) {
 }
 
 /// One separable Gaussian pass over a wide surface, left to right.
-fn convolve_horizontal(source: &Wide, destination: &mut Wide, taps: usize) {
+fn convolve_horizontal(source: &Wide, destination: &mut Wide, taps: usize, kernel: &[i64]) {
     let width = source.width as i32;
     let height = source.height as i32;
     let half = taps as i32 / 2;
@@ -856,7 +876,7 @@ fn convolve_horizontal(source: &Wide, destination: &mut Wide, taps: usize) {
             let mut sum = [0i64; 4];
             for tap in 0..taps as i32 {
                 let color = source.read(x + tap - half, y);
-                let weight = KERNEL[tap as usize];
+                let weight = kernel[tap as usize];
                 for channel in 0..4 {
                     sum[channel] += color[channel] * weight;
                 }
@@ -876,7 +896,7 @@ fn convolve_horizontal(source: &Wide, destination: &mut Wide, taps: usize) {
 }
 
 /// One separable Gaussian pass over a wide surface, top to bottom.
-fn convolve_vertical(source: &Wide, destination: &mut Wide, taps: usize) {
+fn convolve_vertical(source: &Wide, destination: &mut Wide, taps: usize, kernel: &[i64]) {
     let width = source.width as i32;
     let height = source.height as i32;
     let half = taps as i32 / 2;
@@ -887,7 +907,7 @@ fn convolve_vertical(source: &Wide, destination: &mut Wide, taps: usize) {
             let mut sum = [0i64; 4];
             for tap in 0..taps as i32 {
                 let color = source.read(x, y + tap - half);
-                let weight = KERNEL[tap as usize];
+                let weight = kernel[tap as usize];
                 for channel in 0..4 {
                     sum[channel] += color[channel] * weight;
                 }
@@ -902,6 +922,42 @@ fn convolve_vertical(source: &Wide, destination: &mut Wide, taps: usize) {
                     sum[3] / normaliser,
                 ],
             );
+        }
+    }
+}
+
+/// The vertical half of the frost cloud, folded into the base as it lands.
+///
+/// `destination` already holds the base blur, and is written with the base and
+/// the cloud combined: in a dark appearance the cloud may only darken, and it
+/// takes 90 percent of however much darker it is. Reading the source and
+/// writing the destination are different buffers, so the base is still there to
+/// blend with.
+fn convolve_vertical_frost(source: &Wide, destination: &mut Wide, taps: usize, kernel: &[i64]) {
+    let width = source.width as i32;
+    let height = source.height as i32;
+    let half = taps as i32 / 2;
+    let normaliser = 1i64 << (taps - 1);
+
+    for y in 0..height {
+        for x in 0..width {
+            let mut sum = [0i64; 4];
+            for tap in 0..taps as i32 {
+                let color = source.read(x, y + tap - half);
+                let weight = kernel[tap as usize];
+                for channel in 0..4 {
+                    sum[channel] += color[channel] * weight;
+                }
+            }
+            let base = destination.read(x, y);
+            let mut blended = [0i64; 4];
+            for channel in 0..4 {
+                let cloud = sum[channel] / normaliser;
+                let darker = if cloud < base[channel] { cloud } else { base[channel] };
+                blended[channel] =
+                    base[channel] + (darker - base[channel]) * CLOUD_WEIGHT / CLOUD_WEIGHT_OF;
+            }
+            destination.write(x, y, blended);
         }
     }
 }
