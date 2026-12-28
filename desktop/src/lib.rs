@@ -179,6 +179,9 @@ pub struct FrameStats {
     pub memory_free: u64,
     pub memory_used: u64,
     pub memory_reserved: u64,
+    /// Timer interrupts taken since boot: a stalled timer is a number that
+    /// stops moving.
+    pub ticks: u64,
     history: [f32; 48],
     history_len: usize,
     history_head: usize,
@@ -199,6 +202,7 @@ impl FrameStats {
             memory_free: 0,
             memory_used: 0,
             memory_reserved: 0,
+            ticks: 0,
             history: [0.0; 48],
             history_len: 0,
             history_head: 0,
@@ -1281,11 +1285,15 @@ impl Desktop {
             fps.push_str("-- fps");
         }
 
-        let rows: [(&str, &str); 5] = [
+        let mut ticks = Buf::new();
+        ticks.push_u64(self.stats.ticks);
+
+        let rows: [(&str, &str); 6] = [
             ("interval", interval.as_str()),
             ("regions", damaged.as_str()),
             ("area", area.as_str()),
             ("frames", frames.as_str()),
+            ("ticks", ticks.as_str()),
             ("rate", fps.as_str()),
         ];
         for (label, value) in rows {
