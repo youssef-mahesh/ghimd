@@ -273,13 +273,41 @@ impl<'a> Shape<'a> {
     }
 
     /// Fills the shape, clipped to `clip`.
+    ///
+    /// The interior of a row arrives at the surface as one run, because it is
+    /// flat and a run costs a loop that knows its colour instead of a loop that
+    /// asks each pixel how much of it is covered. Only the edge is walked pixel
+    /// by pixel, which is the only place the answer differs.
     pub fn fill(&self, target: &Surface, color: Color, clip: Rect) {
         if color.a == 0 {
             return;
         }
-        self.walk(clip, |x, y, coverage| {
+        let area = self.bounds().intersect(clip);
+        if area.is_empty() {
+            return;
+        }
+        for y in area.y..area.bottom() {
+            let (from, to) = self
+                .solid_span(y, area.x, area.right())
+                .unwrap_or((area.x, area.x));
+            if to > from {
+                target.fill_span(y, from, to, color);
+            }
+            for x in area.x..from {
+                self.paint_edge(target, x, y, color);
+            }
+            for x in to..area.right() {
+                self.paint_edge(target, x, y, color);
+            }
+        }
+    }
+
+    /// One pixel of the edge, where the coverage has to be asked for.
+    fn paint_edge(&self, target: &Surface, x: i32, y: i32, color: Color) {
+        let coverage = self.coverage(x, y);
+        if coverage > 0 {
             target.blend(x, y, color.scaled_alpha(coverage, SAMPLES));
-        });
+        }
     }
 
     /// Fills the shape with a caller-supplied paint, which gets the coverage

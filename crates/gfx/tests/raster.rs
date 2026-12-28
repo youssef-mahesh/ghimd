@@ -88,3 +88,41 @@ fn walking_a_shape_agrees_with_the_distance_field_everywhere() {
         }
     }
 }
+
+/// The run the fill hands to the surface must paint exactly what a pixel-by-
+/// pixel blend against the distance field would have painted.
+#[test]
+fn filling_a_shape_matches_the_distance_field_pixel_for_pixel() {
+    let shapes = [
+        Shape::squircle(Rect::new(4, 4, 56, 40), 12),
+        Shape::Pill {
+            rect: Rect::new(4, 20, 56, 24),
+        },
+        Shape::Circle {
+            center_x: 32,
+            center_y: 32,
+            radius: 20,
+        },
+    ];
+    for (index, shape) in shapes.into_iter().enumerate() {
+        let mut filled = Vec::new();
+        let fast = surface(&mut filled);
+        let mut reference = Vec::new();
+        let slow = surface(&mut reference);
+        let color = Color::rgba(200, 210, 220, 90);
+        let clip = Rect::new(0, 0, 64, 64);
+        shape.fill(&fast, color, clip);
+        // The fill paints inside the shape's own bounds; the coverage field
+        // reaches a little past them, and never has.
+        let area = shape.bounds().intersect(clip);
+        for y in area.y..area.bottom() {
+            for x in area.x..area.right() {
+                let coverage = shape.coverage(x, y);
+                if coverage > 0 {
+                    slow.blend(x, y, color.scaled_alpha(coverage, gfx::shape::SAMPLES));
+                }
+            }
+        }
+        assert_eq!(filled, reference, "shape {index} filled differently");
+    }
+}

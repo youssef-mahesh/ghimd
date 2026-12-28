@@ -12,6 +12,11 @@ pub trait Draw {
     fn blend(&self, x: i32, y: i32, color: Color);
     /// A rectangle filled with `color`, blended if it is translucent.
     fn fill_rect(&self, rect: Rect, color: Color);
+    /// One row of `color` from `from` to `to`, exclusive, clipped to the
+    /// surface. This is the unit a shape's interior arrives in: it is flat, so
+    /// it is handed over as a run rather than as pixels, and the encoded colour
+    /// is worked out once instead of once per pixel.
+    fn fill_span(&self, y: i32, from: i32, to: i32, color: Color);
 }
 
 impl Draw for Surface {
@@ -50,4 +55,26 @@ impl Draw for Surface {
         }
     }
 
+    fn fill_span(&self, y: i32, from: i32, to: i32, color: Color) {
+        if color.a == 0 || y < 0 || y >= self.height as i32 {
+            return;
+        }
+        let start = from.max(0);
+        let end = to.min(self.width as i32);
+        if end <= start {
+            return;
+        }
+        if color.a == 255 {
+            let pixel = self.format.encode(color);
+            for x in start..end {
+                // SAFETY: the row is inside the surface and the columns are
+                // clipped to its width above.
+                unsafe { self.pointer_at(x, y).write_volatile(pixel) };
+            }
+        } else {
+            for x in start..end {
+                self.blend(x, y, color);
+            }
+        }
+    }
 }
