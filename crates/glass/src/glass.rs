@@ -518,7 +518,6 @@ impl Glass {
             &mut self.wide_a,
             gt::DOWNSAMPLE,
             shape,
-            REFRACT_PUSH,
         );
         convolve_horizontal(&self.wide_a, &mut self.wide_b, TAPS, &KERNEL);
         convolve_vertical(&self.wide_b, &mut self.wide_a, TAPS, &KERNEL);
@@ -763,12 +762,12 @@ impl Wide {
 ///
 /// The amount is `push` at the edge and falls to nothing at `reach` into the
 /// face, with the reference's squared ease.
-fn refraction_walk(shape: &Shape, push: i32, reach: i32, x: i32, y: i32) -> (i32, i32) {
+fn refraction_walk(shape: &Shape, push: i32, band: i32, x: i32, y: i32) -> (i32, i32) {
     const ONE: i64 = 1 << 16;
     let point_x = (x as i64) << 16;
     let point_y = (y as i64) << 16;
     let depth = -shape.distance(point_x, point_y);
-    if depth <= 0 || depth >= (reach as i64) << 16 {
+    if depth <= 0 || depth >= (band as i64) << 16 {
         return (0, 0);
     }
     let gradient_x =
@@ -776,9 +775,9 @@ fn refraction_walk(shape: &Shape, push: i32, reach: i32, x: i32, y: i32) -> (i32
     let gradient_y =
         shape.distance(point_x, point_y + ONE) - shape.distance(point_x, point_y - ONE);
     let length = gfx::shape::isqrt(gradient_x * gradient_x + gradient_y * gradient_y).max(1);
-    let towards_edge = ((reach as i64) << 16) - depth;
-    let ease = towards_edge * towards_edge / ((reach as i64) << 16);
-    let walk = push as i64 * ease / (reach as i64);
+    let towards_edge = ((band as i64) << 16) - depth;
+    let ease = towards_edge * towards_edge / ((band as i64) << 16);
+    let walk = push as i64 * ease / (band as i64);
     // Both factors are 16.16, so the product is 32.32: divide the unit out to
     // land back in pixels, which is what the caller adds to a pixel coordinate.
     let walk_x = gradient_x * walk / (length * ONE);
@@ -800,7 +799,6 @@ fn downsample_linear_refracted(
     destination: &mut Wide,
     step: i32,
     shape: &Shape,
-    push: i32,
 ) {
     let width = destination.width as i32;
     let height = destination.height as i32;
@@ -808,14 +806,21 @@ fn downsample_linear_refracted(
     let origin_y = source.origin_y;
     let samples = (step * step) as i64;
     let bounds = shape.bounds();
-    let reach = (bounds.w.min(bounds.h) / 2).max(1);
+    // The survey's ios27 geometry: a band of `min(0.25 h, 20)` pt with a
+    // displacement of `min(0.50 h, 60)` pt at the rim, falling to nothing at
+    // the band's inner end. It is the reference implementation's measured
+    // shape, not Apple's - Apple's own profile could not be measured out of the
+    // capture we have - and it replaces a quadratic over half the surface that
+    // was ten times too weak at the rim and seventeen times too wide.
+    let band = (bounds.h / 4).min(20).max(1);
+    let push = (bounds.h / 2).min(60);
 
     for y in 0..height {
         for x in 0..width {
             // One walk for the cell, at its centre: the cell is four pixels
             // across, so the field does not change inside it.
             let (walk_x, walk_y) =
-                refraction_walk(shape, push, reach, origin_x + x * step + step / 2, origin_y + y * step + step / 2);
+                refraction_walk(shape, push, band, origin_x + x * step + step / 2, origin_y + y * step + step / 2);
             let mut sum = [0i64; 4];
             for dy in 0..step {
                 for dx in 0..step {

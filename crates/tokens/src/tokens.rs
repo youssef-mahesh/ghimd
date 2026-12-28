@@ -220,13 +220,19 @@ pub mod glass {
     /// samples beyond the edge - a lens bends light from outside it - so the
     /// margin has to reach as far as the shift does, plus one pixel for the
     /// bilinear pair.
-    pub const MARGIN: i32 = 22;
+        /// How far outside a panel the backdrop is kept, in pixels.
+    ///
+    /// It has to cover the bevel's own reach: the bend samples up to
+    /// `BEVEL_SHIFT` outside the edge, and a margin shorter than that turns the
+    /// outer band into the edge pixel repeated, which is a smear and not a
+    /// lens. 22 was enough for a shift of 20; the survey's shape shifts 60.
+    pub const MARGIN: i32 = 72;
     /// The bevel band, in pixels.
-    pub const BEVEL_WIDTH: i32 = 16;
+    pub const BEVEL_WIDTH: i32 = 20;
     /// How far the rim displaces the backdrop at its outermost pixel.
-    pub const BEVEL_SHIFT: i32 = 20;
+    pub const BEVEL_SHIFT: i32 = 60;
     /// Index of refraction times 100.
-    pub const IOR: i32 = 150;
+    pub const IOR: i32 = 124;
     /// Rim highlight, at grazing incidence.
     pub const RIM: Color = Color::rgba(0xff, 0xff, 0xff, 0x52);
 }
