@@ -32,8 +32,12 @@ impl<'a> ListRow<'a> {
 
     pub fn paint(&self, target: &Surface, rect: Rect, state: State, clip: Rect) {
         let shape = Shape::squircle(rect, radius::SM);
+        // Selection is a lightness step across the row, not a filled rectangle:
+        // no rounded box, no rim, no accent. The row is the same surface it was,
+        // one step lighter, which is what "this one" looks like without drawing
+        // a second surface inside the first.
         if self.selected {
-            shape.fill(target, color::ACCENT_FAINT, clip);
+            target.fill_rect(rect, color::RAISED);
         }
         if state.hover > 0.0 || state.press > 0.0 {
             shape.fill(target, surface_color(state), clip);

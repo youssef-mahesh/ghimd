@@ -223,21 +223,25 @@ pub mod glass {
 /// The shadow: a light from above, and how far it falls.
 pub mod shadow {
     /// Downwards offset of the silhouette, in pixels.
-    pub const OFFSET_Y: i32 = 14;
+    pub const OFFSET_Y: i32 = 18;
     /// Blur order of the silhouette's Gaussian.
-    pub const BLUR_ORDER: usize = 14;
+    /// A wide, shallow blur. The shadow reads as elevation through how slowly
+    /// it falls off, not through how dark it is: a tight, dark shadow lands
+    /// darker than the surface it falls on in one pixel, which is a stain
+    /// rather than a shadow.
+    pub const BLUR_ORDER: usize = 26;
     /// Pixels of falloff kept around the silhouette.
     /// Pixels of falloff kept around the silhouette. Kept under the gutter,
     /// because a shadow that spreads wider than the gap between two surfaces
     /// fills that gap and the strip between them stops being the scene.
-    pub const SPREAD: i32 = 12;
+    pub const SPREAD: i32 = 40;
     /// Opacity of the darkest part.
     /// Opacity of the darkest part. Full opacity cost the backplate its detail
     /// under the panels - measured, the block detail went 2.07 to 0.85 - and a
     /// shadow that flattens the scene it falls on is not a shadow. The detail
     /// wins; the shadow reads 9 levels rather than 42, and the window still
     /// floats because its face stands 20 above the panel.
-    pub const ALPHA: u8 = 0x8c;
+    pub const ALPHA: u8 = 0x22;
 }
 
 /// The layout: the four zones, on the spacing scale.
