@@ -34,18 +34,6 @@ const WINDOW_CORNER: i32 = 26;
 /// it starts, and how many levels it has lost at the very edge.
 const FACE_FALLOFF: i32 = 34;
 const FACE_FALLOFF_DEPTH: u8 = 14;
-/// How much of the surface's own light the lit side gains at full strength,
-/// per 280 pixels of short side. A smaller surface has less rim to carry the
-/// edge, so it gains more per pixel; a larger one gains less. Anchored at the
-/// window this was measured on, so its own rim does not move when the size
-/// does.
-const RIM_GAIN_AT_280: f32 = 0.45;
-/// How far the unlit side sits below the fill at full strength. A pane in a lit
-/// room has an edge on its shadow side too - darker, and a touch more
-/// saturated, because light that passes through glass and bends leaves the
-/// shadow edge carrying the colour. Without it the boundary dissolves into
-/// whatever the surface sits on and it stops reading as an object.
-const RIM_SHADE: f32 = 0.12;
 
 pub fn paint_window(
     surface: &Surface,
@@ -101,8 +89,12 @@ pub fn paint_window(
             .max(0);
         if edge < FACE_FALLOFF {
             let t = (FACE_FALLOFF - edge) as u32;
-            let amount = (t * t * FACE_FALLOFF_DEPTH as u32
-                / (FACE_FALLOFF as u32 * FACE_FALLOFF as u32)) as u8;
+            // The rim's own pixels are not fallen off, for the same reason the
+            // panels' are not: the rim lifts the face, and a face already down
+            // fourteen levels has nothing to lift.
+            let enter = (edge - gfx::shape::Shape::RIM_WIDTH as i32 + 1).max(0) as u32;
+            let amount = (t * t * FACE_FALLOFF_DEPTH as u32 * enter.min(4)
+                / (FACE_FALLOFF as u32 * FACE_FALLOFF as u32 * 4)) as u8;
             // A darkening of the colour, not a reduction of its alpha: this
             // pixel is opaque, and the alpha below is overwritten with the
             // lift's own. The first version scaled the alpha and did nothing at
@@ -133,8 +125,7 @@ pub fn paint_window(
     // The rim is the panels' rim: the same function, the same ramp, the same
     // colour rule, multiplied by the same coverage. A window and a panel differ
     // in elevation and size and in nothing else.
-    let short_side = card.w.min(card.h).max(1) as f32;
-    let gain = (RIM_GAIN_AT_280 * 280.0 / short_side).clamp(0.5, 2.2);
+
     // The bevel band, from the sharp backdrop at full resolution with its
     // margin: the same call, the same width, the same outward displacement and
     // the same falloff the panels use. A window and a panel are the same object
@@ -149,7 +140,7 @@ pub fn paint_window(
             clip,
         );
     }
-    shape.rim(surface, light, gain, clip);
+    shape.rim(surface, light, clip);
     let inset = layout::PANEL_PADDING;
     // Secondary text is a function of the face, not a constant. A fixed grey
     // chosen against a dark face was measured at 2.19 to 1 against the lifted
@@ -2178,13 +2169,26 @@ impl Desktop {
     /// The direction from a panel's centre to the scene's light, in
     /// thousandths. The rim uses it, so moving the light in the scene moves
     /// every rim with it and nobody edits a number.
-    pub fn light_direction(&self, index: usize) -> (i32, i32) {
-        let panel = self.layout.panels()[index];
+    pub fn light_direction(&self, _index: usize) -> (i32, i32) {
+        let (x, y) = self.scene_light();
+        ((x * 1000.0) as i32, (y * 1000.0) as i32)
+    }
+
+    /// The one light axis: the direction from the middle of the screen toward
+    /// the scene's light, with its longer component at one.
+    ///
+    /// One axis for every surface. The direction used to be taken from each
+    /// panel's own centre, so the rail - which sits to the left of the light -
+    /// had its left edge on the shadow side, and the right panel, further
+    /// away, had an edge several times as bright. A room has one light; every
+    /// surface in it is lit from the same direction.
+    pub fn scene_light(&self) -> (f32, f32) {
+        let screen = self.layout.screen;
         let scene = self.theme.scene;
-        let dx = (scene.light_x - (panel.x + panel.w / 2)) as i64;
-        let dy = (scene.light_y - (panel.y + panel.h / 2)) as i64;
-        let longest = dx.abs().max(dy.abs()).max(1);
-        ((dx * 1000 / longest) as i32, (dy * 1000 / longest) as i32)
+        let dx = (scene.light_x - (screen.x + screen.w / 2)) as f32;
+        let dy = (scene.light_y - (screen.y + screen.h / 2)) as f32;
+        let longest = dx.abs().max(dy.abs()).max(1.0);
+        (dx / longest, dy / longest)
     }
 
     pub fn scene(&self) -> Scene {

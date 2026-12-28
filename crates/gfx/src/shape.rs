@@ -365,9 +365,19 @@ impl<'a> Shape<'a> {
     /// How far the rim stands above the bevel on the lit side, and below it on
     /// How far inside the edge the rim reaches, in pixels, and how far it moves
     /// the surface's own value at full strength on each side.
+    ///
+    /// Levels, not a percentage. A percentage of the surface's own value is a
+    /// different edge on every surface: the window's face is bright, so a
+    /// percentage of it is a rim you can follow with your eye, and a panel's
+    /// face is dark, so the same percentage is nothing at all - which is why
+    /// the panels had no rim while the window had one. Seventeen levels on
+    /// every face is the same edge whatever the face is worth.
     pub const RIM_WIDTH: i64 = 3;
-    pub const RIM_GAIN: f32 = 1.3;
-    pub const RIM_SHADE: f32 = 0.26;
+    /// How far inside the edge the rim reads the face it belongs to: past the
+    /// bevel band, where the surface has settled to its own value.
+    pub const RIM_FACE_DEPTH: i64 = 40;
+    pub const RIM_LIFT: f32 = 21.0;
+    pub const RIM_SHADE: f32 = 9.0;
 
     /// The rim: a ramp over the first [`Shape::RIM_WIDTH`] pixels of the signed
     /// distance, coloured from the surface's own pixel and the light at that
@@ -384,7 +394,7 @@ impl<'a> Shape<'a> {
     /// faces the light, below the fill where it faces away. A rim is an edge
     /// catching light, not a line drawn on an edge, so on a warm surface it is
     /// warm.
-    pub fn rim(&self, target: &Surface, light: (f32, f32), gain: f32, clip: Rect) {
+    pub fn rim(&self, target: &Surface, light: (f32, f32), clip: Rect) {
         let area = self.bounds().intersect(clip);
         if area.is_empty() {
             return;
@@ -410,23 +420,39 @@ impl<'a> Shape<'a> {
                 let gy = center(x, y + 1) - center(x, y - 1);
                 let length = isqrt(gx * gx + gy * gy).max(1);
                 let (nx, ny) = (gx as f32 / length as f32, gy as f32 / length as f32);
-                let lambert = nx * light.0 + ny * light.1;
-                let base = target.read(x, y);
-                let scaled = |v: u8, weight: f32| {
-                    let value = if lambert > 0.0 {
-                        v as f32 * (1.0 + gain * ramp * lambert)
-                    } else {
-                        v as f32 * (1.0 - Shape::RIM_SHADE * weight * ramp * -lambert)
-                    };
-                    value.clamp(0.0, 255.0) as u8
+                // The light is a direction, and its longer component is one:
+                // an edge square to the light takes the full amount, an edge
+                // across it a fraction. Normalising by that component is what
+                // makes the left edge of every surface equally lit instead of
+                // each surface lit by how far its own centre happens to sit
+                // from the light.
+                let longest = light.0.abs().max(light.1.abs()).max(1e-3);
+                let lambert = (nx * light.0 + ny * light.1) / longest;
+                // The rim takes the face's own colour, read from where the
+                // face has settled - a little way in, past the bevel band -
+                // and not from the pixel the rim sits on. That pixel is the
+                // bevel's, and the bevel's value at the very edge is the
+                // backdrop refracted: dark, and different on every surface.
+                // Lifting that is why a percentage gain gave the window a rim
+                // and the panels none, and why the window's own rim moved when
+                // its bevel did.
+                let depth = Shape::RIM_FACE_DEPTH as f32;
+                let fx = (x as f32 - nx * depth) as i32;
+                let fy = (y as f32 - ny * depth) as i32;
+                let face = target.read(fx, fy);
+                let face_max = face.r.max(face.g).max(face.b) as f32;
+                // A fixed number of levels, on the face's colour: the whole
+                // colour is scaled so its brightest channel moves by that many
+                // levels, which keeps the hue and makes the edge the same
+                // strength on a dark face as on a bright one.
+                let level = if lambert > 0.0 {
+                    Shape::RIM_LIFT * ramp * lambert
+                } else {
+                    -Shape::RIM_SHADE * ramp * -lambert
                 };
-                let weight = if lambert > 0.0 { 0.0 } else { 1.0 };
-                let rimmed = Color::rgba(
-                    scaled(base.r, weight * 0.7),
-                    scaled(base.g, weight),
-                    scaled(base.b, weight * 1.15),
-                    base.a,
-                );
+                let scale = ((face_max + level) / face_max.max(1.0)).max(0.0);
+                let scaled = |v: u8| (v as f32 * scale).clamp(0.0, 255.0) as u8;
+                let rimmed = Color::rgba(scaled(face.r), scaled(face.g), scaled(face.b), face.a);
                 let alpha = (coverage * 255 / SAMPLES) as u8;
                 target.blend(x, y, Color::rgba(rimmed.r, rimmed.g, rimmed.b, alpha));
             }

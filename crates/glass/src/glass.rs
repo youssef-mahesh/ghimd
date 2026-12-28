@@ -372,8 +372,15 @@ impl Glass {
                 .max(0);
             if edge < FACE_FALLOFF {
                 let t = (FACE_FALLOFF - edge) as u32;
-                let amount = (t * t * FACE_FALLOFF_DEPTH as u32
-                    / (FACE_FALLOFF as u32 * FACE_FALLOFF as u32)) as u8;
+                // The rim's own pixels are not fallen off. The rim brightens
+                // the face, and a face already darkened by its border has
+                // nothing left to brighten: a percentage of a value that is
+                // already fourteen levels down is what made every panel's edge
+                // a dark line. The falloff comes in over the few pixels inside
+                // the rim so the join is a ramp and not a step.
+                let enter = (edge - Shape::RIM_WIDTH as i32 + 1).max(0) as u32;
+                let amount = (t * t * FACE_FALLOFF_DEPTH as u32 * enter.min(4)
+                    / (FACE_FALLOFF as u32 * FACE_FALLOFF as u32 * 4)) as u8;
                 color = color.scaled_alpha(255 - amount as u32, 255);
             }
             layer.blend(x, y, color.scaled_alpha(coverage, gfx::shape::SAMPLES));
@@ -395,14 +402,12 @@ impl Glass {
         // staircase. The window's rim is the same expression, so a panel's
         // corner and a window's corner are drawn by one rule.
         //
-        // The gain follows the surface's size, anchored at 280 pixels: a small
-        // surface has less rim to carry its edge and needs more per pixel.
-        let short_side = self.panel.w.min(self.panel.h).max(1) as f32;
-        let gain = (Shape::RIM_GAIN * 280.0 / short_side).clamp(0.5, 2.2);
+        // The amount does not follow the surface's size or its brightness:
+        // it is a fixed number of levels on the face, so the rail's edge and
+        // the window's edge are the same edge.
         shape.rim(
             layer,
             (light.0 as f32 / 1000.0, light.1 as f32 / 1000.0),
-            gain,
             layer.bounds(),
         );
 
