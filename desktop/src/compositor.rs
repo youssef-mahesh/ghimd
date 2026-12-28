@@ -340,16 +340,20 @@ impl Compositor {
         // desktop is slot zero and takes the same road as any other window: it
         // composes into its own canvas, and what is different about it is that
         // its canvas is the size of the screen.
-        for slot in 0..self.count {
-            // Taken out of the list before the body runs: the body calls back
-            // into `self` for the cursor, which cannot happen while a window is
-            // borrowed out of the same list.
-            let (rect, canvas) = match self.windows[slot].as_ref() {
-                Some(window) => (window.rect, window.canvas.view()),
-                None => continue,
-            };
-            for region in damage.regions(bounds) {
-                let area = region.intersect(rect).intersect(bounds);
+        for region in damage.regions(bounds) {
+            let whole = region.intersect(bounds);
+            if whole.is_empty() {
+                continue;
+            }
+            for slot in 0..self.count {
+                // Taken out of the list before the body runs: the body calls
+                // back into `self` for the cursor, which cannot happen while a
+                // window is borrowed out of the same list.
+                let (rect, canvas) = match self.windows[slot].as_ref() {
+                    Some(window) => (window.rect, window.canvas.view()),
+                    None => continue,
+                };
+                let area = whole.intersect(rect);
                 if area.is_empty() {
                     continue;
                 }
@@ -363,30 +367,48 @@ impl Compositor {
                     }
                     content(&view, area);
                 }
-                screen.copy_rect(area, &canvas, area);
-                if slot == 0 {
-                    // The overlay and the cursor are drawn on the screen, never
-                    // into the canvas: the canvas is the frame without them,
-                    // which is what makes an overlay-only repaint possible. If
-                    // they went into the canvas, a region repainted from it
-                    // would keep the old highlight.
-                    overlay(screen, area);
-                    self.draw_cursor(screen, area);
-                }
+                // Two rectangles, said out loud: the window's canvas is read
+                // from its own (0, 0) and written where the window sits on the
+                // screen. The desktop needs no translation because its canvas
+                // and the screen share an origin, which is exactly why this
+                // only showed up when a second window existed.
+                let source = Rect::new(area.x - rect.x, area.y - rect.y, area.w, area.h);
+                screen.copy_rect(area, &canvas, source);
             }
+            // The overlay and the cursor go on last, over every window: they
+            // are drawn on the screen and never into a canvas, which is what
+            // makes an overlay-only repaint possible, and the cursor is above
+            // the whole stack rather than above the desktop.
+            overlay(screen, whole);
+            self.draw_cursor(screen, whole);
         }
         // Then the regions where only the layer above moved: the same cached
         // pixels, no content paint. The pixels come from the root's canvas,
         // which is where the frame under the overlay was composed.
         let canvas = self.desktop_canvas();
         for index in 0..damage.overlay_count {
-            let area = damage.overlay[index].intersect(bounds);
-            if area.is_empty() {
+            let whole = damage.overlay[index].intersect(bounds);
+            if whole.is_empty() {
                 continue;
             }
-            screen.copy_rect(area, &canvas, area);
-            overlay(screen, area);
-            self.draw_cursor(screen, area);
+            screen.copy_rect(whole, &canvas, whole);
+            // The windows above the desktop are put back over it: a region
+            // whose only damage is the overlay still has to show the window
+            // that covers it, or the desktop reappears underneath.
+            for slot in 1..self.count {
+                let (rect, window_canvas) = match self.windows[slot].as_ref() {
+                    Some(window) => (window.rect, window.canvas.view()),
+                    None => continue,
+                };
+                let area = whole.intersect(rect);
+                if area.is_empty() {
+                    continue;
+                }
+                let source = Rect::new(area.x - rect.x, area.y - rect.y, area.w, area.h);
+                screen.copy_rect(area, &window_canvas, source);
+            }
+            overlay(screen, whole);
+            self.draw_cursor(screen, whole);
         }
         damage.clear();
     }
@@ -397,20 +419,30 @@ impl Compositor {
     /// scale it, write it out. Nothing is composed again, and the canvas is
     /// left alone, so a fade cannot decay the frame it is fading in.
     pub fn fade_to(&self, screen: &Surface) {
-        let bounds = screen.bounds();
         let level = self.entry as u32;
-        for y in bounds.y..bounds.bottom() {
-            for x in bounds.x..bounds.right() {
-                let color = self.desktop_canvas().read(x, y);
-                screen.write(
-                    x,
-                    y,
-                    Color::rgb(
-                        (color.r as u32 * level / 255) as u8,
-                        (color.g as u32 * level / 255) as u8,
-                        (color.b as u32 * level / 255) as u8,
-                    ),
-                );
+        // Every window, in the same order the frame is composed in, so a fade
+        // cannot show the desktop through the window that sits on top of it.
+        for slot in 0..self.count {
+            let (rect, canvas) = match self.windows[slot].as_ref() {
+                Some(window) => (window.rect, window.canvas.view()),
+                None => continue,
+            };
+            let bounds = rect.intersect(screen.bounds());
+            for y in bounds.y..bounds.bottom() {
+                for x in bounds.x..bounds.right() {
+                    // The canvas is read in its own coordinates; the window's
+                    // position is the destination's, not the source's.
+                    let color = canvas.read(x - rect.x, y - rect.y);
+                    screen.write(
+                        x,
+                        y,
+                        Color::rgb(
+                            (color.r as u32 * level / 255) as u8,
+                            (color.g as u32 * level / 255) as u8,
+                            (color.b as u32 * level / 255) as u8,
+                        ),
+                    );
+                }
             }
         }
     }

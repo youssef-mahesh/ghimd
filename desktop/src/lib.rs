@@ -19,6 +19,41 @@
 
 pub mod compositor;
 
+/// What the second window shows: a card, and a line of text on it.
+///
+/// Painted in the canvas's own coordinates, origin at the window's top-left.
+/// That is the whole point of a window owning a canvas: nothing in here knows
+/// or cares where the window sits on the screen, and moving it costs nothing
+/// but a different rectangle in the compositor.
+pub fn paint_window(surface: &Surface) {
+    let bounds = surface.bounds();
+    let paper = Color::rgb(0x2b, 0x2b, 0x2b);
+    for y in bounds.y..bounds.bottom() {
+        for x in bounds.x..bounds.right() {
+            surface.write(x, y, paper);
+        }
+    }
+    let inset = space::LG;
+    text::draw(
+        surface,
+        bounds.x + inset,
+        bounds.y + inset + typography::HEADING.ascent(),
+        "Ghimd",
+        typography::HEADING,
+        color::TEXT_PRIMARY,
+        bounds,
+    );
+    text::draw(
+        surface,
+        bounds.x + inset,
+        bounds.y + inset + typography::HEADING.line_height() + space::XS + typography::CAPTION.ascent(),
+        "a window, drawn into its own canvas",
+        typography::CAPTION,
+        color::TEXT_TERTIARY,
+        bounds,
+    );
+}
+
 use kit::Draw;
 use kit::text::FaceOf;
 use kit::blend::Blend;
