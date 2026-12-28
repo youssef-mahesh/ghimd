@@ -27,6 +27,13 @@ pub mod compositor;
 /// but a different rectangle in the compositor.
 /// How far inside the edge the rim reaches, in pixels.
 const RIM_WIDTH: i64 = 3;
+/// The one corner in the system: the window's radius, which every other
+/// surface takes. One material, one shape.
+const WINDOW_CORNER: i32 = 26;
+/// The face's falloff toward its own edges, shared by every surface: how far in
+/// it starts, and how many levels it has lost at the very edge.
+const FACE_FALLOFF: i32 = 34;
+const FACE_FALLOFF_DEPTH: u8 = 14;
 /// How much of the surface's own light the lit side gains at full strength,
 /// per 280 pixels of short side. A smaller surface has less rim to carry the
 /// edge, so it gains more per pixel; a larger one gains less. Anchored at the
@@ -79,7 +86,21 @@ pub fn paint_window(
             ((top * (256 - fy) + bottom * fy) >> 16) as u8
         };
         let sample = Color::rgba(mix(a.r, b.r, c.r, d.r), mix(a.g, b.g, c.g, d.g), mix(a.b, b.b, c.b, d.b), 255);
-        let derived = face.apply(sample);
+        let mut derived = face.apply(sample);
+        // The same falloff a panel's face has: a pane's light path lengthens at
+        // its border, so its face is not one value across it. A window without
+        // this was a sheet of one colour laid on a panel that is not.
+        let edge = (x - card.x)
+            .min(y - card.y)
+            .min(card.right() - x)
+            .min(card.bottom() - y)
+            .max(0);
+        if edge < FACE_FALLOFF {
+            let t = (FACE_FALLOFF - edge) as u32;
+            let amount = (t * t * FACE_FALLOFF_DEPTH as u32
+                / (FACE_FALLOFF as u32 * FACE_FALLOFF as u32)) as u8;
+            derived = derived.scaled_alpha(255 - amount as u32, 255);
+        }
         // Elevation multiplies rather than painting white over the face: more
         // light on the same surface keeps the hue, and a warm face stays warm
         // as it rises.
@@ -97,61 +118,14 @@ pub fn paint_window(
             whiten_px(raised_b),
             255,
         );
-        // The rim is a ramp over the first three pixels inside the edge, and
-        // its strength is a function of how far inside the pixel is and
-        // nothing else. So the straight runs and the arcs are the same
-        // expression, a corner cannot break, and there is no outline to walk -
-        // which is what the walk produced: a stroke on the straights, a dimmer
-        // arc at the corner, and a stub where the two met.
-        //
-        // Its colour is the surface's own, brightened by the light: a rim is
-        // the edge catching light, not a line drawn on the edge, so on a warm
-        // surface it is warm.
-        let center = |px: i32, py: i32| {
-            shape.distance(((px as i64) << 16) + 32768, ((py as i64) << 16) + 32768)
-        };
-        let inside = -center(x, y);
-        let mut lit = lifted;
-        if inside >= 0 && inside < RIM_WIDTH * 65536 {
-            let depth = inside as f32 / 65536.0;
-            let ramp = (1.0 - depth / RIM_WIDTH as f32).clamp(0.0, 1.0);
-            let short_side = card.w.min(card.h).max(1) as f32;
-            let gain = (RIM_GAIN_AT_280 * 280.0 / short_side).clamp(0.5, 2.2);
-            // The outward normal is the distance field's gradient: the field is
-            // negative inside and grows outward, so its gradient points out.
-            let gx = center(x + 1, y) - center(x - 1, y);
-            let gy = center(x, y + 1) - center(x, y - 1);
-            let length = gfx::shape::isqrt(gx * gx + gy * gy).max(1);
-            let (nx, ny) = (gx as f32 / length as f32, gy as f32 / length as f32);
-            let lambert = nx * light.0 + ny * light.1;
-            // Multiplied by the shape's own coverage, the same value the fill
-            // is multiplied by: on an arc every pixel is partial, and a rim at
-            // full strength on a partial pixel is a hard square of colour -
-            // which is the staircase a walk along the outline leaves behind.
-            let cover = coverage as f32 / shape_mod::SAMPLES as f32;
-            let strength = ramp * lambert.max(0.0) * cover;
-            if strength > 0.0 {
-                let lift = 1.0 + gain * strength;
-                let channel = |v: u8| (v as f32 * lift).min(255.0) as u8;
-                lit = Color::rgba(channel(lifted.r), channel(lifted.g), channel(lifted.b), 255);
-            } else {
-                // The shadow side: below the fill, and more so in green and
-                // blue than in red, which is what keeps the hue rather than
-                // draining it to grey.
-                let shade = ramp * (-lambert).max(0.0) * cover;
-                let channel = |v: u8, weight: f32| {
-                    (v as f32 * (1.0 - RIM_SHADE * weight * shade)).max(0.0) as u8
-                };
-                lit = Color::rgba(
-                    channel(lifted.r, 0.7),
-                    channel(lifted.g, 1.0),
-                    channel(lifted.b, 1.15),
-                    255,
-                );
-            }
-        }
-        surface.blend(x, y, lit.scaled_alpha(coverage, shape_mod::SAMPLES));
+        surface.blend(x, y, lifted.scaled_alpha(coverage, shape_mod::SAMPLES));
     });
+    // The rim is the panels' rim: the same function, the same ramp, the same
+    // colour rule, multiplied by the same coverage. A window and a panel differ
+    // in elevation and size and in nothing else.
+    let short_side = card.w.min(card.h).max(1) as f32;
+    let gain = (RIM_GAIN_AT_280 * 280.0 / short_side).clamp(0.5, 2.2);
+    shape.rim(surface, light, gain, clip);
     let inset = layout::PANEL_PADDING;
     // Secondary text is a function of the face, not a constant. A fixed grey
     // chosen against a dark face was measured at 2.19 to 1 against the lifted
@@ -647,13 +621,14 @@ impl Desktop {
     // and hit-testing can never disagree about where something is.
     // -----------------------------------------------------------------------
 
+    /// One material means one corner. A panel takes the window's own shape and
+    /// the window's own radius, capped at half the short side so the bar does
+    /// not become a pill; a panel that looked squarer than the window it sits
+    /// under is the reason this exists.
     pub fn panel_shape(&self, panel: usize) -> Shape<'static> {
         let rect = self.layout.panels()[panel];
-        match panel {
-            RAIL_PANEL | BAR_PANEL => Shape::squircle(rect, radius::XL),
-            MAIN_PANEL => Shape::squircle(rect, radius::XL),
-            _ => Shape::squircle(rect, radius::XL),
-        }
+        let radius = WINDOW_CORNER.min(rect.w.min(rect.h) / 2);
+        Shape::RoundedRect { rect, radius }
     }
 
     pub fn panel_tint(&self, panel: usize) -> Color {
