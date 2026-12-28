@@ -484,6 +484,98 @@ impl Compositor {
     }
 
     /// What is behind the panels: the surface the glass blurs and refracts.
+    /// The window's backdrop: the composited frame under `rect`, downsampled by
+    /// four and blurred, written into `out` (which must be a quarter of the
+    /// rect). Taken from the screen after the desktop has been composited and
+    /// before the window is drawn, so what a window shows through its glass is
+    /// the scene, the panels, their shadows and their rims - not the wallpaper
+    /// underneath the panels.
+    ///
+    /// The downsample and the radius are the same two the panels use, and the
+    /// radius is in **output** pixels: run this radius on the small grid and
+    /// the window comes out four times softer than the panel beside it, which
+    /// reads as fog rather than as glass.
+    pub fn window_backdrop(&self, screen: &Surface, rect: Rect, out: &Surface) {
+        const DOWN: i32 = 4;
+        const RADIUS: i32 = 2;
+        let small_w = out.width as i32;
+        let small_h = out.height as i32;
+        if small_w == 0 || small_h == 0 {
+            return;
+        }
+        let mut column = [0u32; 256];
+        // Down: a box average of each four by four, so the blur starts from
+        // what the eye sees rather than from one sample in sixteen.
+        for sy in 0..small_h {
+            for sx in 0..small_w {
+                let (mut r, mut g, mut b) = (0u32, 0u32, 0u32);
+                for dy in 0..DOWN {
+                    for dx in 0..DOWN {
+                        let c = screen.read(rect.x + sx * DOWN + dx, rect.y + sy * DOWN + dy);
+                        r += c.r as u32;
+                        g += c.g as u32;
+                        b += c.b as u32;
+                    }
+                }
+                let n = (DOWN * DOWN) as u32;
+                out.write(
+                    sx,
+                    sy,
+                    Color::rgba((r / n) as u8, (g / n) as u8, (b / n) as u8, 255),
+                );
+            }
+        }
+        // Blur: three box passes, which is a gaussian to the eye and needs one
+        // row buffer rather than a second surface.
+        let pack = |r: u32, g: u32, b: u32| (r << 16) | (g << 8) | b;
+        for _ in 0..3 {
+            for sy in 0..small_h {
+                for sx in 0..small_w {
+                    let (mut r, mut g, mut b, mut n) = (0u32, 0u32, 0u32, 0u32);
+                    for k in -RADIUS..=RADIUS {
+                        let x = (sx + k).clamp(0, small_w - 1);
+                        let c = out.read(x, sy);
+                        r += c.r as u32;
+                        g += c.g as u32;
+                        b += c.b as u32;
+                        n += 1;
+                    }
+                    column[sx as usize] = pack(r / n, g / n, b / n);
+                }
+                for sx in 0..small_w {
+                    let v = column[sx as usize];
+                    out.write(
+                        sx,
+                        sy,
+                        Color::rgba((v >> 16) as u8, (v >> 8) as u8, v as u8, 255),
+                    );
+                }
+            }
+            for sx in 0..small_w {
+                for sy in 0..small_h {
+                    let (mut r, mut g, mut b, mut n) = (0u32, 0u32, 0u32, 0u32);
+                    for k in -RADIUS..=RADIUS {
+                        let y = (sy + k).clamp(0, small_h - 1);
+                        let c = out.read(sx, y);
+                        r += c.r as u32;
+                        g += c.g as u32;
+                        b += c.b as u32;
+                        n += 1;
+                    }
+                    column[sy as usize] = pack(r / n, g / n, b / n);
+                }
+                for sy in 0..small_h {
+                    let v = column[sy as usize];
+                    out.write(
+                        sx,
+                        sy,
+                        Color::rgba((v >> 16) as u8, (v >> 8) as u8, v as u8, 255),
+                    );
+                }
+            }
+        }
+    }
+
     pub fn backdrop(&self) -> &Surface {
         &self.backplate
     }

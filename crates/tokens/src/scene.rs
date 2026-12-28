@@ -196,6 +196,8 @@ impl Scene {
         cool_radius: 380,
         cool: Color::rgba(0x5a, 0x76, 0xb4, 0x20),
         mist_cell: 96,
-        grain: 10,
+        // Halved from 10: in the twenty-pixel gaps between panels the grain
+        // read as static rather than as film.
+        grain: 5,
     };
 }

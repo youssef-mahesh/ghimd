@@ -41,8 +41,27 @@ pub fn paint_window(
     // fixed value is a card laid on a picture; a window whose face moves with
     // the scene is a pane of something.
     let face = Face::for_short_side(card.w.min(card.h));
+    // `behind` may be the size of the card or smaller - the window's backdrop
+    // is kept at a quarter scale and blurred - so the sample is bilinear in the
+    // backdrop's own pixels. A surface the size of the card lands on whole
+    // pixels and this costs nothing there.
+    let bw = behind.width.max(1) as i32;
+    let bh = behind.height.max(1) as i32;
     shape.fill_with(clip, |x, y, coverage| {
-        let sample = behind.read(at.0 + x - card.x, at.1 + y - card.y);
+        let u = (x - card.x - at.0) * bw * 256 / card.w.max(1);
+        let v = (y - card.y - at.1) * bh * 256 / card.h.max(1);
+        let (x0, fx) = ((u >> 8).clamp(0, bw - 1), (u & 255) as u32);
+        let (y0, fy) = ((v >> 8).clamp(0, bh - 1), (v & 255) as u32);
+        let x1 = (x0 + 1).min(bw - 1);
+        let y1 = (y0 + 1).min(bh - 1);
+        let at_px = |px: i32, py: i32| behind.read(behind.origin_x + px, behind.origin_y + py);
+        let (a, b, c, d) = (at_px(x0, y0), at_px(x1, y0), at_px(x0, y1), at_px(x1, y1));
+        let mix = |p: u8, q: u8, r: u8, s: u8| -> u8 {
+            let top = p as u32 * (256 - fx) + q as u32 * fx;
+            let bottom = r as u32 * (256 - fx) + s as u32 * fx;
+            ((top * (256 - fy) + bottom * fy) >> 16) as u8
+        };
+        let sample = Color::rgba(mix(a.r, b.r, c.r, d.r), mix(a.g, b.g, c.g, d.g), mix(a.b, b.b, c.b, d.b), 255);
         let derived = face.apply(sample);
         let lifted = lift.over(derived);
         surface.blend(x, y, lifted.scaled_alpha(coverage, shape_mod::SAMPLES));
