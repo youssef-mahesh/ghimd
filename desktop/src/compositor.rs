@@ -16,7 +16,7 @@
 
 use glass::backdrop::Backdrop;
 use gfx::blend::Color;
-use glass::glass::Glass;
+use glass::glass::{Glass, Shadow};
 use gfx::shape::{self, Shape};
 use abi::surface::{Rect, Surface};
 use tokens::tokens::{color, stroke};
@@ -237,6 +237,12 @@ pub struct Window {
     /// room for a shadow carries a larger canvas and puts its origin outside
     /// its own rect.
     pub origin: (i32, i32),
+    /// The shadow this window casts on whatever is under it. A window that
+    /// separates itself from the surface below by brightness alone is a
+    /// brighter rectangle; the shadow is what makes it a sheet. The desktop is
+    /// the bottom of the stack and casts nothing, because there is nothing
+    /// under it.
+    pub shadow: Option<Shadow>,
     /// The corner radius the blit honours. Zero means the canvas is a plain
     /// rectangle and a damaged region is one row copy, which is what the
     /// desktop wants.
@@ -268,6 +274,7 @@ impl Compositor {
             // The desktop's canvas is the screen: no offset, no corners.
             origin: (0, 0),
             radius: 0,
+            shadow: None,
         };
         let mut windows: [Option<Window>; MAX_WINDOWS] = [const { None }; MAX_WINDOWS];
         windows[0] = Some(desktop);
@@ -289,6 +296,7 @@ impl Compositor {
         canvas: Surface,
         origin: (i32, i32),
         radius: i32,
+        shadow: Shadow,
     ) -> Option<usize> {
         if self.count == MAX_WINDOWS {
             return None;
@@ -298,6 +306,7 @@ impl Compositor {
             rect,
             canvas,
             origin,
+            shadow: Some(shadow),
             radius,
         });
         self.count += 1;
@@ -442,6 +451,12 @@ impl Compositor {
                     continue;
                 };
                 let area = whole.intersect(window.rect);
+                // The shadow is painted on the screen, not in the window's
+                // canvas: it falls outside the window, on what is under it.
+                // Then the window covers the part of it that is its own.
+                if let Some(shadow) = window.shadow.as_ref() {
+                    shadow.paint(screen, whole);
+                }
                 if area.is_empty() {
                     continue;
                 }

@@ -78,6 +78,134 @@ pub const fn shadow_size(panel_width: i32, panel_height: i32) -> (usize, usize) 
     )
 }
 
+
+/// A blurred silhouette: the shadow a surface casts on whatever is under it.
+///
+/// It is its own type rather than a set of fields on the glass because a window
+/// casts one too, and a window is not a glass panel. Same mask, same blur, same
+/// offset - only the shape it is built from differs.
+pub struct Shadow {
+    mask: &'static mut [u8],
+    width: usize,
+    height: usize,
+    origin_x: i32,
+    origin_y: i32,
+}
+
+impl Shadow {
+    pub fn new(mask: &'static mut [u8], width: usize, height: usize, rect: Rect) -> Self {
+        Self {
+            mask,
+            width,
+            height,
+            origin_x: rect.x - st::SPREAD,
+            origin_y: rect.y - st::SPREAD,
+        }
+    }
+
+    pub fn build(&mut self, shape: &Shape) {
+        let step = gt::DOWNSAMPLE;
+        let mask = &mut self.mask[..self.width * self.height];
+        for row in 0..self.height {
+            for column in 0..self.width {
+                let x = self.origin_x + column as i32 * step + step / 2;
+                let y = self.origin_y + row as i32 * step + step / 2 + st::OFFSET_Y;
+                let coverage = shape.coverage(x, y);
+                mask[row * self.width + column] =
+                    (coverage * 255 / gfx::shape::SAMPLES) as u8;
+            }
+        }
+
+        // Separable blur over the mask, in place with one scratch row. The
+        // row is sized for the widest panel the design allows: 1232 px of
+        // command bar plus the spread, at a quarter scale, is 322.
+        let mut scratch = [0u8; 512];
+        if self.width > scratch.len() || self.height > scratch.len() {
+            return;
+        }
+        for row in 0..self.height {
+            let start = row * self.width;
+            for column in 0..self.width {
+                let mut sum = 0i64;
+                for tap in 0..SHADOW_TAPS {
+                    let index = column as i64 + tap as i64 - SHADOW_TAPS as i64 / 2;
+                    let index = index.clamp(0, self.width as i64 - 1) as usize;
+                    sum += mask[start + index] as i64 * SHADOW_KERNEL[tap];
+                }
+                scratch[column] = (sum >> st::BLUR_ORDER) as u8;
+            }
+            mask[start..start + self.width]
+                .copy_from_slice(&scratch[..self.width]);
+        }
+        for column in 0..self.width {
+            for row in 0..self.height {
+                let mut sum = 0i64;
+                for tap in 0..SHADOW_TAPS {
+                    let index = row as i64 + tap as i64 - SHADOW_TAPS as i64 / 2;
+                    let index = index.clamp(0, self.height as i64 - 1) as usize;
+                    sum += mask[index * self.width + column] as i64
+                        * SHADOW_KERNEL[tap];
+                }
+                scratch[row] = (sum >> st::BLUR_ORDER) as u8;
+            }
+            for row in 0..self.height {
+                mask[row * self.width + column] = scratch[row];
+            }
+        }
+    }
+
+    /// Draws the shadow, clipped to `clip`. It sits under the surface that
+    /// casts it, so it is drawn before that surface. The mask is a quarter
+    /// scale, so it is sampled bilinearly back up: a blurred silhouette
+    /// upsampled in blocks would show the blocks.
+    pub fn paint(&self, target: &Surface, clip: Rect) {
+        let step = gt::DOWNSAMPLE;
+        let bounds = Rect::new(
+            self.origin_x,
+            self.origin_y,
+            self.width as i32 * step,
+            self.height as i32 * step,
+        );
+        let area = bounds.intersect(clip);
+        if area.is_empty() {
+            return;
+        }
+        let width = self.width;
+        let height = self.height;
+
+        for y in area.y..area.bottom() {
+            let v = ((y - self.origin_y) as i64) << 16;
+            let row = (v / step as i64) >> 16;
+            let weight_y = ((v / step as i64) >> 8) & 0xff;
+            let top = row.clamp(0, height as i64 - 1) as usize;
+            let bottom = (row + 1).clamp(0, height as i64 - 1) as usize;
+
+            for x in area.x..area.right() {
+                let u = ((x - self.origin_x) as i64) << 16;
+                let column = (u / step as i64) >> 16;
+                let weight_x = ((u / step as i64) >> 8) & 0xff;
+                let left = column.clamp(0, width as i64 - 1) as usize;
+                let right = (column + 1).clamp(0, width as i64 - 1) as usize;
+
+                let mask = bilinear_u8(
+                    self.mask[top * width + left],
+                    self.mask[top * width + right],
+                    self.mask[bottom * width + left],
+                    self.mask[bottom * width + right],
+                    weight_x as u32,
+                    weight_y as u32,
+                );
+                if mask == 0 {
+                    continue;
+                }
+                let alpha = (mask * st::ALPHA as u32 / 255) as u8;
+                target.blend(x, y, tokens::tokens::color::SHADOW.with_alpha(alpha));
+            }
+        }
+    }
+
+}
+
 /// The buffers one panel's glass needs. They are the caller's: the kernel puts
 /// them in `.bss`, the gallery allocates them.
 pub struct GlassBuffers {
@@ -104,12 +232,8 @@ pub struct Glass {
     backdrop: Surface,
     /// The finished panel, so a damaged region is a copy.
     layer: Surface,
-    /// The blurred silhouette, at a quarter scale: the shadow.
-    shadow: &'static mut [u8],
-    shadow_width: usize,
-    shadow_height: usize,
-    shadow_origin_x: i32,
-    shadow_origin_y: i32,
+    /// The blurred silhouette this panel casts on what is under it.
+    shadow: Shadow,
     panel: Rect,
     /// This panel's face, latched when the panel was made.
     face: Face,
@@ -150,11 +274,7 @@ impl Glass {
             wide_b,
             backdrop,
             layer,
-            shadow: buffers.shadow,
-            shadow_width,
-            shadow_height,
-            shadow_origin_x: panel.x - st::SPREAD,
-            shadow_origin_y: panel.y - st::SPREAD,
+            shadow: Shadow::new(buffers.shadow, shadow_width, shadow_height, panel),
             panel,
             face: Face::for_short_side(panel.w.min(panel.h)),
             valid: false,
@@ -212,113 +332,16 @@ impl Glass {
         //    what it is.
 
         // 5. The shadow: the silhouette, pushed down, blurred.
-        self.build_shadow(shape);
+        self.shadow.build(shape);
 
         self.valid = true;
     }
 
-    fn build_shadow(&mut self, shape: &Shape) {
-        let step = gt::DOWNSAMPLE;
-        let mask = &mut self.shadow[..self.shadow_width * self.shadow_height];
-        for row in 0..self.shadow_height {
-            for column in 0..self.shadow_width {
-                let x = self.shadow_origin_x + column as i32 * step + step / 2;
-                let y = self.shadow_origin_y + row as i32 * step + step / 2 + st::OFFSET_Y;
-                let coverage = shape.coverage(x, y);
-                mask[row * self.shadow_width + column] =
-                    (coverage * 255 / gfx::shape::SAMPLES) as u8;
-            }
-        }
-
-        // Separable blur over the mask, in place with one scratch row. The
-        // row is sized for the widest panel the design allows: 1232 px of
-        // command bar plus the spread, at a quarter scale, is 322.
-        let mut scratch = [0u8; 512];
-        if self.shadow_width > scratch.len() || self.shadow_height > scratch.len() {
-            return;
-        }
-        for row in 0..self.shadow_height {
-            let start = row * self.shadow_width;
-            for column in 0..self.shadow_width {
-                let mut sum = 0i64;
-                for tap in 0..SHADOW_TAPS {
-                    let index = column as i64 + tap as i64 - SHADOW_TAPS as i64 / 2;
-                    let index = index.clamp(0, self.shadow_width as i64 - 1) as usize;
-                    sum += mask[start + index] as i64 * SHADOW_KERNEL[tap];
-                }
-                scratch[column] = (sum >> st::BLUR_ORDER) as u8;
-            }
-            mask[start..start + self.shadow_width]
-                .copy_from_slice(&scratch[..self.shadow_width]);
-        }
-        for column in 0..self.shadow_width {
-            for row in 0..self.shadow_height {
-                let mut sum = 0i64;
-                for tap in 0..SHADOW_TAPS {
-                    let index = row as i64 + tap as i64 - SHADOW_TAPS as i64 / 2;
-                    let index = index.clamp(0, self.shadow_height as i64 - 1) as usize;
-                    sum += mask[index * self.shadow_width + column] as i64
-                        * SHADOW_KERNEL[tap];
-                }
-                scratch[row] = (sum >> st::BLUR_ORDER) as u8;
-            }
-            for row in 0..self.shadow_height {
-                mask[row * self.shadow_width + column] = scratch[row];
-            }
-        }
-    }
-
-    /// Draws the panel's shadow, clipped to `clip`. The shadow sits under the
-    /// panel, so this is drawn before the panel itself. The mask is a quarter
-    /// scale, so it is sampled bilinearly back up: a blurred silhouette
-    /// upsampled in blocks would show the blocks.
+    /// The shadow is the panel's, and painting it is the shadow's own job.
     pub fn paint_shadow(&self, target: &Surface, clip: Rect) {
-        let step = gt::DOWNSAMPLE;
-        let bounds = Rect::new(
-            self.shadow_origin_x,
-            self.shadow_origin_y,
-            self.shadow_width as i32 * step,
-            self.shadow_height as i32 * step,
-        );
-        let area = bounds.intersect(clip);
-        if area.is_empty() {
-            return;
-        }
-        let width = self.shadow_width;
-        let height = self.shadow_height;
-
-        for y in area.y..area.bottom() {
-            let v = ((y - self.shadow_origin_y) as i64) << 16;
-            let row = (v / step as i64) >> 16;
-            let weight_y = ((v / step as i64) >> 8) & 0xff;
-            let top = row.clamp(0, height as i64 - 1) as usize;
-            let bottom = (row + 1).clamp(0, height as i64 - 1) as usize;
-
-            for x in area.x..area.right() {
-                let u = ((x - self.shadow_origin_x) as i64) << 16;
-                let column = (u / step as i64) >> 16;
-                let weight_x = ((u / step as i64) >> 8) & 0xff;
-                let left = column.clamp(0, width as i64 - 1) as usize;
-                let right = (column + 1).clamp(0, width as i64 - 1) as usize;
-
-                let mask = bilinear_u8(
-                    self.shadow[top * width + left],
-                    self.shadow[top * width + right],
-                    self.shadow[bottom * width + left],
-                    self.shadow[bottom * width + right],
-                    weight_x as u32,
-                    weight_y as u32,
-                );
-                if mask == 0 {
-                    continue;
-                }
-                let alpha = (mask * st::ALPHA as u32 / 255) as u8;
-                target.blend(x, y, tokens::tokens::color::SHADOW.with_alpha(alpha));
-            }
-        }
+        self.shadow.paint(target, clip);
     }
 
-    /// Copies the cached panel into `target`, clipped to `clip`.
     pub fn blit(&self, target: &Surface, clip: Rect) {
         if !self.valid {
             return;

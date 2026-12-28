@@ -43,13 +43,15 @@ pub mod color {
     /// band's own value: sRGB 29, which is where the face puts a panel over
     /// this backdrop. It is not a tint and it is not translucent.
     pub const WINDOW_FACE: Color = Color::rgb(0x1d, 0x1d, 0x1d);
-    /// The step a window takes above the stack it sits on. One, because the
-    /// blend is in linear light: white at alpha 1 over sRGB 29 mixes to sRGB
-    /// 34, which is five steps of elevation from a single step of alpha. Alpha
-    /// 15 - the obvious-looking value - reads 75, a card rather than a window.
-    /// The shadow and the hairline are what separate a window; this only stops
-    /// it from being exactly the panel band.
-    pub const SURFACE_ABOVE: Color = Color::rgba(0xff, 0xff, 0xff, 0x01);
+    /// The step a window takes above the stack it sits on. In a dark interface
+    /// elevation is expressed by a lighter surface: that is what makes a window
+    /// read as a sheet above rather than as a hole cut into the panel it covers.
+    /// The shadow underneath is what makes it a sheet rather than a brighter
+    /// rectangle, and both are needed. Three, because the blend is in linear
+    /// light: white at alpha 3 over sRGB 29 mixes to sRGB 43, the step a window
+    /// takes over the panel band. Alpha 1 gives 34 and the window disappears
+    /// into the panel; alpha 15 gives 75, a card.
+    pub const SURFACE_ABOVE: Color = Color::rgba(0xff, 0xff, 0xff, 0x03);
 
     /// One-pixel separators. There is one edge per surface; a line inside a
     /// panel only ever separates two different things.
