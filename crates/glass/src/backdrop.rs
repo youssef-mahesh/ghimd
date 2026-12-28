@@ -261,49 +261,98 @@ const DUSK_CELLS: [f32; 3] = [200.0, 320.0, 520.0];
 const DUSK_WEIGHTS: [f32; 3] = [0.55, 0.30, 0.15];
 
 /// Paints the dusk into `area`.
+///
+/// The composition is a function of the pixel, but most of it is not a function
+/// of both coordinates: the sky ramp depends on the row, and each ridge's crest
+/// - a sine plus five octaves of noise - depends on the column. Both are
+/// computed once per row and once per column and read by the pixel loop, which
+/// is what took the bake from 4,131 ms down. Only the texture is genuinely
+/// two-dimensional.
 pub fn paint_dusk(target: &Surface, area: Rect) {
     let width = area.w.max(1) as f32;
     let height = area.h.max(1) as f32;
     let peak = dusk_texture_peak(width, height);
 
-    for y in area.y..area.bottom() {
-        let ny = (y - area.y) as f32 / height;
-        for x in area.x..area.right() {
-            let nx = (x - area.x) as f32 / width;
+    // The sky's ramp, one power per row rather than one per pixel. A power is a
+    // logarithm and an exponential, and there are 1,024,000 pixels.
+    const MAX_ROWS: usize = 1024;
+    let mut ramp_rows = [0.0f32; MAX_ROWS];
+    let rows = area.h.max(0) as usize;
+    let mut index = 0;
+    while index < rows && index < MAX_ROWS {
+        let ny = index as f32 / height;
+        ramp_rows[index] = f_pow(clamp(ny / 0.95, 0.0, 1.0), 1.6);
+        index += 1;
+    }
 
-            // 1. The sky: dark at the top, warm toward the horizon.
-            let ramp = f_pow(clamp(ny / 0.95, 0.0, 1.0), 1.6);
-            let mut r = 14.0 + (78.0 - 14.0) * ramp;
-            let mut g = 12.0 + (44.0 - 12.0) * ramp;
-            let mut b = 16.0 + (22.0 - 16.0) * ramp;
+    for x in area.x..area.right() {
+        let nx = (x - area.x) as f32 / width;
 
-            // 2. The sun, low and left of centre.
-            let sun = f_exp(-sq((nx - 0.30) / 0.26) - sq((ny - 0.60) / 0.20));
-            r += sun * 150.0;
-            g += sun * 92.0;
-            b += sun * 40.0;
+        // Everything that depends on the column alone, once per column.
+        let mut edges = [0.0f32; 4];
+        let mut ridge_index = 0;
+        while ridge_index < 4 {
+            let ridge = &DUSK_RIDGES[ridge_index];
+            edges[ridge_index] = ridge.base
+                + ridge.amplitude * f_sin(TAU * nx * ridge.frequency + ridge.phase)
+                + (noise5(nx) - 0.5) * 0.055;
+            ridge_index += 1;
+        }
+        let sun_x = sq((nx - 0.30) / 0.26);
+        let radius_x = sq((nx - 0.5) / 0.82);
 
-            // 3. The ridges, far to near: everything below the crest is the
-            //    ridge's colour, lit just under the crest and darker with
-            //    depth.
-            for ridge in DUSK_RIDGES.iter() {
-                let edge = ridge.base
-                    + ridge.amplitude * f_sin(TAU * nx * ridge.frequency + ridge.phase)
-                    + (noise5(nx) - 0.5) * 0.055;
+        for y in area.y..area.bottom() {
+            let row = (y - area.y) as usize;
+            let ny = (y - area.y) as f32 / height;
+            let ramp = if row < MAX_ROWS {
+                ramp_rows[row]
+            } else {
+                f_pow(clamp(ny / 0.95, 0.0, 1.0), 1.6)
+            };
+            let mut r = 14.0 + 64.0 * ramp;
+            let mut g = 12.0 + 32.0 * ramp;
+            let mut b = 16.0 + 6.0 * ramp;
+
+            // The sun, low and left of centre. Past four sigmas the lobe is
+            // below a thousandth of a level, so the exponential is skipped
+            // rather than evaluated and found to be nothing.
+            let offset = sun_x + sq((ny - 0.60) / 0.20);
+            if offset < 16.0 {
+                let sun = f_exp(-offset);
+                r += sun * 150.0;
+                g += sun * 92.0;
+                b += sun * 40.0;
+            }
+
+            // The ridges, far to near: everything below the crest is the
+            // ridge's colour, lit just under the crest and darker with depth.
+            let mut ridge_index = 0;
+            while ridge_index < 4 {
+                let ridge = &DUSK_RIDGES[ridge_index];
+                let edge = edges[ridge_index];
+                ridge_index += 1;
                 if ny <= edge {
                     continue;
                 }
                 let below = ny - edge;
                 let darken = 1.0 - 0.35 * clamp(below * 2.2, 0.0, 1.0);
-                let rim = ridge.rim_strength * f_exp(-below * height / ridge.rim_height);
+                // The lit rim dies within a few rim heights, so it is only
+                // evaluated there: eight of them is below a thousandth of a
+                // level, and the whole lower frame is below that.
+                let lit = below * height / ridge.rim_height;
+                let rim = if lit < 8.0 {
+                    ridge.rim_strength * f_exp(-lit)
+                } else {
+                    0.0
+                };
                 r = ridge.colour.0 * darken + rim;
                 g = ridge.colour.1 * darken + rim;
                 b = ridge.colour.2 * darken + rim;
             }
 
-            // 4. Texture. This is the layer the refraction bites on: without
-            //    it the face is a tint over a smooth ramp and a bend of any
-            //    size lands on the same value.
+            // Texture. This is the layer the refraction bites on: without it
+            // the face is a tint over a smooth ramp and a bend of any size
+            // lands on the same value.
             let texture = dusk_texture(nx, ny, width) / peak;
             let luma = 0.2126 * r + 0.7152 * g + 0.0722 * b;
             let amplitude = 5.2 * (0.35 + 0.65 * clamp(luma * 4.0 / 255.0, 0.0, 1.0));
@@ -312,15 +361,20 @@ pub fn paint_dusk(target: &Surface, area: Rect) {
             g += textured;
             b += textured;
 
-            // 5. The vignette: the frame falls away at its corners.
-            let radius = f_sqrt(sq((nx - 0.5) / 0.82) + sq((ny - 0.5) / 0.82));
-            let fall = 1.0 - 0.50 * f_pow(clamp(radius - 0.36, 0.0, 2.0), 1.5);
-            let fall = clamp(fall, 0.42, 1.0);
+            // The vignette: the frame falls away at its corners, and it is flat
+            // inside its own radius, where the power is skipped.
+            let radius = f_sqrt(radius_x + sq((ny - 0.5) / 0.82));
+            let over = radius - 0.36;
+            let fall = if over <= 0.0 {
+                1.0
+            } else {
+                clamp(1.0 - 0.50 * f_pow(clamp(over, 0.0, 2.0), 1.5), 0.42, 1.0)
+            };
             r *= fall;
             g *= fall;
             b *= fall;
 
-            // 6. One level of dither, so the ramps never band.
+            // One level of dither, so the ramps never band.
             let dither = (hash(x, y) & 0xff) as f32 / 255.0 - 0.5;
             target.write(
                 x,
