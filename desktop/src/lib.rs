@@ -297,10 +297,10 @@ pub struct Layout {
 /// sizes its buffers from them, so the two cannot drift - they disagreed once
 /// and the panel buffers overran, which is a panic at boot rather than a visual
 /// defect.
-pub const DESIGN_RAIL: Rect = Rect::new(-26, -26, 98, 754);
-pub const DESIGN_MAIN: Rect = Rect::new(88, -26, 876, 754);
-pub const DESIGN_RIGHT: Rect = Rect::new(980, -26, 326, 754);
-pub const DESIGN_BAR: Rect = Rect::new(88, 744, 1218, 82);
+pub const DESIGN_RAIL: Rect = Rect::new(24, 24, 72, 680);
+pub const DESIGN_MAIN: Rect = Rect::new(112, 24, 828, 680);
+pub const DESIGN_RIGHT: Rect = Rect::new(956, 24, 300, 680);
+pub const DESIGN_BAR: Rect = Rect::new(24, 720, 1232, 56);
 
 impl Layout {
     pub const DESIGN_WIDTH: i32 = 1280;
