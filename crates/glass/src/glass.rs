@@ -85,6 +85,13 @@ pub const fn layer_size(panel_width: i32, panel_height: i32) -> (usize, usize) {
 /// How far into a panel its face falls off, in pixels, and how deep the falloff
 /// goes in levels at the very edge.
 
+/// How far the backdrop is bent at a surface's very edge, in pixels.
+///
+/// The bend covers the whole face: near zero at the centre, growing toward the
+/// edge, strongest in the band. The survey's reference bends a band of
+/// `min(0.25 h, 20)` pt at an index of 1.24 and walks the sample outward; this
+/// is that walk at this screen's scale, with the reference's squared ease.
+pub const REFRACT_PUSH: i32 = 6;
 pub const FACE_FALLOFF: i32 = 34;
 pub const FACE_FALLOFF_DEPTH: u8 = 14;
 
@@ -478,7 +485,13 @@ impl Glass {
         //    bytes is a Gaussian over a logarithm: the sigma would not be the
         //    sigma in the guide, and the frost would read tighter than the
         //    number says.
-        downsample_linear(&self.backdrop, &mut self.wide_a, gt::DOWNSAMPLE);
+        downsample_linear_refracted(
+            &self.backdrop,
+            &mut self.wide_a,
+            gt::DOWNSAMPLE,
+            self.panel,
+            REFRACT_PUSH,
+        );
         convolve_horizontal(&self.wide_a, &mut self.wide_b, TAPS);
         convolve_vertical(&self.wide_b, &mut self.wide_a, TAPS);
         to_srgb(&self.wide_a, &self.blur);
@@ -491,6 +504,13 @@ impl Glass {
         let backdrop_y = self.panel.y - gt::MARGIN;
         let panel = self.panel;
         shape.fill_with(layer.bounds(), |x, y, coverage| {
+            // How far this pixel is from the surface's own edge, which is what
+            // the bend and the falloff are both functions of.
+            let edge = (x - panel.x)
+                .min(y - panel.y)
+                .min(panel.right() - x)
+                .min(panel.bottom() - y)
+                .max(0);
             let u = (((x - backdrop_x) as i64) << 16) / gt::DOWNSAMPLE as i64;
             let v = (((y - backdrop_y) as i64) << 16) / gt::DOWNSAMPLE as i64;
             // The face, on the frosted backdrop, before the rim. The tint is
@@ -504,11 +524,6 @@ impl Glass {
             // difference between four panels reading as one material and four
             // panels reading as four rectangles. The falloff is measured from
             // the surface's own edges, so it is right at any size.
-            let edge = (x - panel.x)
-                .min(y - panel.y)
-                .min(panel.right() - x)
-                .min(panel.bottom() - y)
-                .max(0);
             if edge < FACE_FALLOFF {
                 let t = (FACE_FALLOFF - edge) as u32;
                 // The rim's own pixels are not fallen off. The rim brightens
@@ -706,6 +721,82 @@ impl Wide {
 /// Averages `step` x `step` blocks of `source` into `destination`, in linear
 /// light: every sample is converted before it is summed, so the average is an
 /// average of light rather than of encoded bytes.
+/// How far the sample at a world point walks outward: near zero at the centre of
+/// the face, `push` at its edge, with the reference's squared ease between.
+fn refraction_walk(panel: Rect, push: i32, x: i32, y: i32) -> (i32, i32) {
+    let edge = (x - panel.x)
+        .min(y - panel.y)
+        .min(panel.right() - x)
+        .min(panel.bottom() - y);
+    let reach = (panel.w.min(panel.h) / 2).max(1);
+    if edge >= reach {
+        return (0, 0);
+    }
+    let t = (reach - edge.max(0)) as i64;
+    let walk = push as i64 * t * t / (reach as i64 * reach as i64);
+    let (out_x, out_y) = if edge == x - panel.x {
+        (-1, 0)
+    } else if edge == panel.right() - x {
+        (1, 0)
+    } else if edge == y - panel.y {
+        (0, -1)
+    } else {
+        (0, 1)
+    };
+    ((walk * out_x) as i32, (walk * out_y) as i32)
+}
+
+/// The same reduction, but each tap is read through the bend rather than
+/// straight, so what gets blurred is the refracted backdrop.
+///
+/// This is the order the reference uses and the order the eye expects: the
+/// surface is seen through the bend, so the bend is in the image before the
+/// frost is. Blurring first and bending afterwards leaves the face a frosted
+/// pane with a lens glued to its border, and no amount of rim tuning hides it.
+/// The bend's own shear near the edge smears the blur there, which is where the
+/// reference's thick edge comes from.
+fn downsample_linear_refracted(
+    source: &Surface,
+    destination: &mut Wide,
+    step: i32,
+    panel: Rect,
+    push: i32,
+) {
+    let width = destination.width as i32;
+    let height = destination.height as i32;
+    let origin_x = source.origin_x;
+    let origin_y = source.origin_y;
+    let samples = (step * step) as i64;
+
+    for y in 0..height {
+        for x in 0..width {
+            let mut sum = [0i64; 4];
+            for dy in 0..step {
+                for dx in 0..step {
+                    let sample_x = origin_x + x * step + dx;
+                    let sample_y = origin_y + y * step + dy;
+                    let (walk_x, walk_y) = refraction_walk(panel, push, sample_x, sample_y);
+                    let color = source.read(sample_x + walk_x, sample_y + walk_y);
+                    sum[0] += gfx::blend::to_linear(color.r) as i64;
+                    sum[1] += gfx::blend::to_linear(color.g) as i64;
+                    sum[2] += gfx::blend::to_linear(color.b) as i64;
+                    sum[3] += color.a as i64;
+                }
+            }
+            destination.write(
+                x,
+                y,
+                [
+                    sum[0] / samples,
+                    sum[1] / samples,
+                    sum[2] / samples,
+                    sum[3] / samples,
+                ],
+            );
+        }
+    }
+}
+
 fn downsample_linear(source: &Surface, destination: &mut Wide, step: i32) {
     let width = destination.width as i32;
     let height = destination.height as i32;
