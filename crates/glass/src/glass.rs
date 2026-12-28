@@ -73,8 +73,8 @@ pub const fn layer_size(panel_width: i32, panel_height: i32) -> (usize, usize) {
 /// goes in levels at the very edge.
 /// The rim's floor and its swing, in levels of a white hairline: 6 where the
 /// surface faces away from the light, 6 + 46 where it faces it.
-pub const RIM_BASE: u8 = 0x06;
-pub const RIM_RANGE: u8 = 0x2e;
+pub const RIM_BASE: u8 = 6;
+pub const RIM_RANGE: u8 = 47;
 
 pub const FACE_FALLOFF: i32 = 34;
 pub const FACE_FALLOFF_DEPTH: u8 = 14;

@@ -406,8 +406,19 @@ impl<'a> Shape<'a> {
                 // and that is the loudest reason a panel reads as a rectangle.
                 let lobe = (lit * lit * lit + opposite * opposite * opposite * 85 / 100)
                     / (1000 * 1000);
-                let alpha = base as i64 + range as i64 * lobe / 1000;
-                target.blend(x, y, colour.with_alpha(alpha.clamp(0, 255) as u8));
+                let alpha = (base as i64 + range as i64 * lobe / 1000) as i32;
+                // G8's numbers are levels added to the pixel, not alpha: +53
+                // on the lit lobe and +45 opposite. Blending white at those
+                // alphas gives a fraction of that against a bevel already at
+                // 130, which is why a rim that was painting correctly measured
+                // as nothing at all.
+                let below = target.read(x, y);
+                let lift = |channel: u8| (channel as i32 + alpha).clamp(0, 255) as u8;
+                target.write(
+                    x,
+                    y,
+                    Color::rgba(lift(below.r), lift(below.g), lift(below.b), below.a),
+                );
             }
         }
     }
