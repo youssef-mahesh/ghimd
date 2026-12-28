@@ -25,10 +25,20 @@ pub mod compositor;
 /// That is the whole point of a window owning a canvas: nothing in here knows
 /// or cares where the window sits on the screen, and moving it costs nothing
 /// but a different rectangle in the compositor.
-/// How far inside the edge the rim reaches, in pixels, and how much of the
-/// surface's own light it gains at full strength.
+/// How far inside the edge the rim reaches, in pixels.
 const RIM_WIDTH: i64 = 3;
-const RIM_GAIN: f32 = 1.3;
+/// How much of the surface's own light the lit side gains at full strength,
+/// per 280 pixels of short side. A smaller surface has less rim to carry the
+/// edge, so it gains more per pixel; a larger one gains less. Anchored at the
+/// window this was measured on, so its own rim does not move when the size
+/// does.
+const RIM_GAIN_AT_280: f32 = 1.3;
+/// How far the unlit side sits below the fill at full strength. A pane in a lit
+/// room has an edge on its shadow side too - darker, and a touch more
+/// saturated, because light that passes through glass and bends leaves the
+/// shadow edge carrying the colour. Without it the boundary dissolves into
+/// whatever the surface sits on and it stops reading as an object.
+const RIM_SHADE: f32 = 0.26;
 
 pub fn paint_window(
     surface: &Surface,
@@ -88,6 +98,8 @@ pub fn paint_window(
         if inside >= 0 && inside < RIM_WIDTH * 65536 {
             let depth = inside as f32 / 65536.0;
             let ramp = (1.0 - depth / RIM_WIDTH as f32).clamp(0.0, 1.0);
+            let short_side = card.w.min(card.h).max(1) as f32;
+            let gain = (RIM_GAIN_AT_280 * 280.0 / short_side).clamp(0.5, 2.2);
             // The outward normal is the distance field's gradient: the field is
             // negative inside and grows outward, so its gradient points out.
             let gx = center(x + 1, y) - center(x - 1, y);
@@ -97,9 +109,23 @@ pub fn paint_window(
             let lambert = nx * light.0 + ny * light.1;
             let strength = ramp * lambert.max(0.0);
             if strength > 0.0 {
-                let gain = 1.0 + RIM_GAIN * strength;
-                let channel = |v: u8| (v as f32 * gain).min(255.0) as u8;
+                let lift = 1.0 + gain * strength;
+                let channel = |v: u8| (v as f32 * lift).min(255.0) as u8;
                 lit = Color::rgba(channel(lifted.r), channel(lifted.g), channel(lifted.b), 255);
+            } else {
+                // The shadow side: below the fill, and more so in green and
+                // blue than in red, which is what keeps the hue rather than
+                // draining it to grey.
+                let shade = ramp * (-lambert).max(0.0);
+                let channel = |v: u8, weight: f32| {
+                    (v as f32 * (1.0 - RIM_SHADE * weight * shade)).max(0.0) as u8
+                };
+                lit = Color::rgba(
+                    channel(lifted.r, 0.7),
+                    channel(lifted.g, 1.0),
+                    channel(lifted.b, 1.15),
+                    255,
+                );
             }
         }
         surface.blend(x, y, lit.scaled_alpha(coverage, shape_mod::SAMPLES));
