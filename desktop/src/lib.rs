@@ -99,7 +99,13 @@ pub fn paint_window(
             let t = (FACE_FALLOFF - edge) as u32;
             let amount = (t * t * FACE_FALLOFF_DEPTH as u32
                 / (FACE_FALLOFF as u32 * FACE_FALLOFF as u32)) as u8;
-            derived = derived.scaled_alpha(255 - amount as u32, 255);
+            // A darkening of the colour, not a reduction of its alpha: this
+            // pixel is opaque, and the alpha below is overwritten with the
+            // lift's own. The first version scaled the alpha and did nothing at
+            // all - traced on the running build, the face read 93,14,0 before
+            // the falloff and 93,14,0 after it.
+            let darken = |v: u8| (v as u32 * (255 - amount as u32) / 255) as u8;
+            derived = Color::rgba(darken(derived.r), darken(derived.g), darken(derived.b), 255);
         }
         // Elevation multiplies rather than painting white over the face: more
         // light on the same surface keeps the hue, and a warm face stays warm
@@ -234,17 +240,21 @@ impl Layout {
         let offset_x = (width - design_width) / 2;
         let offset_y = (height - design_height) / 2;
 
-        let left = offset_x + layout::MARGIN;
-        let top = offset_y + layout::MARGIN;
-        let right_edge = offset_x + design_width - layout::MARGIN;
-        let column_height =
-            design_height - 2 * layout::MARGIN - layout::BAR_HEIGHT - layout::GUTTER;
+        // No dead margin. A surface either reaches the screen's edge or the
+        // space between carries the scene; a strip that is neither the surface
+        // nor the scene is a band that breaks the light for nothing. So the
+        // rail runs to the left, top and bottom edges and the command bar to
+        // the bottom, and the only gaps left are the gutters between surfaces.
+        let left = offset_x;
+        let top = offset_y;
+        let right_edge = offset_x + design_width;
+        let column_height = design_height - layout::BAR_HEIGHT - layout::GUTTER;
 
-        let rail = Rect::new(left, top, layout::RAIL_WIDTH, column_height);
+        let rail = Rect::new(left, top, layout::RAIL_WIDTH, design_height);
         let bar = Rect::new(
             left,
-            top + column_height + layout::GUTTER,
-            right_edge - left,
+            offset_y + design_height - layout::BAR_HEIGHT,
+            design_width,
             layout::BAR_HEIGHT,
         );
         let right = Rect::new(

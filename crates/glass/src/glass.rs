@@ -677,95 +677,59 @@ fn convolve_vertical(source: &Wide, destination: &mut Wide, taps: usize) {
 /// and it is at the blur (G3b). Reading the black and white pair as a range to
 /// normalise 0.125 onto 1.125 is the misreading that turns a backdrop of sRGB
 /// 20 into sRGB 100 (G3c).
+/// The material's one base colour. Every surface in the system is this
+/// substance: the backdrop changes how much light is in it, never what colour
+/// it is. Five surfaces that each derived their hue from the backdrop came out
+/// as five substances - warm on the left, cool on the right, dark at the bottom
+/// - and no amount of matching rims and corners makes five substances read as
+/// one material.
+///
+/// The value is the window's own warmth, measured off the running build and
+/// taken back through its elevation: a warm dark umber.
+pub const BASE: Color = Color::rgb(0x3a, 0x2c, 0x24);
+
+/// The backdrop luminance at which the base comes out at its own value. Above
+/// it the surface brightens, below it darkens, and the hue does not move.
+pub const REFERENCE_LUMA: f32 = 45.0;
+
+/// How far the backdrop may move the face, either way. A clamp, not a curve:
+/// outside this range the surface stops responding, which is what stops a
+/// bright backdrop blowing the material out to white and a black one taking it
+/// to zero.
+pub const GAIN_MIN: f32 = 0.50;
+pub const GAIN_MAX: f32 = 1.35;
+
+/// The face: what a surface does to the light that comes through it.
+///
+/// One base colour, modulated in luminance by the backdrop. The scene still
+/// shows through - as light and shade rather than as five colours.
 #[derive(Clone, Copy)]
 pub struct Face {
-    pub black: f32,
-    pub white: f32,
-    pub chroma: f32,
-    pub max_luma: f32,
+    /// Kept so a caller can ask for a face by the surface it is for; the
+    /// material no longer varies with size, because one material does not.
+    pub base: Color,
 }
 
 impl Face {
-    pub const DARK: Face = Face {
-        black: 0.107,
-        white: 0.170,
-        chroma: 1.30,
-        max_luma: 0.35,
-    };
+    pub const DARK: Face = Face { base: BASE };
 
-    /// The taper is keyed to the short side and it is a ramp, not a switch:
-    /// 0.60 at 64 px and under, 0.35 at 104 and over, linear between. Two
-    /// surfaces on one screen can legitimately take two different values.
-    ///
-    /// Both numbers are un-fitted for the dark face (G3a). They were fitted
-    /// against a bright backdrop, which is the case there is no measurement
-    /// for, and at a slope of 0.063 they barely fire. They stay at the table
-    /// values: an un-fitted constant that does nothing is honest, one tuned by
-    /// eye is a number nobody can defend later.
-    ///
-    /// Both numbers are un-fitted for the dark face (G3a). They were fitted
-    /// against a bright backdrop, which is the case there is no measurement
-    /// for, and at a slope of 0.063 they barely fire. They stay at the table
-    /// values: an un-fitted constant that does nothing is honest, one tuned by
-    /// eye is a number nobody can defend later.
-    ///
-    /// Latched when the panel is made rather than read from a live size, so a
-    /// window being resized cannot make a panel's face breathe.
-    /// The transform itself, exposed so a host test can check the arithmetic
-    /// the constants claim.
     pub fn apply(&self, sample: Color) -> Color {
-        apply_face(sample, *self)
+        let luma = 0.2126 * sample.r as f32
+            + 0.7152 * sample.g as f32
+            + 0.0722 * sample.b as f32;
+        let gain = (luma / REFERENCE_LUMA).clamp(GAIN_MIN, GAIN_MAX);
+        let channel = |v: u8| (v as f32 * gain).min(255.0) as u8;
+        Color::rgba(
+            channel(self.base.r),
+            channel(self.base.g),
+            channel(self.base.b),
+            sample.a,
+        )
     }
 
-    pub fn for_short_side(short: i32) -> Face {
-        let t = (((short.clamp(24, 160) - 64) as f32) / 40.0).clamp(0.0, 1.0);
-        Face {
-            max_luma: 0.60 + (0.35 - 0.60) * t,
-            ..Face::DARK
-        }
+    pub fn for_short_side(_short: i32) -> Face {
+        Face::DARK
     }
-}
-
-/// The face, per pixel, on a colour sampled from the frosted backdrop. Encoded
-/// sRGB in, encoded sRGB out, one conversion boundary and it is not here.
-fn apply_face(sample: Color, face: Face) -> Color {
-    let r = sample.r as f32 / 255.0;
-    let g = sample.g as f32 / 255.0;
-    let b = sample.b as f32 / 255.0;
-    let luma = (0.2126 * r + 0.7152 * g + 0.0722 * b).clamp(0.0, 1.0);
-
-    let mapped = face.black + (face.white - face.black) * luma;
-    let taper = 1.0 + (face.max_luma - 1.0) * luma;
-    let target = face.black + (face.white - face.black) * luma * taper;
-    let scale = if mapped > 0.0 { target / mapped } else { 0.0 };
-
-    // Chroma is carried, not mixed: the backdrop's own colour relative to its
-    // luma, amplified, added back onto the mapped luminance.
-    let lift = |channel: f32| (mapped + (channel - luma) * face.chroma) * scale;
-
-    // And saturation follows the backdrop: a dark backdrop comes through more
-    // vivid, a bright one more muted. It pivots on the mapped luminance, not on
-    // the backdrop's, so a neutral backdrop passes the tone curve unchanged:
-    // pivoting on the backdrop's own luma lifts black to sRGB 32 while sRGB 20
-    // comes out at 29, which is a curve that goes backwards at the bottom.
-    let saturation = 1.2 + (0.8 - 1.2) * luma;
-    let pivot = mapped * scale;
-    let shape = |channel: f32| {
-        let value = lift(channel).clamp(0.0, 1.0);
-        (pivot + (value - pivot) * saturation).clamp(0.0, 1.0)
-    };
-
-    // Checkable, and checked by a host test: a backdrop at sRGB 20 through this
-    // transform gives sRGB 29, which is where the platform's dark glass
-    // measures. The same backdrop through the 0.125 / 1.125 pair gives 51, and
-    // through a version that converts back to sRGB gives 102 - a mid-grey panel
-    // with unreadable text on it.
-    Color::rgba(
-        (shape(r).clamp(0.0, 1.0) * 255.0) as u8,
-        (shape(g).clamp(0.0, 1.0) * 255.0) as u8,
-        (shape(b).clamp(0.0, 1.0) * 255.0) as u8,
-        sample.a,
-    )
 }
 
 /// The finished blur, back to the sRGB bytes the rest of the renderer samples.

@@ -70,23 +70,32 @@ fn a_panel_blurs_and_tints_what_is_behind_it() {
 }
 
 #[test]
-fn the_dark_face_is_the_measured_line() {
-    // G3b and the measured row of section 3.2: out = 0.107 + 0.063 * L, in
-    // encoded sRGB, on a backdrop of sRGB 20. 0.107 + 0.063 * 20/255 = 0.1119,
-    // which is sRGB 28.5. The platform's own over-dark reference reads 28.7
-    // there. If this test moves, the face stopped being the measured line.
-    let out = Face::DARK.apply(Color::rgb(20, 20, 20));
-    assert_eq!(out.r, out.g);
-    assert_eq!(out.g, out.b);
+fn the_face_is_one_base_colour_modulated_in_luminance() {
+    // The material has one base colour. A backdrop moves how much light is in
+    // it, never what colour it is: five surfaces that each derived their hue
+    // from their own backdrop came out as five substances, and no amount of
+    // matching rims and corners makes five substances read as one material.
+    let dark = Face::DARK.apply(Color::rgb(20, 20, 20));
+    let bright = Face::DARK.apply(Color::rgb(90, 90, 90));
+    assert!(bright.r > dark.r, "a brighter backdrop did not brighten the face");
+
+    // The hue is the base's hue at every backdrop: red over green and red over
+    // blue do not move.
+    let ratio = |c: Color| (c.r as f32 / c.g as f32, c.r as f32 / c.b as f32);
+    let (dark_rg, dark_rb) = ratio(dark);
+    let (bright_rg, bright_rb) = ratio(bright);
     assert!(
-        (28..=29).contains(&out.r),
-        "a backdrop of sRGB 20 came out at {}",
-        out.r
+        (dark_rg - bright_rg).abs() < 0.02,
+        "the hue moved with the backdrop: {dark_rg} to {bright_rg}"
     );
-    // The pair is a straight line, so neither end of the backdrop range is 0 or
-    // 255 on the way out: black keeps a floor and white is capped by the taper.
+    assert!(
+        (dark_rb - bright_rb).abs() < 0.02,
+        "the hue moved with the backdrop: {dark_rb} to {bright_rb}"
+    );
+
+    // And the clamp holds at both ends rather than running to white or zero.
     let black = Face::DARK.apply(Color::rgb(0, 0, 0));
-    assert!(black.r <= 28, "black came out at {}", black.r);
     let white = Face::DARK.apply(Color::rgb(255, 255, 255));
-    assert!(white.r <= 48, "white came out at {}", white.r);
+    assert!(black.r > 0 && white.r < 255, "the gain clamp did not hold");
 }
+
