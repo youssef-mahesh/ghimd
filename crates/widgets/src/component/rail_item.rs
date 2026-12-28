@@ -19,9 +19,9 @@ impl RailItem {
         // its own silhouette instead, so nothing is drawn twice.
         // Selection is a lightness step, like a selected row: no box, no rim,
         // no accent. Hover is the same step a shade lighter still.
-        if self.selected {
-            target.fill_rect(rect, color::RAISED);
-        }
+        // A 48 px rail has no room for a band that is not a tile, so selection
+        // is carried by the icon's own colour: primary for the current view,
+        // secondary for the rest, and no fill at all.
         if state.hover > 0.0 || state.press > 0.0 {
             Shape::squircle(rect, radius::MD).fill(target, surface_color(state), clip);
         }
@@ -38,7 +38,7 @@ impl RailItem {
         let icon_color = if state.disabled {
             color::TEXT_DISABLED
         } else if self.selected {
-            color::ACCENT
+            color::TEXT_PRIMARY
         } else {
             color::TEXT_SECONDARY
         };

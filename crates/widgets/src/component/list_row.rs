@@ -37,7 +37,12 @@ impl<'a> ListRow<'a> {
         // one step lighter, which is what "this one" looks like without drawing
         // a second surface inside the first.
         if self.selected {
-            target.fill_rect(rect, color::RAISED);
+            // A full-bleed band with square ends and a small step, not a card:
+            // a rounded highlight with a rim reads as a surface inside a
+            // surface, which is the thing that keeps coming back one level
+            // down. Twelve levels of lightness says "this line" without saying
+            // "this box".
+            target.fill_rect(rect, color::SELECTION);
         }
         if state.hover > 0.0 || state.press > 0.0 {
             shape.fill(target, surface_color(state), clip);

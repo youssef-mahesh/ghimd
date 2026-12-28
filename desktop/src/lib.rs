@@ -1854,7 +1854,10 @@ impl Desktop {
                 color::TEXT_TERTIARY,
                 clip,
             );
-            y += typography::MICRO.line_height() + space::MD;
+            // The heading advances by the value's own line, not the caption's:
+            // a caption line is shorter than a numeric one, so the first row
+            // rode up into the second section's heading.
+            y += typography::NUMERIC.line_height() + space::XS;
             for (index, (label, value)) in rows.iter().enumerate() {
                 text::draw(
                     screen,
