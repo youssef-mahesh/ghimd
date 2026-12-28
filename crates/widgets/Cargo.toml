@@ -1,0 +1,17 @@
+[package]
+name = "lubb-widgets"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+description = "Lubb's widgets: the components and the icons."
+
+[lib]
+name = "widgets"
+path = "src/lib.rs"
+
+[dependencies]
+tokens = { path = "../tokens", package = "lubb-tokens" }
+gfx = { path = "../gfx", package = "lubb-gfx" }
+motion = { path = "../motion", package = "lubb-motion" }
+glass = { path = "../glass", package = "lubb-glass" }
+ty = { path = "../type", package = "lubb-type" }

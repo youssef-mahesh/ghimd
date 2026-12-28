@@ -1,0 +1,188 @@
+//! Text: the pen, the atlas, and nothing else.
+//!
+//! A style is a size of a face, already rasterised and kerning-baked. Drawing
+//! a string walks the glyphs, adds the pair's kerning before each one, blits
+//! its coverage as alpha and moves the pen by its advance. Positions are whole
+//! pixels, so 1:1 text lands on the pixel grid and stays crisp.
+//!
+//! There is no shaping here on purpose: the atlas carries one glyph per
+//! character, and the build step has already folded in the kerning. That is
+//! the whole text stack a kernel with no allocator can afford.
+
+use crate::atlas::{Face, MONO_11, MONO_13, SANS_12, SANS_15, SANS_17, SANS_22};
+use gfx::Draw;
+use gfx::blend::Color;
+use gfx::surface::{Rect, Surface};
+
+pub use tokens::text::Style;
+
+/// Which atlas face draws a style. The scale is data; the face is type.
+pub trait FaceOf {
+    fn face(self) -> &'static Face;
+    fn line_height(self) -> i32;
+    fn ascent(self) -> i32;
+    fn descent(self) -> i32;
+    fn size_px(self) -> i32;
+}
+
+impl FaceOf for Style {
+
+    fn face(self) -> &'static Face {
+        match self {
+            Style::Sans12 => &SANS_12,
+            Style::Sans15 => &SANS_15,
+            Style::Sans17 => &SANS_17,
+            Style::Sans22 => &SANS_22,
+            Style::Mono11 => &MONO_11,
+            Style::Mono13 => &MONO_13,
+        }
+    }
+
+    /// Height of one line, rounded up to whole pixels.
+    fn line_height(self) -> i32 {
+        (self.face().line_height + 63) >> 6
+    }
+
+    /// Baseline to the top of the line box.
+    fn ascent(self) -> i32 {
+        (self.face().ascent + 63) >> 6
+    }
+
+    fn descent(self) -> i32 {
+        (self.face().descent + 63) >> 6
+    }
+
+    fn size_px(self) -> i32 {
+        self.face().size_px as i32
+    }
+}
+
+/// How wide `text` is with this style, kerning included.
+pub fn width(text: &str, style: Style) -> i32 {
+    let face = style.face();
+    let mut pen: i64 = 0;
+    let mut previous: Option<char> = None;
+    for character in text.chars() {
+        if let Some(left) = previous {
+            pen += face.kerning(left, character) as i64;
+        }
+        pen += face.glyph(character).advance as i64;
+        previous = Some(character);
+    }
+    ((pen + 32) >> 6) as i32
+}
+
+/// Draws `text` with its baseline at `baseline`, clipped to `clip`.
+pub fn draw(
+    target: &Surface,
+    x: i32,
+    baseline: i32,
+    text: &str,
+    style: Style,
+    color: Color,
+    clip: Rect,
+) {
+    if color.a == 0 || text.is_empty() {
+        return;
+    }
+    let face = style.face();
+    let mut pen = (x as i64) << 6;
+    let mut previous: Option<char> = None;
+
+    for character in text.chars() {
+        if let Some(left) = previous {
+            pen += face.kerning(left, character) as i64;
+        }
+        let glyph = face.glyph(character);
+        let glyph_x = (pen >> 6) as i32 + glyph.bearing_x as i32;
+        let glyph_y = baseline - glyph.bearing_y as i32 - glyph.height as i32;
+        blit(target, face, glyph, glyph_x, glyph_y, color, clip);
+        pen += glyph.advance as i64;
+        previous = Some(character);
+    }
+}
+
+/// The baseline that centres a line of `style` vertically inside `rect`.
+pub fn baseline_in(rect: Rect, style: Style) -> i32 {
+    rect.y + (rect.h - style.line_height()) / 2 + style.ascent()
+}
+
+/// Draws `text` with its line box starting at `top`.
+pub fn draw_top(
+    target: &Surface,
+    x: i32,
+    top: i32,
+    text: &str,
+    style: Style,
+    color: Color,
+    clip: Rect,
+) {
+    draw(target, x, top + style.ascent(), text, style, color, clip);
+}
+
+/// Draws `text` so that it ends at `right`.
+pub fn draw_right(
+    target: &Surface,
+    right: i32,
+    baseline: i32,
+    text: &str,
+    style: Style,
+    color: Color,
+    clip: Rect,
+) {
+    draw(target, right - width(text, style), baseline, text, style, color, clip);
+}
+
+/// Draws `text` centred on `center_x`.
+pub fn draw_centered(
+    target: &Surface,
+    center_x: i32,
+    baseline: i32,
+    text: &str,
+    style: Style,
+    color: Color,
+    clip: Rect,
+) {
+    draw(
+        target,
+        center_x - width(text, style) / 2,
+        baseline,
+        text,
+        style,
+        color,
+        clip,
+    );
+}
+
+fn blit(
+    target: &Surface,
+    face: &Face,
+    glyph: &crate::atlas::Glyph,
+    glyph_x: i32,
+    glyph_y: i32,
+    color: Color,
+    clip: Rect,
+) {
+    let width = glyph.width as i32;
+    let height = glyph.height as i32;
+    if width == 0 || height == 0 {
+        return;
+    }
+    let area = Rect::new(glyph_x, glyph_y, width, height)
+        .intersect(clip)
+        .intersect(target.bounds());
+    if area.is_empty() {
+        return;
+    }
+
+    for y in area.y..area.bottom() {
+        let row = (y - glyph_y) as usize;
+        for x in area.x..area.right() {
+            let coverage = face.coverage(glyph, (x - glyph_x) as usize, row);
+            if coverage == 0 {
+                continue;
+            }
+            target.blend(x, y, color.scaled_alpha(coverage as u32, 255));
+        }
+    }
+}

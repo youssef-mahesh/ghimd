@@ -1,0 +1,22 @@
+[package]
+name = "lubb-kit"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+description = "Lubb's kit: the render stack, the tokens, the components and the services."
+
+[lib]
+name = "kit"
+path = "src/lib.rs"
+
+[dependencies]
+abi = { path = "../crates/abi", package = "lubb-abi" }
+glass = { path = "../crates/glass", package = "lubb-glass" }
+motion = { path = "../crates/motion", package = "lubb-motion" }
+ty = { path = "../crates/type", package = "lubb-type" }
+widgets = { path = "../crates/widgets", package = "lubb-widgets" }
+gfx = { path = "../crates/gfx", package = "lubb-gfx" }
+tokens = { path = "../crates/tokens", package = "lubb-tokens" }
+
+# Rasterises the typeface and measures its kerning at build time. These run on
+# the build machine, never on the target.

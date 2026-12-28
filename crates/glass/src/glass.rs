@@ -1,0 +1,456 @@
+//! The glass: downsample, blur, refract, and cache the result.
+//!
+//! Blurring a panel's backdrop at full resolution costs a lot of pixels for a
+//! result that is, by definition, low frequency. So the backdrop is reduced by
+//! a factor of four first, blurred small, and then sampled back up with
+//! bilinear interpolation when the panel is drawn. That is roughly sixteen
+//! times less work than blurring in place.
+//!
+//! The blur itself is a real Gaussian, not repeated box blurs: row `n` of
+//! Pascal's triangle is exactly a discrete Gaussian, it has variance `n / 4`,
+//! and it sums to `2^n`, so normalising is a shift and there is no
+//! approximation anywhere.
+//!
+//! The finished panel is then *cached*: interior, bevel, highlight and all.
+//! Nothing behind a panel changes in this stage, so a damaged region is a copy
+//! out of the cache rather than a recomputation. `invalidate` is the hook for
+//! the day something does change behind one.
+
+use gfx::Draw;
+use gfx::blend::Blend;
+use gfx::blend::Color;
+use crate::refraction::{self, Bevel};
+use gfx::shape::Shape;
+use gfx::surface::{PixelFormat, Rect, Surface};
+use tokens::tokens::{glass as gt, shadow as st};
+
+/// The binomial coefficients of row `order`, which are a discrete Gaussian.
+const fn binomial_kernel(order: usize) -> [i64; 33] {
+    let mut kernel = [0i64; 33];
+    kernel[0] = 1;
+    let mut row = 1;
+    while row <= order && row < 33 {
+        let mut index = row;
+        while index > 0 {
+            kernel[index] += kernel[index - 1];
+            index -= 1;
+        }
+        row += 1;
+    }
+    kernel
+}
+
+const KERNEL: [i64; 33] = binomial_kernel(gt::BLUR_ORDER);
+const TAPS: usize = gt::BLUR_ORDER + 1;
+const SHADOW_KERNEL: [i64; 33] = binomial_kernel(st::BLUR_ORDER);
+const SHADOW_TAPS: usize = st::BLUR_ORDER + 1;
+
+// ---------------------------------------------------------------------------
+// Sizes. A caller sizes its buffers with these, so the arithmetic that lays
+// the buffers out lives here and nowhere else.
+// ---------------------------------------------------------------------------
+
+pub const fn backdrop_size(panel_width: i32, panel_height: i32) -> (usize, usize) {
+    (
+        (panel_width + 2 * gt::MARGIN) as usize,
+        (panel_height + 2 * gt::MARGIN) as usize,
+    )
+}
+
+pub const fn blur_size(panel_width: i32, panel_height: i32) -> (usize, usize) {
+    let (width, height) = backdrop_size(panel_width, panel_height);
+    (
+        (width + gt::DOWNSAMPLE as usize - 1) / gt::DOWNSAMPLE as usize,
+        (height + gt::DOWNSAMPLE as usize - 1) / gt::DOWNSAMPLE as usize,
+    )
+}
+
+pub const fn layer_size(panel_width: i32, panel_height: i32) -> (usize, usize) {
+    (panel_width as usize, panel_height as usize)
+}
+
+pub const fn shadow_size(panel_width: i32, panel_height: i32) -> (usize, usize) {
+    let width = panel_width + 2 * st::SPREAD;
+    let height = panel_height + 2 * st::SPREAD;
+    (
+        ((width + gt::DOWNSAMPLE - 1) / gt::DOWNSAMPLE) as usize,
+        ((height + gt::DOWNSAMPLE - 1) / gt::DOWNSAMPLE) as usize,
+    )
+}
+
+/// The buffers one panel's glass needs. They are the caller's: the kernel puts
+/// them in `.bss`, the gallery allocates them.
+pub struct GlassBuffers {
+    pub blur: &'static mut [u32],
+    pub scratch: &'static mut [u32],
+    pub backdrop: &'static mut [u32],
+    pub layer: &'static mut [u32],
+    pub shadow: &'static mut [u8],
+}
+
+pub struct Glass {
+    format: PixelFormat,
+    /// The downsampled, blurred copy of what is behind the panel.
+    blur: Surface,
+    /// A second buffer, because a separable blur cannot read and write the
+    /// same pixels.
+    scratch: Surface,
+    /// What is behind the panel at full resolution, with a margin, because the
+    /// bevel's refraction samples just outside the edge.
+    backdrop: Surface,
+    /// The finished panel, so a damaged region is a copy.
+    layer: Surface,
+    /// The blurred silhouette, at a quarter scale: the shadow.
+    shadow: &'static mut [u8],
+    shadow_width: usize,
+    shadow_height: usize,
+    shadow_origin_x: i32,
+    shadow_origin_y: i32,
+    panel: Rect,
+    valid: bool,
+}
+
+impl Glass {
+    pub fn new(format: PixelFormat, buffers: GlassBuffers, panel: Rect) -> Self {
+        let (backdrop_width, backdrop_height) = backdrop_size(panel.w, panel.h);
+        let (blur_width, blur_height) = blur_size(panel.w, panel.h);
+        let (layer_width, layer_height) = layer_size(panel.w, panel.h);
+        let (shadow_width, shadow_height) = shadow_size(panel.w, panel.h);
+
+        let backdrop = Surface::from_buffer(
+            buffers.backdrop.as_mut_ptr(),
+            backdrop_width,
+            backdrop_height,
+            format,
+        )
+        .with_origin(panel.x - gt::MARGIN, panel.y - gt::MARGIN);
+
+        let blur =
+            Surface::from_buffer(buffers.blur.as_mut_ptr(), blur_width, blur_height, format);
+        let scratch = Surface::from_buffer(
+            buffers.scratch.as_mut_ptr(),
+            blur_width,
+            blur_height,
+            format,
+        );
+        let layer = Surface::from_buffer(
+            buffers.layer.as_mut_ptr(),
+            layer_width,
+            layer_height,
+            format,
+        )
+        .with_origin(panel.x, panel.y);
+
+        Self {
+            format,
+            blur,
+            scratch,
+            backdrop,
+            layer,
+            shadow: buffers.shadow,
+            shadow_width,
+            shadow_height,
+            shadow_origin_x: panel.x - st::SPREAD,
+            shadow_origin_y: panel.y - st::SPREAD,
+            panel,
+            valid: false,
+        }
+    }
+
+    pub fn panel(&self) -> Rect {
+        self.panel
+    }
+
+    /// Marks the cache stale: the pixels behind the panel changed.
+    pub fn invalidate(&mut self) {
+        self.valid = false;
+    }
+
+    /// Rebuilds the whole panel: capture the backdrop, blur it, paint the
+    /// interior from the blur and the bevel from the sharp backdrop, and blur
+    /// the silhouette for the shadow.
+    pub fn rebuild(&mut self, screen: &Surface, shape: &Shape, tint: Color, bevel: &Bevel) {
+        // 1. What is behind the panel, with a margin.
+        let backdrop_area = self.backdrop.bounds();
+        self.backdrop.copy_rect(backdrop_area, screen, backdrop_area);
+
+        // 2. Reduce it and blur it.
+        downsample(&self.backdrop, &self.blur, gt::DOWNSAMPLE);
+        convolve_horizontal(&self.blur, &self.scratch, TAPS);
+        convolve_vertical(&self.scratch, &self.blur, TAPS);
+
+        // 3. The interior: the blurred backdrop, tinted, under the panel's
+        //    coverage.
+        let layer = &self.layer;
+        let blur = &self.blur;
+        let backdrop_x = self.panel.x - gt::MARGIN;
+        let backdrop_y = self.panel.y - gt::MARGIN;
+        shape.fill_with(layer.bounds(), |x, y, coverage| {
+            let u = (((x - backdrop_x) as i64) << 16) / gt::DOWNSAMPLE as i64;
+            let v = (((y - backdrop_y) as i64) << 16) / gt::DOWNSAMPLE as i64;
+            let color = tint.over(sample_bilinear(blur, u, v));
+            layer.blend(x, y, color.scaled_alpha(coverage, gfx::shape::SAMPLES));
+        });
+
+        // 4. The bevel, from the sharp backdrop, crossfading into the interior.
+        refraction::paint(layer, &self.backdrop, shape, tint, bevel, layer.bounds());
+
+        // 5. No line inside the panel. The bevel is the edge: a second hairline
+        //    just inside it reads as a window inside a window, which is exactly
+        //    what it is.
+
+        // 5. The shadow: the silhouette, pushed down, blurred.
+        self.build_shadow(shape);
+
+        self.valid = true;
+    }
+
+    fn build_shadow(&mut self, shape: &Shape) {
+        let step = gt::DOWNSAMPLE;
+        let mask = &mut self.shadow[..self.shadow_width * self.shadow_height];
+        for row in 0..self.shadow_height {
+            for column in 0..self.shadow_width {
+                let x = self.shadow_origin_x + column as i32 * step + step / 2;
+                let y = self.shadow_origin_y + row as i32 * step + step / 2 + st::OFFSET_Y;
+                let coverage = shape.coverage(x, y);
+                mask[row * self.shadow_width + column] =
+                    (coverage * 255 / gfx::shape::SAMPLES) as u8;
+            }
+        }
+
+        // Separable blur over the mask, in place with one scratch row. The
+        // row is sized for the widest panel the design allows: 1232 px of
+        // command bar plus the spread, at a quarter scale, is 322.
+        let mut scratch = [0u8; 512];
+        if self.shadow_width > scratch.len() || self.shadow_height > scratch.len() {
+            return;
+        }
+        for row in 0..self.shadow_height {
+            let start = row * self.shadow_width;
+            for column in 0..self.shadow_width {
+                let mut sum = 0i64;
+                for tap in 0..SHADOW_TAPS {
+                    let index = column as i64 + tap as i64 - SHADOW_TAPS as i64 / 2;
+                    let index = index.clamp(0, self.shadow_width as i64 - 1) as usize;
+                    sum += mask[start + index] as i64 * SHADOW_KERNEL[tap];
+                }
+                scratch[column] = (sum >> st::BLUR_ORDER) as u8;
+            }
+            mask[start..start + self.shadow_width]
+                .copy_from_slice(&scratch[..self.shadow_width]);
+        }
+        for column in 0..self.shadow_width {
+            for row in 0..self.shadow_height {
+                let mut sum = 0i64;
+                for tap in 0..SHADOW_TAPS {
+                    let index = row as i64 + tap as i64 - SHADOW_TAPS as i64 / 2;
+                    let index = index.clamp(0, self.shadow_height as i64 - 1) as usize;
+                    sum += mask[index * self.shadow_width + column] as i64
+                        * SHADOW_KERNEL[tap];
+                }
+                scratch[row] = (sum >> st::BLUR_ORDER) as u8;
+            }
+            for row in 0..self.shadow_height {
+                mask[row * self.shadow_width + column] = scratch[row];
+            }
+        }
+    }
+
+    /// Draws the panel's shadow, clipped to `clip`. The shadow sits under the
+    /// panel, so this is drawn before the panel itself. The mask is a quarter
+    /// scale, so it is sampled bilinearly back up: a blurred silhouette
+    /// upsampled in blocks would show the blocks.
+    pub fn paint_shadow(&self, target: &Surface, clip: Rect) {
+        let step = gt::DOWNSAMPLE;
+        let bounds = Rect::new(
+            self.shadow_origin_x,
+            self.shadow_origin_y,
+            self.shadow_width as i32 * step,
+            self.shadow_height as i32 * step,
+        );
+        let area = bounds.intersect(clip);
+        if area.is_empty() {
+            return;
+        }
+        let width = self.shadow_width;
+        let height = self.shadow_height;
+
+        for y in area.y..area.bottom() {
+            let v = ((y - self.shadow_origin_y) as i64) << 16;
+            let row = (v / step as i64) >> 16;
+            let weight_y = ((v / step as i64) >> 8) & 0xff;
+            let top = row.clamp(0, height as i64 - 1) as usize;
+            let bottom = (row + 1).clamp(0, height as i64 - 1) as usize;
+
+            for x in area.x..area.right() {
+                let u = ((x - self.shadow_origin_x) as i64) << 16;
+                let column = (u / step as i64) >> 16;
+                let weight_x = ((u / step as i64) >> 8) & 0xff;
+                let left = column.clamp(0, width as i64 - 1) as usize;
+                let right = (column + 1).clamp(0, width as i64 - 1) as usize;
+
+                let mask = bilinear_u8(
+                    self.shadow[top * width + left],
+                    self.shadow[top * width + right],
+                    self.shadow[bottom * width + left],
+                    self.shadow[bottom * width + right],
+                    weight_x as u32,
+                    weight_y as u32,
+                );
+                if mask == 0 {
+                    continue;
+                }
+                let alpha = (mask * st::ALPHA as u32 / 255) as u8;
+                target.blend(x, y, tokens::tokens::color::SHADOW.with_alpha(alpha));
+            }
+        }
+    }
+
+    /// Copies the cached panel into `target`, clipped to `clip`.
+    pub fn blit(&self, target: &Surface, clip: Rect) {
+        if !self.valid {
+            return;
+        }
+        let area = self.panel.intersect(clip);
+        if area.is_empty() {
+            return;
+        }
+        target.copy_rect(area, &self.layer, area);
+    }
+
+    /// Whether the panel's cache is current.
+    pub fn is_valid(&self) -> bool {
+        self.valid
+    }
+}
+
+/// Averages `step` x `step` blocks of `source` into `destination`.
+fn downsample(source: &Surface, destination: &Surface, step: i32) {
+    let width = destination.width as i32;
+    let height = destination.height as i32;
+    let origin_x = source.origin_x;
+    let origin_y = source.origin_y;
+    let samples = (step * step) as u32;
+
+    for y in 0..height {
+        for x in 0..width {
+            let mut red = 0u32;
+            let mut green = 0u32;
+            let mut blue = 0u32;
+            for dy in 0..step {
+                for dx in 0..step {
+                    let color = source.read(origin_x + x * step + dx, origin_y + y * step + dy);
+                    red += color.r as u32;
+                    green += color.g as u32;
+                    blue += color.b as u32;
+                }
+            }
+            destination.write(
+                x,
+                y,
+                Color::rgb(
+                    (red / samples) as u8,
+                    (green / samples) as u8,
+                    (blue / samples) as u8,
+                ),
+            );
+        }
+    }
+}
+
+/// One separable Gaussian pass, left to right.
+fn convolve_horizontal(source: &Surface, destination: &Surface, taps: usize) {
+    let width = source.width as i32;
+    let height = source.height as i32;
+    let half = taps as i32 / 2;
+    let normaliser = 1i64 << (taps - 1);
+
+    for y in 0..height {
+        for x in 0..width {
+            let mut red = 0i64;
+            let mut green = 0i64;
+            let mut blue = 0i64;
+            for tap in 0..taps as i32 {
+                let index = (x + tap - half).clamp(0, width - 1);
+                let color = source.read(index, y);
+                let weight = KERNEL[tap as usize];
+                red += color.r as i64 * weight;
+                green += color.g as i64 * weight;
+                blue += color.b as i64 * weight;
+            }
+            destination.write(
+                x,
+                y,
+                Color::rgb(
+                    (red / normaliser) as u8,
+                    (green / normaliser) as u8,
+                    (blue / normaliser) as u8,
+                ),
+            );
+        }
+    }
+}
+
+/// One separable Gaussian pass, top to bottom.
+fn convolve_vertical(source: &Surface, destination: &Surface, taps: usize) {
+    let width = source.width as i32;
+    let height = source.height as i32;
+    let half = taps as i32 / 2;
+    let normaliser = 1i64 << (taps - 1);
+
+    for y in 0..height {
+        for x in 0..width {
+            let mut red = 0i64;
+            let mut green = 0i64;
+            let mut blue = 0i64;
+            for tap in 0..taps as i32 {
+                let index = (y + tap - half).clamp(0, height - 1);
+                let color = source.read(x, index);
+                let weight = KERNEL[tap as usize];
+                red += color.r as i64 * weight;
+                green += color.g as i64 * weight;
+                blue += color.b as i64 * weight;
+            }
+            destination.write(
+                x,
+                y,
+                Color::rgb(
+                    (red / normaliser) as u8,
+                    (green / normaliser) as u8,
+                    (blue / normaliser) as u8,
+                ),
+            );
+        }
+    }
+}
+
+/// Bilinear interpolation of four mask samples, weights out of 255.
+fn bilinear_u8(top_left: u8, top_right: u8, bottom_left: u8, bottom_right: u8, fx: u32, fy: u32) -> u32 {
+    let top = top_left as u32 * (255 - fx) + top_right as u32 * fx;
+    let bottom = bottom_left as u32 * (255 - fx) + bottom_right as u32 * fx;
+    ((top * (255 - fy) + bottom * fy) / (255 * 255))
+}
+
+/// Bilinear sample at a 16.16 coordinate in the surface's own pixels.
+fn sample_bilinear(surface: &Surface, u: i64, v: i64) -> Color {
+    let left = (u >> 16) as i32;
+    let top = (v >> 16) as i32;
+    let fx = ((u >> 8) & 0xff) as u8;
+    let fy = ((v >> 8) & 0xff) as u8;
+    let width = surface.width as i32;
+    let height = surface.height as i32;
+
+    let left_index = left.clamp(0, width - 1);
+    let right_index = (left + 1).clamp(0, width - 1);
+    let top_index = top.clamp(0, height - 1);
+    let bottom_index = (top + 1).clamp(0, height - 1);
+
+    let top_left = surface.read(left_index, top_index);
+    let top_right = surface.read(right_index, top_index);
+    let bottom_left = surface.read(left_index, bottom_index);
+    let bottom_right = surface.read(right_index, bottom_index);
+
+    top_left
+        .lerp(top_right, fx)
+        .lerp(bottom_left.lerp(bottom_right, fx), fy)
+}

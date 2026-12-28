@@ -1,0 +1,67 @@
+# Lubb theme: dark, neutral, no hue.
+# One `key = value` per line. Colours are #rrggbb or #rrggbbaa.
+# This is the default look, written out; copy it, change it, load it.
+
+ink_top = #0a0a0a
+ink_bottom = #111111
+panel_tint = #18181888
+rail_tint = #11111194
+bar_tint = #1818188c
+raised = #ffffff0a
+raised_hover = #ffffff12
+raised_pressed = #ffffff1c
+hairline = #ffffff14
+hairline_strong = #ffffff24
+text_primary = #f0f0f0
+text_secondary = #9a9a9a
+text_tertiary = #6b6b6b
+accent = #f0f0f0
+focus_ring = #ffffff99
+
+unit = 4
+space_xl = 24
+space_lg = 16
+radius_md = 12
+radius_lg = 18
+radius_xl = 26
+
+bevel_width = 16
+bevel_shift = 20
+index_of_refraction = 150
+rim = #ffffff52
+
+duration_entry = 300
+duration_fast = 120
+duration_base = 200
+duration_slow = 320
+curve_standard = decelerate
+
+# The place behind the desktop: ridges in mist, one soft light.
+scene_sky_top = #0b0b0b
+scene_sky_bottom = #212121
+scene_mist = #4a4a4a8a
+scene_mist_height = 170
+scene_light = #c8c8c82a
+scene_light_x = 380
+scene_light_y = 470
+scene_light_radius = 640
+# Far to near, each a clear step darker, each foot in its own mist.
+scene_ridge_1 = #3a3a3a
+scene_ridge_2 = #262626
+scene_ridge_3 = #171717
+scene_ridge_1_base = 600
+scene_ridge_2_base = 664
+scene_ridge_3_base = 736
+scene_ridge_1_period = 520
+scene_ridge_2_period = 360
+scene_ridge_3_period = 280
+scene_ridge_1_phase = 40
+scene_ridge_2_phase = 250
+scene_ridge_3_phase = 120
+scene_ridge_1_mist = 150
+scene_ridge_2_mist = 120
+scene_ridge_3_mist = 70
+scene_ridge_1_height = 90
+scene_ridge_2_height = 78
+scene_ridge_3_height = 60
+scene_ridge_3_height = 130

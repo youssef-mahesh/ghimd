@@ -1,0 +1,13 @@
+[package]
+name = "lubb-motion"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+description = "Lubb's motion: springs, curves and values that move."
+
+[lib]
+name = "motion"
+path = "src/lib.rs"
+
+[dependencies]
+tokens = { path = "../tokens", package = "lubb-tokens" }

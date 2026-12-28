@@ -1,0 +1,20 @@
+[package]
+name = "lubb-desktop"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+description = "The desktop: a program that runs on the kit. Replaceable by design."
+
+[lib]
+name = "desktop"
+path = "src/lib.rs"
+
+[dependencies]
+abi = { package = "lubb-abi", path = "../crates/abi" }
+tokens = { package = "lubb-tokens", path = "../crates/tokens" }
+gfx = { package = "lubb-gfx", path = "../crates/gfx" }
+glass = { package = "lubb-glass", path = "../crates/glass" }
+motion = { package = "lubb-motion", path = "../crates/motion" }
+ty = { package = "lubb-type", path = "../crates/type" }
+widgets = { package = "lubb-widgets", path = "../crates/widgets" }
+kit = { package = "lubb-kit", path = "../kit" }

@@ -1,0 +1,13 @@
+[package]
+name = "lubb-tokens"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+description = "Lubb's design tokens, theme and scene: data, and only data."
+
+[dependencies]
+abi = { path = "../abi", package = "lubb-abi" }
+
+[lib]
+name = "tokens"
+path = "src/lib.rs"

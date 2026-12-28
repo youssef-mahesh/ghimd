@@ -1,0 +1,16 @@
+[package]
+name = "lubb-gallery"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+description = "Renders the kit and the desktop to PNG on the build machine."
+
+[[bin]]
+name = "gallery"
+path = "src/main.rs"
+test = false
+bench = false
+
+[dependencies]
+kit = { package = "lubb-kit", path = "../kit" }
+desktop = { package = "lubb-desktop", path = "../desktop" }

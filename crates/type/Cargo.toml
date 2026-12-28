@@ -1,0 +1,18 @@
+[package]
+name = "lubb-type"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+description = "Lubb's type: the baked atlas and the text that draws with it."
+
+[lib]
+name = "ty"
+path = "src/lib.rs"
+
+[dependencies]
+tokens = { path = "../tokens", package = "lubb-tokens" }
+gfx = { path = "../gfx", package = "lubb-gfx" }
+
+[build-dependencies]
+fontdue = "0.9"
+rustybuzz = "0.14"
