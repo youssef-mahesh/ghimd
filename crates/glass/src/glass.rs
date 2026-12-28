@@ -1047,18 +1047,30 @@ pub struct Face {
 impl Face {
     pub const DARK: Face = Face { base: BASE };
 
+    /// The share of the surface that is tint rather than backdrop, in percent.
+    ///
+    /// Apple's `glassColor` for ios27Dark is `0x1FFFFFFF` - white at twelve
+    /// percent - and for ios27Light `0x87F8F8F8`, fifty-three. The hue here is
+    /// ours; the alpha is theirs, because the alpha is what decides whether a
+    /// surface reads as a colour laid on a picture or as a sheet of glass with
+    /// the picture inside it.
+    pub const TINT: u32 = 12;
+
+    /// The face: the backdrop seen through the tint.
+    ///
+    /// At twelve percent the surface is mostly what is behind it, which is
+    /// what Apple's dark glass is. It only works over a backdrop with
+    /// structure - over a flat ramp this is a rectangle of nothing - and the
+    /// scene now has structure, which is why this can be a value rather than a
+    /// taste.
     pub fn apply(&self, sample: Color) -> Color {
-        let luma = 0.2126 * sample.r as f32
-            + 0.7152 * sample.g as f32
-            + 0.0722 * sample.b as f32;
-        let level = (luma / 255.0).clamp(0.0, 1.0);
-        let reference = face_target((REFERENCE_LUMA / 255.0).clamp(0.0, 1.0));
-        let gain = face_target(level) / reference;
-        let channel = |v: u8| (v as f32 * gain).min(255.0) as u8;
+        let mix = |backdrop: u8, tint: u8| {
+            ((backdrop as u32 * (100 - Self::TINT) + tint as u32 * Self::TINT) / 100) as u8
+        };
         Color::rgba(
-            channel(self.base.r),
-            channel(self.base.g),
-            channel(self.base.b),
+            mix(sample.r, self.base.r),
+            mix(sample.g, self.base.g),
+            mix(sample.b, self.base.b),
             sample.a,
         )
     }
