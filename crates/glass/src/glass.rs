@@ -111,6 +111,8 @@ pub struct Glass {
     shadow_origin_x: i32,
     shadow_origin_y: i32,
     panel: Rect,
+    /// This panel's face, latched when the panel was made.
+    face: Face,
     valid: bool,
 }
 
@@ -154,6 +156,7 @@ impl Glass {
             shadow_origin_x: panel.x - st::SPREAD,
             shadow_origin_y: panel.y - st::SPREAD,
             panel,
+            face: Face::for_short_side(panel.w.min(panel.h)),
             valid: false,
         }
     }
@@ -193,7 +196,11 @@ impl Glass {
         shape.fill_with(layer.bounds(), |x, y, coverage| {
             let u = (((x - backdrop_x) as i64) << 16) / gt::DOWNSAMPLE as i64;
             let v = (((y - backdrop_y) as i64) << 16) / gt::DOWNSAMPLE as i64;
-            let color = tint.over(sample_bilinear(blur, u, v));
+            // The face, on the frosted backdrop, before the rim. The tint is
+            // the fallback for a surface with nothing behind it, which the
+            // resolver reports as NoBackdrop; a panel over a scene takes the
+            // scene's colour instead.
+            let color = apply_face(sample_bilinear(blur, u, v), self.face);
             layer.blend(x, y, color.scaled_alpha(coverage, gfx::shape::SAMPLES));
         });
 
@@ -483,6 +490,86 @@ fn convolve_vertical(source: &Wide, destination: &mut Wide, taps: usize) {
             );
         }
     }
+}
+
+/// The face: what a panel does to the light that comes through it.
+///
+/// A panel is not a grey rectangle with a tint on it. It takes the colour of
+/// what is behind it, compresses that colour's luminance into a narrow band and
+/// carries its chroma through, amplified. The band is why a panel is never a
+/// dark hole (its black is 0.125, not 0) and never blows out (its white is
+/// 1.125, capped by the taper); the chroma multiplier is why a yellow cover
+/// behind a bar makes the bar amber instead of grey.
+///
+/// Numbers measured off the platform this is imitating, for the dark face. The
+/// light face is a different set of constants and a different last line, and it
+/// is not written yet.
+#[derive(Clone, Copy)]
+pub struct Face {
+    pub black: f32,
+    pub white: f32,
+    pub chroma: f32,
+    pub max_luma: f32,
+}
+
+impl Face {
+    pub const DARK: Face = Face {
+        black: 0.125,
+        white: 1.125,
+        chroma: 1.30,
+        max_luma: 0.35,
+    };
+
+    /// The taper is keyed to the short side and it is a ramp, not a switch:
+    /// 0.60 at 64 px and under, 0.35 at 104 and over, linear between. Two
+    /// surfaces on one screen can legitimately take two different values.
+    ///
+    /// Latched when the panel is made rather than read from a live size, so a
+    /// window being resized cannot make a panel's face breathe.
+    pub fn for_short_side(short: i32) -> Face {
+        let t = (((short.clamp(24, 160) - 64) as f32) / 40.0).clamp(0.0, 1.0);
+        Face {
+            max_luma: 0.60 + (0.35 - 0.60) * t,
+            ..Face::DARK
+        }
+    }
+}
+
+#[inline]
+fn linear_of(byte: u8) -> f32 {
+    gfx::blend::to_linear(byte) as f32 / 65535.0
+}
+
+/// The face, per pixel, on a colour sampled from the frosted backdrop.
+fn apply_face(sample: Color, face: Face) -> Color {
+    let r = linear_of(sample.r);
+    let g = linear_of(sample.g);
+    let b = linear_of(sample.b);
+    let luma = (0.2126 * r + 0.7152 * g + 0.0722 * b).clamp(0.0, 1.0);
+
+    let mapped = face.black + (face.white - face.black) * luma;
+    let taper = 1.0 + (face.max_luma - 1.0) * luma;
+    let target = face.black + (face.white - face.black) * luma * taper;
+    let scale = if mapped > 0.0 { target / mapped } else { 0.0 };
+
+    // Chroma is carried, not mixed: the backdrop's own colour relative to its
+    // luma, amplified, added back onto the mapped luminance.
+    let lift = |channel: f32| (mapped + (channel - luma) * face.chroma) * scale;
+
+    // And saturation follows the backdrop: a dark backdrop comes through more
+    // vivid, a bright one more muted.
+    let saturation = 1.2 + (0.8 - 1.2) * luma;
+    let shape = |channel: f32| {
+        let value = lift(channel).clamp(0.0, 1.0);
+        (luma + (value - luma) * saturation).clamp(0.0, 1.0)
+    };
+
+    Color::rgba(
+        gfx::blend::to_srgb((shape(r) * 65535.0) as u32),
+        gfx::blend::to_srgb((shape(g) * 65535.0) as u32),
+        gfx::blend::to_srgb((shape(b) * 65535.0) as u32),
+        sample.a,
+    )
 }
 
 /// The finished blur, back to the sRGB bytes the rest of the renderer samples.
