@@ -240,13 +240,16 @@ pub mod shadow {
     /// because a shadow that spreads wider than the gap between two surfaces
     /// fills that gap and the strip between them stops being the scene.
     pub const SPREAD: i32 = 51;
-    /// Opacity of the darkest part.
-    /// Opacity of the darkest part. Full opacity cost the backplate its detail
-    /// under the panels - measured, the block detail went 2.07 to 0.85 - and a
-    /// shadow that flattens the scene it falls on is not a shadow. The detail
-    /// wins; the shadow reads 9 levels rather than 42, and the window still
-    /// floats because its face stands 20 above the panel.
-    pub const ALPHA: u8 = 0xb0;
+    /// Opacity of the darkest part: 188, the peak of the Gaussian that fits
+    /// Apple's measured falloff (188 * Q(d / 19.6), rms 1.0 of 255 over twelve
+    /// points from 2 to 48 px).
+    ///
+    /// This is not the "how dark do we want it" number it used to be. It was set
+    /// by eye against the backplate's detail and came out 176, which put the
+    /// whole falloff 25 percent under Apple's at every distance: the shape right
+    /// and the amplitude wrong. It is now the measured peak, and the measurement
+    /// that says so is the one in `crates/glass/tests/shadow.rs`.
+    pub const ALPHA: u8 = 0xbc;
 }
 
 /// The layout: the four zones, on the spacing scale.

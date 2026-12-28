@@ -42,15 +42,19 @@ const fn binomial_kernel(order: usize) -> [i64; 33] {
 
 const KERNEL: [i64; 33] = binomial_kernel(gt::BLUR_ORDER);
 const TAPS: usize = gt::BLUR_ORDER + 1;
-/// The silhouette's blur, as a Gaussian of sigma 4.875 mask pixels - 19.5
-/// screen pixels, which is Apple's window shadow measured out of a capture.
-/// A single Gaussian fits all three of their edges to within a level, so this
-/// is one kernel and not a stack. Weights are in 26.6 fixed point and sum to
-/// exactly 1 << 26.
-const SHADOW_KERNEL: [i64; 25] = [
-    268189, 435103, 676814, 1009423, 1443453, 1979056, 2601594, 3279041, 3962599, 4591339,
-    5100639, 5432949, 5548463, 5432949, 5100639, 4591339, 3962599, 3279041, 2601594, 1979056,
-    1443453, 1009423, 676814, 435103, 268192,
+/// The silhouette's blur, as a Gaussian of sigma 4.9 mask pixels - 19.6 screen
+/// pixels, which is Apple's window shadow measured out of a capture.
+///
+/// A single Gaussian fits all three of their edges to within a level: their
+/// falloff is 188 * Q(d / 19.6) with an rms of 1.0 out of 255 over twelve
+/// points, and that is where this sigma and the peak in `st::ALPHA` come from.
+/// Weights are in 26.6 fixed point and sum to exactly 1 << 26. The radius is 14
+/// taps, which is 2.9 sigma: at 12 taps the truncation cost 1.5 percent of the
+/// width, and the width is the thing being copied.
+const SHADOW_KERNEL: [i64; 29] = [
+    106631, 182980, 301683, 477888, 727327, 1063559, 1494245, 2017019, 2615933, 3259654,
+    3902514, 4488959, 4961067, 5267843, 5374260, 5267843, 4961067, 4488959, 3902514, 3259654,
+    2615933, 2017019, 1494245, 1063559, 727327, 477888, 301683, 182980, 106631,
 ];
 const SHADOW_TAPS: usize = SHADOW_KERNEL.len();
 
@@ -94,6 +98,28 @@ pub const fn shadow_size(panel_width: i32, panel_height: i32) -> (usize, usize) 
 }
 
 
+/// How far the mask starts before the silhouette, horizontally.
+///
+/// Not `SPREAD`, because the mask is sampled every `DOWNSAMPLE` pixels and a
+/// silhouette whose edge falls between two samples is a profile reconstructed a
+/// pixel and a half too narrow: measured, 111 where the kernel gives 127 at the
+/// edge and 15 percent light across the whole falloff, which is the shape right
+/// and the amplitude wrong in a way no constant can fix. Moving the box so the
+/// silhouette's edges land on sample centres removes it, and it costs an origin
+/// that is not exactly `SPREAD` and nothing else.
+const fn spread_x() -> i32 {
+    let step = gt::DOWNSAMPLE;
+    st::SPREAD - (st::SPREAD - step / 2).rem_euclid(step)
+}
+
+/// The same vertically, with the shadow's downward offset in it: the mask is
+/// sampled `OFFSET_Y` above the row it paints, so the grid is that much further
+/// along.
+const fn spread_y() -> i32 {
+    let step = gt::DOWNSAMPLE;
+    st::SPREAD - (st::SPREAD - step / 2 - st::OFFSET_Y).rem_euclid(step)
+}
+
 /// A blurred silhouette: the shadow a surface casts on whatever is under it.
 ///
 /// It is its own type rather than a set of fields on the glass because a window
@@ -119,8 +145,8 @@ impl Shadow {
             mask,
             width,
             height,
-            origin_x: rect.x - st::SPREAD,
-            origin_y: rect.y - st::SPREAD,
+            origin_x: rect.x - spread_x(),
+            origin_y: rect.y - spread_y(),
             alpha: None,
         }
     }
@@ -158,8 +184,8 @@ impl Shadow {
         // the new silhouette but drawn at the old origin is a shadow left
         // standing where the window used to be.
         let bounds = shape.bounds();
-        self.origin_x = bounds.x - st::SPREAD;
-        self.origin_y = bounds.y - st::SPREAD;
+        self.origin_x = bounds.x - spread_x();
+        self.origin_y = bounds.y - spread_y();
         let step = gt::DOWNSAMPLE;
         let mask = &mut self.mask[..self.width * self.height];
         for row in 0..self.height {
@@ -171,9 +197,17 @@ impl Shadow {
                 // surface in this system was doing - the dip under a panel was
                 // its own shadow seen from the wrong side.
                 let y = self.origin_y + row as i32 * step + step / 2 - st::OFFSET_Y;
-                let coverage = shape.coverage(x, y);
-                mask[row * self.width + column] =
-                    (coverage * 255 / gfx::shape::SAMPLES) as u8;
+                // The cell is `step` pixels wide and an edge that crosses it is
+                // a coverage between none and all. Sampling the cell's centre
+                // point throws that away, and a blurred mask built from point
+                // samples has its edge up to two pixels inside the shape:
+                // measured, 117 where the curve is 127, and 15 percent light
+                // across the whole falloff. The distance field already knows
+                // where the edge is, so the cell's coverage is that field's own
+                // ramp across one cell.
+                let distance = shape.distance((x as i64) << 16, (y as i64) << 16);
+                let ramp = 0.5 - (distance as f32) / (65536.0 * step as f32);
+                mask[row * self.width + column] = (ramp.clamp(0.0, 1.0) * 255.0 + 0.5) as u8;
             }
         }
 
@@ -230,14 +264,19 @@ impl Shadow {
         }
         let mask = &self.mask[..self.width * self.height];
         let step = gt::DOWNSAMPLE;
+        // A mask cell's sample is its centre, so reading the mask at (x, y)
+        // instead of (x - step/2, y - step/2) shifts the whole shadow half a
+        // cell down and to the right. The shadow's downward offset is already
+        // in the mask, where it belongs: `build` samples the silhouette
+        // `OFFSET_Y` above each row it writes.
         for y in 0..height {
-            let v = (y as i64) << 16;
+            let v = ((y - step / 2) as i64) << 16;
             let row = (v >> 2) >> 16;
             let weight_y = ((v >> 2) >> 8) & 0xff;
             let top = row.clamp(0, self.height as i64 - 1) as usize;
             let bottom = (row + 1).clamp(0, self.height as i64 - 1) as usize;
             for x in 0..width {
-                let u = (x as i64) << 16;
+                let u = ((x - step / 2) as i64) << 16;
                 let column = (u >> 2) >> 16;
                 let weight_x = ((u >> 2) >> 8) & 0xff;
                 let left = column.clamp(0, self.width as i64 - 1) as usize;
@@ -296,14 +335,14 @@ impl Shadow {
         let shift = step.trailing_zeros();
 
         for y in area.y..area.bottom() {
-            let v = ((y - self.origin_y) as i64) << 16;
+            let v = (((y - self.origin_y) - step / 2) as i64) << 16;
             let row = (v >> shift) >> 16;
             let weight_y = ((v >> shift) >> 8) & 0xff;
             let top = row.clamp(0, height as i64 - 1) as usize;
             let bottom = (row + 1).clamp(0, height as i64 - 1) as usize;
 
             for x in area.x..area.right() {
-                let u = ((x - self.origin_x) as i64) << 16;
+                let u = (((x - self.origin_x) - step / 2) as i64) << 16;
                 let column = (u >> shift) >> 16;
                 let weight_x = ((u >> shift) >> 8) & 0xff;
                 let left = column.clamp(0, width as i64 - 1) as usize;
