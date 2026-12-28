@@ -100,11 +100,12 @@ impl Damage {
         if rect.is_empty() || self.everything {
             return;
         }
-        for index in 0..self.count {
-            if self.rects[index].overlaps(rect) {
-                return;
-            }
-        }
+        // Not dropped when a content rectangle overlaps it. It looks like it
+        // should be - the content repaint draws the overlay too - but only
+        // inside its own region, and the rest of the overlay is then never
+        // painted. With the sheen that is a hard-edged patch of glow where the
+        // content region happened to fall: a strip of light with a straight
+        // edge across it, floating over the panel.
         for index in 0..self.overlay_count {
             if self.overlay[index].overlaps(rect) {
                 self.overlay[index] = self.overlay[index].union(rect);

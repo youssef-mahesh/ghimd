@@ -143,6 +143,14 @@ impl Shadow {
     }
 
     pub fn build(&mut self, shape: &Shape) {
+        // Where the shadow starts is a property of the shape it is built from,
+        // not of the rectangle it was constructed with: a window that moves
+        // keeps its shadow buffer and rebuilds the mask, and a mask built from
+        // the new silhouette but drawn at the old origin is a shadow left
+        // standing where the window used to be.
+        let bounds = shape.bounds();
+        self.origin_x = bounds.x - st::SPREAD;
+        self.origin_y = bounds.y - st::SPREAD;
         let step = gt::DOWNSAMPLE;
         let mask = &mut self.mask[..self.width * self.height];
         for row in 0..self.height {
