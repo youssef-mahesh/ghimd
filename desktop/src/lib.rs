@@ -35,6 +35,11 @@ const WINDOW_CORNER: i32 = 26;
 const FACE_FALLOFF: i32 = 34;
 const FACE_FALLOFF_DEPTH: u8 = 14;
 
+/// The dark band around a window's whole perimeter, and how far below the
+/// window's own face it sits, in pixels and levels.
+const EDGE_BAND: i32 = 6;
+const EDGE_BAND_DEPTH: u8 = 14;
+
 pub fn paint_window(
     surface: &Surface,
     card: Rect,
@@ -143,6 +148,49 @@ pub fn paint_window(
         );
     }
     shape.rim(surface, light, lift, clip);
+
+    // The edge band. A window is a rectangle whose edges are dark the whole way
+    // round with its content inside them, not one flat card: the perimeter is
+    // the frame and the interior is what the frame holds. The band is derived
+    // from the face the window actually has, the way the rim is, so it holds
+    // over any backdrop instead of being a grey laid on top of one.
+    //
+    // Six pixels and fourteen levels. Six is twice the rim's own three, so the
+    // band reads as a frame at this scale without becoming a border ornament;
+    // fourteen is the same order as the rim's step, which is the only other
+    // place in this system where a surface derives a second value from itself.
+    // Apple's window anatomy asset does not carry this band - it is a flat
+    // window with a one-pixel light border - so these two numbers are ours and
+    // are stated as ours.
+    {
+        // One colour for the band, sampled from the window's own face. The
+        // per-pixel alternative - the same fourteen levels below whatever the
+        // face is at each pixel - is even as a step but blotches where the rim's
+        // lip crosses the band, because the lip is ten levels brighter and the
+        // subtraction is not. Measured on the corner at 4x: the flat band reads
+        // as a frame, the per-pixel one as a stain. The cost of the flat band is
+        // that its step varies along the perimeter, from about five levels where
+        // the face is 24 to about forty-five where a lit corner is 70; that is
+        // the trade and it is the better of the two.
+        let face_here = surface.read(card.x + EDGE_BAND + 2, card.y + EDGE_BAND + 2);
+        let darker = |v: u8| v.saturating_sub(EDGE_BAND_DEPTH);
+        Shape::RoundedRect {
+            rect: card.inset(EDGE_BAND / 2),
+            radius: (radius - EDGE_BAND / 2).max(0),
+        }
+        .stroke(
+            surface,
+            EDGE_BAND,
+            Color::rgba(
+                darker(face_here.r),
+                darker(face_here.g),
+                darker(face_here.b),
+                255,
+            ),
+            clip,
+        );
+    }
+
     let inset = layout::PANEL_PADDING;
     // Secondary text is a function of the face, not a constant. A fixed grey
     // chosen against a dark face was measured at 2.19 to 1 against the lifted
