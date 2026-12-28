@@ -51,5 +51,38 @@ fn a_window_rebuild_costs() {
         glass.rebuild(&screen, &shape, Color::rgba(20, 20, 20, 200), &Bevel::DEFAULT, (707, 707));
     }
     let each = start.elapsed().as_secs_f64() / rounds as f64;
-    println!("420x280 window rebuild: {:.3} ms each", each * 1e3);
+    println!("420x280 window rebuild: {:.3} ms each ({:.1} ns/px)", each * 1e3, each * 1e9 / (panel.w * panel.h) as f64);
+
+    // The stages that are public, so the rebuild can be read rather than
+    // guessed at: a shadow, a bevel band, a rim, and a bare fill.
+    let mut shadow = glass::glass::Shadow::new(
+        Box::leak(vec![0u8; sw * sh].into_boxed_slice()),
+        sw,
+        sh,
+        panel,
+    );
+    let start = Instant::now();
+    for _ in 0..rounds {
+        shadow.build(&shape);
+    }
+    println!("  shadow build:  {:.3} ms", start.elapsed().as_secs_f64() / rounds as f64 * 1e3);
+
+    let layer = Surface::from_buffer(leak(yw * yh).as_mut_ptr(), yw, yh, format()).with_origin(panel.x, panel.y);
+    let start = Instant::now();
+    for _ in 0..rounds {
+        glass::refraction::paint(&layer, &screen, (0, 0), 1, &shape, Color::rgba(20, 20, 20, 200), &Bevel::DEFAULT, layer.bounds());
+    }
+    println!("  bevel band:    {:.3} ms", start.elapsed().as_secs_f64() / rounds as f64 * 1e3);
+
+    let start = Instant::now();
+    for _ in 0..rounds {
+        shape.rim(&layer, (0.7, 0.7), 1.0, layer.bounds());
+    }
+    println!("  rim:           {:.3} ms", start.elapsed().as_secs_f64() / rounds as f64 * 1e3);
+
+    let start = Instant::now();
+    for _ in 0..rounds {
+        shape.fill_with(layer.bounds(), |_x, _y, _coverage| {});
+    }
+    println!("  bare fill:     {:.3} ms", start.elapsed().as_secs_f64() / rounds as f64 * 1e3);
 }
