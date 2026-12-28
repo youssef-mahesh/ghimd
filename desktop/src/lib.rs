@@ -25,6 +25,11 @@ pub mod compositor;
 /// That is the whole point of a window owning a canvas: nothing in here knows
 /// or cares where the window sits on the screen, and moving it costs nothing
 /// but a different rectangle in the compositor.
+/// How far inside the edge the rim reaches, in pixels, and how much of the
+/// surface's own light it gains at full strength.
+const RIM_WIDTH: i64 = 3;
+const RIM_GAIN: f32 = 1.3;
+
 pub fn paint_window(
     surface: &Surface,
     card: Rect,
@@ -32,6 +37,7 @@ pub fn paint_window(
     behind: &Surface,
     at: (i32, i32),
     lift: Color,
+    light: (f32, f32),
 ) {
     let clip = surface.bounds();
     let shape = Shape::RoundedRect { rect: card, radius };
@@ -64,12 +70,40 @@ pub fn paint_window(
         let sample = Color::rgba(mix(a.r, b.r, c.r, d.r), mix(a.g, b.g, c.g, d.g), mix(a.b, b.b, c.b, d.b), 255);
         let derived = face.apply(sample);
         let lifted = lift.over(derived);
-        surface.blend(x, y, lifted.scaled_alpha(coverage, shape_mod::SAMPLES));
+        // The rim is a ramp over the first three pixels inside the edge, and
+        // its strength is a function of how far inside the pixel is and
+        // nothing else. So the straight runs and the arcs are the same
+        // expression, a corner cannot break, and there is no outline to walk -
+        // which is what the walk produced: a stroke on the straights, a dimmer
+        // arc at the corner, and a stub where the two met.
+        //
+        // Its colour is the surface's own, brightened by the light: a rim is
+        // the edge catching light, not a line drawn on the edge, so on a warm
+        // surface it is warm.
+        let center = |px: i32, py: i32| {
+            shape.distance(((px as i64) << 16) + 32768, ((py as i64) << 16) + 32768)
+        };
+        let inside = -center(x, y);
+        let mut lit = lifted;
+        if inside >= 0 && inside < RIM_WIDTH * 65536 {
+            let depth = inside as f32 / 65536.0;
+            let ramp = (1.0 - depth / RIM_WIDTH as f32).clamp(0.0, 1.0);
+            // The outward normal is the distance field's gradient: the field is
+            // negative inside and grows outward, so its gradient points out.
+            let gx = center(x + 1, y) - center(x - 1, y);
+            let gy = center(x, y + 1) - center(x, y - 1);
+            let length = gfx::shape::isqrt(gx * gx + gy * gy).max(1);
+            let (nx, ny) = (gx as f32 / length as f32, gy as f32 / length as f32);
+            let lambert = nx * light.0 + ny * light.1;
+            let strength = ramp * lambert.max(0.0);
+            if strength > 0.0 {
+                let gain = 1.0 + RIM_GAIN * strength;
+                let channel = |v: u8| (v as f32 * gain).min(255.0) as u8;
+                lit = Color::rgba(channel(lifted.r), channel(lifted.g), channel(lifted.b), 255);
+            }
+        }
+        surface.blend(x, y, lit.scaled_alpha(coverage, shape_mod::SAMPLES));
     });
-    // One hairline, on the outer edge, and nothing inside it (G1). Taken from
-    // the fill's coverage rather than from a distance field of its own, so it
-    // runs the straight edges and follows the arc around each corner.
-    shape.edge(surface, color::HAIRLINE_STRONG, clip);
     let inset = layout::PANEL_PADDING;
     text::draw(
         surface,
