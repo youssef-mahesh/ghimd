@@ -833,16 +833,27 @@ fn convolve_vertical(source: &Wide, destination: &mut Wide, taps: usize) {
 /// taken back through its elevation: a warm dark umber.
 pub const BASE: Color = Color::rgb(0x3a, 0x2c, 0x24);
 
-/// The backdrop luminance at which the base comes out at its own value. Above
-/// it the surface brightens, below it darkens, and the hue does not move.
-pub const REFERENCE_LUMA: f32 = 45.0;
-
-/// How far the backdrop may move the face, either way. A clamp, not a curve:
-/// outside this range the surface stops responding, which is what stops a
-/// bright backdrop blowing the material out to white and a black one taking it
-/// to zero.
-pub const GAIN_MIN: f32 = 0.50;
-pub const GAIN_MAX: f32 = 1.35;
+/// The face law: the backdrop's luminance mapped into a range with a floor and
+/// a ceiling, the ceiling pulled down as the backdrop approaches it.
+///
+/// From the survey's reference implementation, `sdegenaar/liquid_glass_widgets`,
+/// which is calibrated against live iOS 27 captures and is the only project on
+/// the list that reports its own residual: 0.32 pt RMSE over 16 edges. The shape
+/// is `faceBlack + (faceWhite - faceBlack) * L * mix(1, faceMaxLuma, L)`, with
+/// the ceiling applied before the fill.
+///
+/// What it replaced was a multiply clamped to 0.50..1.35. That put the floor at
+/// a gain of one half and the ceiling at one and a third, so a black scene and a
+/// white one came out 29 and 78 levels: a range narrow enough that the glass
+/// read as a veil over the scene rather than as a surface standing in it. The
+/// same two scenes now come out 32 and 121, and the curve between them is the
+/// reference's, not ours.
+pub const FACE_BLACK: f32 = 0.125;
+pub const FACE_WHITE: f32 = 1.125;
+/// The ceiling, as a fraction of the range, for a surface this large. The
+/// reference pulls it down for large surfaces and lets a small control keep
+/// more: `max(0.35, 0.6 * (1 - large))`.
+pub const FACE_MAX_LUMA_LARGE: f32 = 0.35;
 
 /// The face: what a surface does to the light that comes through it.
 ///
@@ -862,7 +873,17 @@ impl Face {
         let luma = 0.2126 * sample.r as f32
             + 0.7152 * sample.g as f32
             + 0.0722 * sample.b as f32;
-        let gain = (luma / REFERENCE_LUMA).clamp(GAIN_MIN, GAIN_MAX);
+        let level = (luma / 255.0).clamp(0.0, 1.0);
+        // The ceiling only bites as the backdrop nears it.
+        let taper = 1.0 + (FACE_MAX_LUMA_LARGE - 1.0) * level;
+        let target = FACE_BLACK + (FACE_WHITE - FACE_BLACK) * level * taper;
+        // The face keeps the base's hue: the target is a luminance, so every
+        // channel takes the same factor and red over green never moves.
+        let base_luma = (0.2126 * self.base.r as f32
+            + 0.7152 * self.base.g as f32
+            + 0.0722 * self.base.b as f32)
+            / 255.0;
+        let gain = if base_luma > 0.0 { target / base_luma } else { 0.0 };
         let channel = |v: u8| (v as f32 * gain).min(255.0) as u8;
         Color::rgba(
             channel(self.base.r),
