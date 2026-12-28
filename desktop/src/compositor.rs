@@ -508,7 +508,8 @@ impl Compositor {
     /// moves in this system moves above the glass or inside a window's canvas,
     /// never in the backdrop. Do not add a drifting gradient to this.
     pub fn build_background(&mut self, screen: &Surface, scene: &tokens::scene::Scene) {
-        scene.paint(&self.backplate, screen.bounds());
+        let _ = scene;
+        glass::backdrop::paint_dusk(&self.backplate, screen.bounds());
     }
 
     /// The scene's own block detail: the mean standard deviation of luminance

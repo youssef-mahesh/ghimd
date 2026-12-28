@@ -222,3 +222,294 @@ target: &Surface,
         }
     }
 }
+
+// ---------------------------------------------------------------------------
+// The dusk.
+//
+// The scene the desktop stands in: a sky with a low sun behind four ridges, a
+// lit crest on each, quiet texture at the scale the blur can bite on, and a
+// vignette. It is a function of the pixel and nothing else, baked once at boot
+// into the backplate, so it costs nothing per frame.
+//
+// It is not the themed `Scene` above. That one is data a theme file rewrites;
+// this is one fixed composition whose numbers were chosen against three
+// measurements - mean luma, peak, and the range of local means over a 20 px
+// window - because a scene that is flat at that scale gives the refraction
+// nothing to bend, and a bend that samples a flat field is invisible whatever
+// its magnitude.
+
+/// One ridge of the fixed composition.
+struct DuskRidge {
+    base: f32,
+    amplitude: f32,
+    frequency: f32,
+    phase: f32,
+    colour: (f32, f32, f32),
+    rim_height: f32,
+    rim_strength: f32,
+}
+
+const DUSK_RIDGES: [DuskRidge; 4] = [
+    DuskRidge { base: 0.56, amplitude: 0.030, frequency: 1.1, phase: 0.4, colour: (44.0, 28.0, 20.0), rim_height: 9.0, rim_strength: 26.0 },
+    DuskRidge { base: 0.66, amplitude: 0.040, frequency: 0.8, phase: 2.1, colour: (30.0, 19.0, 13.0), rim_height: 11.0, rim_strength: 30.0 },
+    DuskRidge { base: 0.78, amplitude: 0.050, frequency: 1.4, phase: 4.0, colour: (19.0, 12.0, 9.0), rim_height: 13.0, rim_strength: 26.0 },
+    DuskRidge { base: 0.90, amplitude: 0.035, frequency: 1.9, phase: 1.2, colour: (11.0, 7.0, 5.0), rim_height: 15.0, rim_strength: 18.0 },
+];
+
+/// The three octaves of texture, as cell counts across the width.
+const DUSK_CELLS: [f32; 3] = [200.0, 320.0, 520.0];
+const DUSK_WEIGHTS: [f32; 3] = [0.55, 0.30, 0.15];
+
+/// Paints the dusk into `area`.
+pub fn paint_dusk(target: &Surface, area: Rect) {
+    let width = area.w.max(1) as f32;
+    let height = area.h.max(1) as f32;
+    let peak = dusk_texture_peak(width, height);
+
+    for y in area.y..area.bottom() {
+        let ny = (y - area.y) as f32 / height;
+        for x in area.x..area.right() {
+            let nx = (x - area.x) as f32 / width;
+
+            // 1. The sky: dark at the top, warm toward the horizon.
+            let ramp = f_pow(clamp(ny / 0.95, 0.0, 1.0), 1.6);
+            let mut r = 14.0 + (78.0 - 14.0) * ramp;
+            let mut g = 12.0 + (44.0 - 12.0) * ramp;
+            let mut b = 16.0 + (22.0 - 16.0) * ramp;
+
+            // 2. The sun, low and left of centre.
+            let sun = f_exp(-sq((nx - 0.30) / 0.26) - sq((ny - 0.60) / 0.20));
+            r += sun * 150.0;
+            g += sun * 92.0;
+            b += sun * 40.0;
+
+            // 3. The ridges, far to near: everything below the crest is the
+            //    ridge's colour, lit just under the crest and darker with
+            //    depth.
+            for ridge in DUSK_RIDGES.iter() {
+                let edge = ridge.base
+                    + ridge.amplitude * f_sin(TAU * nx * ridge.frequency + ridge.phase)
+                    + (noise5(nx) - 0.5) * 0.055;
+                if ny <= edge {
+                    continue;
+                }
+                let below = ny - edge;
+                let darken = 1.0 - 0.35 * clamp(below * 2.2, 0.0, 1.0);
+                let rim = ridge.rim_strength * f_exp(-below * height / ridge.rim_height);
+                r = ridge.colour.0 * darken + rim;
+                g = ridge.colour.1 * darken + rim;
+                b = ridge.colour.2 * darken + rim;
+            }
+
+            // 4. Texture. This is the layer the refraction bites on: without
+            //    it the face is a tint over a smooth ramp and a bend of any
+            //    size lands on the same value.
+            let texture = dusk_texture(nx, ny, width) / peak;
+            let luma = 0.2126 * r + 0.7152 * g + 0.0722 * b;
+            let amplitude = 5.2 * (0.35 + 0.65 * clamp(luma * 4.0 / 255.0, 0.0, 1.0));
+            let textured = (texture * 2.0 - 1.0) * amplitude;
+            r += textured;
+            g += textured;
+            b += textured;
+
+            // 5. The vignette: the frame falls away at its corners.
+            let radius = f_sqrt(sq((nx - 0.5) / 0.82) + sq((ny - 0.5) / 0.82));
+            let fall = 1.0 - 0.50 * f_pow(clamp(radius - 0.36, 0.0, 2.0), 1.5);
+            let fall = clamp(fall, 0.42, 1.0);
+            r *= fall;
+            g *= fall;
+            b *= fall;
+
+            // 6. One level of dither, so the ramps never band.
+            let dither = (hash(x, y) & 0xff) as f32 / 255.0 - 0.5;
+            target.write(
+                x,
+                y,
+                Color::rgb(
+                    (clamp(r + dither, 0.0, 255.0) + 0.5) as u8,
+                    (clamp(g + dither, 0.0, 255.0) + 0.5) as u8,
+                    (clamp(b + dither, 0.0, 255.0) + 0.5) as u8,
+                ),
+            );
+        }
+    }
+}
+
+/// The three octaves summed, 0 to 1 before the peak normalisation.
+fn dusk_texture(nx: f32, ny: f32, width: f32) -> f32 {
+    let mut total = 0.0;
+    let mut index = 0;
+    while index < 3 {
+        let cell = (width / DUSK_CELLS[index]).max(1.0) as i32;
+        let sample = noise((nx * width) as i32, (ny * width) as i32, cell) as f32 / 255.0;
+        total += DUSK_WEIGHTS[index] * sample;
+        index += 1;
+    }
+    total
+}
+
+/// The texture's own peak over the frame, so the layer is normalised rather
+/// than tuned: the weights add to one, but the octaves do not reach their
+/// maximum in the same place.
+fn dusk_texture_peak(width: f32, height: f32) -> f32 {
+    let mut peak = 0.0f32;
+    let mut y = 0.0;
+    while y < height {
+        let mut x = 0.0;
+        while x < width {
+            let value = dusk_texture(x / width, y / height, width);
+            if value > peak {
+                peak = value;
+            }
+            x += 4.0;
+        }
+        y += 4.0;
+    }
+    if peak <= 0.0 {
+        1.0
+    } else {
+        peak
+    }
+}
+
+/// Five octaves of one-dimensional value noise, 0 to 1: the ridge crests'
+/// break-up, at the scale a ridge line has rather than the scale of grain.
+fn noise5(nx: f32) -> f32 {
+    let mut total = 0.0;
+    let mut weight = 0.0;
+    let mut amplitude = 1.0;
+    let mut cells = 8.0;
+    let mut octave = 0;
+    while octave < 5 {
+        let position = nx * cells;
+        let base = f_floor(position);
+        let fraction = position - base;
+        let smooth = fraction * fraction * (3.0 - 2.0 * fraction);
+        let low = (hash(base as i32, 0) & 0xff) as f32 / 255.0;
+        let high = (hash(base as i32 + 1, 0) & 0xff) as f32 / 255.0;
+        total += amplitude * (low + (high - low) * smooth);
+        weight += amplitude;
+        amplitude *= 0.5;
+        cells *= 2.0;
+        octave += 1;
+    }
+    total / weight
+}
+
+const TAU: f32 = 6.283_185_5;
+
+fn sq(value: f32) -> f32 {
+    value * value
+}
+
+fn clamp(value: f32, low: f32, high: f32) -> f32 {
+    if value < low {
+        low
+    } else if value > high {
+        high
+    } else {
+        value
+    }
+}
+
+/// Floor without std: `as` truncates toward zero, which is not the same thing
+/// for a negative number, and the noise's lattice has to be continuous across
+/// zero or the crest gets a seam at the left edge.
+fn f_floor(value: f32) -> f32 {
+    let truncated = value as i32 as f32;
+    if value < truncated {
+        truncated - 1.0
+    } else {
+        truncated
+    }
+}
+
+/// Square root without std, by Newton's method: the vignette needs one and the
+/// kernel has no libm.
+fn f_sqrt(value: f32) -> f32 {
+    if value <= 0.0 {
+        return 0.0;
+    }
+    let mut guess = value;
+    let mut step = 0;
+    while step < 24 {
+        guess = 0.5 * (guess + value / guess);
+        step += 1;
+    }
+    guess
+}
+
+/// `e` to the power `value`, without std: `e^x = 2^k * e^r` with `r` small
+/// enough that nine terms are exact to a level.
+fn f_exp(value: f32) -> f32 {
+    if value < -80.0 {
+        return 0.0;
+    }
+    if value > 80.0 {
+        return 3.4e38;
+    }
+    let k = if value >= 0.0 {
+        (value * 1.442_695 + 0.5) as i32
+    } else {
+        (value * 1.442_695 - 0.5) as i32
+    };
+    let r = value - k as f32 * 0.693_147_2;
+    let mut term = 1.0;
+    let mut sum = 1.0;
+    let mut n = 1;
+    while n < 10 {
+        term *= r / n as f32;
+        sum += term;
+        n += 1;
+    }
+    let scale = f32::from_bits(((k + 127) as u32) << 23);
+    sum * scale
+}
+
+/// Natural logarithm, by range reduction into [0.5, 1) and the `atanh` series.
+fn f_ln(value: f32) -> f32 {
+    if value <= 0.0 {
+        return -88.0;
+    }
+    let mut mantissa = value;
+    let mut exponent = 0i32;
+    while mantissa >= 1.0 {
+        mantissa *= 0.5;
+        exponent += 1;
+    }
+    while mantissa < 0.5 {
+        mantissa *= 2.0;
+        exponent -= 1;
+    }
+    let z = (mantissa - 1.0) / (mantissa + 1.0);
+    let z2 = z * z;
+    let series = z * (1.0 + z2 * (1.0 / 3.0 + z2 * (1.0 / 5.0 + z2 * (1.0 / 7.0 + z2 / 9.0))));
+    2.0 * series + exponent as f32 * 0.693_147_2
+}
+
+/// `value` to the power `power`, both positive: `e^(p ln x)`.
+fn f_pow(value: f32, power: f32) -> f32 {
+    if value <= 0.0 {
+        0.0
+    } else {
+        f_exp(power * f_ln(value))
+    }
+}
+
+/// Sine, by range reduction to a quarter turn and a nine-term series.
+fn f_sin(value: f32) -> f32 {
+    let mut x = value - TAU * f_floor(value / TAU + 0.5);
+    let mut sign = 1.0;
+    if x > TAU * 0.25 {
+        x = TAU * 0.5 - x;
+    } else if x < -TAU * 0.25 {
+        x = -TAU * 0.5 - x;
+    }
+    if x < 0.0 {
+        x = -x;
+        sign = -1.0;
+    }
+    let x2 = x * x;
+    let series = x * (1.0 - x2 / 6.0 * (1.0 - x2 / 20.0 * (1.0 - x2 / 42.0 * (1.0 - x2 / 72.0))));
+    sign * series
+}
