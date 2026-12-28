@@ -88,6 +88,23 @@ pub fn sample_backdrop(backdrop: &Surface, x: i64, y: i64) -> Color {
 pub const BEVEL_RAMP: i64 = 4;
 pub const BEVEL_HIGHLIGHT: i64 = 2;
 
+/// How far apart the three channels bend, in thousandths of the bend itself.
+///
+/// A phone's glass bar was measured across its rim: a warm fringe rising to
+/// +68 in red-minus-blue inside the rim over four or five pixels, the sign
+/// flipping at the rim, and a cool band reaching -45 over about four pixels
+/// outside it, that outer band also being the bright specular edge. The
+/// separation there is around five pixels on a bend of tens of pixels, so the
+/// spread is a fraction of the bend rather than a fixed number of pixels.
+///
+/// Twenty thousandths, two per cent, is what real glass does: soda-lime's index
+/// moves about that much across the visible band. It is not chosen to be seen.
+/// On this scene it is not seen - the backdrop's red-minus-blue spans 57 levels
+/// across the whole frame, so two per cent of a bend lands on nearly the same
+/// colour - and it will only show where a window's edge crosses text or another
+/// window, which is where the reference's own fringes live.
+pub const DISPERSION: i64 = 20;
+
 pub fn paint(
     target: &Surface,
     backdrop: &Surface,

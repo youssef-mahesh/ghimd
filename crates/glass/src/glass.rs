@@ -858,17 +858,41 @@ fn downsample_linear_refracted(
             // across, so the field does not change inside it.
             let (walk_x, walk_y) =
                 refraction_walk(shape, push, band, origin_x + x * step + step / 2, origin_y + y * step + step / 2);
+
+            // Dispersion, before the frost rather than after it. The three
+            // channels are displaced by different amounts, so each one reads
+            // its own place in the room; then the cell is averaged and the
+            // blur follows, which is the order the light takes. Doing this on
+            // the blurred copy instead separates an image the blur has already
+            // averaged back together, and it shows almost nothing: measured,
+            // three levels against the fifty a hard edge gives here.
+            // The spread is a fraction of the walk, so it is largest at the rim
+            // and nothing where the walk is nothing - the flat face never sees
+            // it - and it adds no colour of its own.
+            let spread_x = walk_x * refraction::DISPERSION as i32 / 1000;
+            let spread_y = walk_y * refraction::DISPERSION as i32 / 1000;
             let mut sum = [0i64; 4];
             for dy in 0..step {
                 for dx in 0..step {
-                    let color = source.read(
-                        origin_x + x * step + dx + walk_x,
-                        origin_y + y * step + dy + walk_y,
-                    );
-                    sum[0] += gfx::blend::to_linear(color.r) as i64;
-                    sum[1] += gfx::blend::to_linear(color.g) as i64;
-                    sum[2] += gfx::blend::to_linear(color.b) as i64;
-                    sum[3] += color.a as i64;
+                    let left = origin_x + x * step + dx + walk_x;
+                    let top = origin_y + y * step + dy + walk_y;
+                    if spread_x == 0 && spread_y == 0 {
+                        // No bend here, so nothing to separate: one read, the
+                        // cost this pass had before the dispersion existed.
+                        let color = source.read(left, top);
+                        sum[0] += gfx::blend::to_linear(color.r) as i64;
+                        sum[1] += gfx::blend::to_linear(color.g) as i64;
+                        sum[2] += gfx::blend::to_linear(color.b) as i64;
+                        sum[3] += color.a as i64;
+                        continue;
+                    }
+                    let red = source.read(left - spread_x, top - spread_y);
+                    let green = source.read(left, top);
+                    let blue = source.read(left + spread_x, top + spread_y);
+                    sum[0] += gfx::blend::to_linear(red.r) as i64;
+                    sum[1] += gfx::blend::to_linear(green.g) as i64;
+                    sum[2] += gfx::blend::to_linear(blue.b) as i64;
+                    sum[3] += green.a as i64;
                 }
             }
             destination.write(
