@@ -83,8 +83,10 @@ pub fn sample_backdrop(backdrop: &Surface, x: i64, y: i64) -> Color {
 
 /// Paints the bevel band of a panel: the refracted backdrop, the highlight and
 /// the inner line. The flat interior is left to the caller.
-/// The ramp the bevel's highlight falls over, in pixels.
+/// The ramp the bevel's highlight falls over, in pixels, and its height in
+/// tenths of what the profile gives.
 pub const BEVEL_RAMP: i64 = 4;
+pub const BEVEL_HIGHLIGHT: i64 = 4;
 
 pub fn paint(
     target: &Surface,
@@ -167,7 +169,12 @@ pub fn paint(
                 ONE / 4
             };
 
-            let highlight = falloff * sheen / ONE;
+            // A bevel is a suggestion, not a line. Measured before this, the
+            // ramp reached 88 at the edge against a face of 49, so the panel's
+            // edge was the loudest thing on the screen and quieting the rim
+            // could not quiet it. The ramp keeps its shape and loses six
+            // tenths of its height.
+            let highlight = falloff * sheen / ONE * BEVEL_HIGHLIGHT / 10;
             let alpha = highlight * bevel.highlight.a as i64 / ONE;
             if alpha > 0 {
                 color = bevel

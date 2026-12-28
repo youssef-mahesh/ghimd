@@ -46,7 +46,7 @@ pub fn paint_window(
     radius: i32,
     behind: &Surface,
     at: (i32, i32),
-    lift: Color,
+    elevation: f32,
     light: (f32, f32),
 ) {
     let clip = surface.bounds();
@@ -79,7 +79,11 @@ pub fn paint_window(
         };
         let sample = Color::rgba(mix(a.r, b.r, c.r, d.r), mix(a.g, b.g, c.g, d.g), mix(a.b, b.b, c.b, d.b), 255);
         let derived = face.apply(sample);
-        let lifted = lift.over(derived);
+        // Elevation multiplies rather than painting white over the face: more
+        // light on the same surface keeps the hue, and a warm face stays warm
+        // as it rises.
+        let lift = |v: u8| ((v as f32 * elevation).min(255.0)) as u8;
+        let lifted = Color::rgba(lift(derived.r), lift(derived.g), lift(derived.b), 255);
         // The rim is a ramp over the first three pixels inside the edge, and
         // its strength is a function of how far inside the pixel is and
         // nothing else. So the straight runs and the arcs are the same
@@ -136,6 +140,40 @@ pub fn paint_window(
         surface.blend(x, y, lit.scaled_alpha(coverage, shape_mod::SAMPLES));
     });
     let inset = layout::PANEL_PADDING;
+    // Secondary text is a function of the face, not a constant. A fixed grey
+    // chosen against a dark face was measured at 2.19 to 1 against the lifted
+    // one - below any readable ratio - because the face rose and the grey did
+    // not. So the mix toward white is the smallest that reaches 4.5 to 1 on
+    // this face, whatever the face turns out to be.
+    let face_here = surface.read(card.x + inset, card.y + inset + 2);
+    let secondary = {
+        let luma = |c: Color| {
+            0.2126 * c.r as f32 + 0.7152 * c.g as f32 + 0.0722 * c.b as f32
+        };
+        let contrast = |a: Color, b: Color| {
+            let (x, y) = (luma(a) / 255.0, luma(b) / 255.0);
+            let (hi, lo) = if x > y { (x, y) } else { (y, x) };
+            (hi + 0.05) / (lo + 0.05)
+        };
+        let mix = |t: f32| {
+            let channel = |v: u8| (v as f32 + (255.0 - v as f32) * t) as u8;
+            Color::rgba(
+                channel(face_here.r),
+                channel(face_here.g),
+                channel(face_here.b),
+                255,
+            )
+        };
+        let mut chosen = mix(1.0);
+        for step in 1..=20 {
+            let candidate = mix(step as f32 / 20.0);
+            if contrast(candidate, face_here) >= 4.5 {
+                chosen = candidate;
+                break;
+            }
+        }
+        chosen
+    };
     text::draw(
         surface,
         card.x + inset,
@@ -151,7 +189,7 @@ pub fn paint_window(
         card.y + inset + typography::HEADING.line_height() + space::XS + typography::CAPTION.ascent(),
         "a window, drawn into its own canvas",
         typography::CAPTION,
-        color::TEXT_TERTIARY,
+        secondary,
         clip,
     );
 }

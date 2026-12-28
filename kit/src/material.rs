@@ -70,7 +70,10 @@ pub enum Realisation {
     /// through, so it is never a raised fill - a raised fill sits below the
     /// panel it is raised within, and a window over one would read as a hole
     /// in it.
-    SurfaceAbove { colour: Color },
+    /// `lift` is the elevation as a percentage of the surface's own face: 138
+    /// is a plane standing 38 percent above what it covers. An integer because
+    /// a realisation is compared, and a float is not comparable.
+    SurfaceAbove { lift: u16 },
     /// Nothing is drawn.
     Nothing,
 }
@@ -226,7 +229,7 @@ fn fill_for(request: Request, state: State) -> Realisation {
 fn degraded(role: Role, state: State) -> Realisation {
     match role {
         Role::Window => Realisation::SurfaceAbove {
-            colour: color::SURFACE_ABOVE,
+            lift: color::SURFACE_ABOVE_LIFT,
         },
         _ => Realisation::RaisedFill {
             colour: raised_for(state),

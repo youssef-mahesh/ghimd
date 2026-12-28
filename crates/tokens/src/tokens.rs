@@ -51,13 +51,16 @@ pub mod color {
     /// light: white at alpha 3 over sRGB 29 mixes to sRGB 43, the step a window
     /// takes over the panel band. Alpha 1 gives 34 and the window disappears
     /// into the panel; alpha 15 gives 75, a card.
-    /// The lift a surface that stands above the stack carries. Not a token
-    /// number: a window that derives its face from the panel under it and then
-    /// lifts by three percent comes out the same value as the panel, and the
-    /// only thing left saying there are two planes is the rim - which is why
-    /// the rim had to shout. At 0x13 it reads as a plane standing off the panel
-    /// by about fourteen levels, which is the order of the shadow it casts.
-    pub const SURFACE_ABOVE: Color = Color::rgba(0xff, 0xff, 0xff, 0x13);
+    /// The lift a surface that stands above the stack carries, as a factor on
+    /// its own face. Lifting a colour means more light on it, not white paint
+    /// over it, and more light multiplies: a warm face stays warm as it rises.
+    /// An additive white lift can only move every channel toward white, so the
+    /// further it lifts the more of the hue it spends - measured, an additive
+    /// lift took 71,41,34 to 98,81,79, which is a warm surface turned mauve.
+    ///
+    /// 1.38 puts the red channel 27 levels above the panel's face, which is the
+    /// order of the shadow the window casts.
+    pub const SURFACE_ABOVE_LIFT: u16 = 138;
 
     /// One-pixel separators. There is one edge per surface; a line inside a
     /// panel only ever separates two different things.
@@ -202,11 +205,11 @@ pub mod shadow {
     /// Downwards offset of the silhouette, in pixels.
     pub const OFFSET_Y: i32 = 14;
     /// Blur order of the silhouette's Gaussian.
-    pub const BLUR_ORDER: usize = 14;
+    pub const BLUR_ORDER: usize = 10;
     /// Pixels of falloff kept around the silhouette.
     pub const SPREAD: i32 = 28;
     /// Opacity of the darkest part.
-    pub const ALPHA: u8 = 0x8c;
+    pub const ALPHA: u8 = 0xff;
 }
 
 /// The layout: the four zones, on the spacing scale.
