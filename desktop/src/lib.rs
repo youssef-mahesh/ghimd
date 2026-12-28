@@ -207,6 +207,11 @@ pub enum Hit {
 #[derive(Clone, Copy)]
 pub struct FrameStats {
     pub frame_ms: f32,
+    /// What the last glass rebuild cost, in milliseconds. A rebuild happens
+    /// when the backdrop or the layout changes, not every frame, so this is
+    /// usually the last one rather than the current one - and once the scene
+    /// invalidates every frame it becomes the number the frame is made of.
+    pub glass_ms: f32,
     pub interval_ms: f32,
     pub damaged: usize,
     pub damage_area: i64,
@@ -234,6 +239,7 @@ impl FrameStats {
     pub const fn new() -> Self {
         Self {
             frame_ms: 0.0,
+            glass_ms: 0.0,
             interval_ms: 0.0,
             damaged: 0,
             damage_area: 0,
@@ -1584,11 +1590,19 @@ impl Desktop {
         );
         y += typography::HEADING.line_height() + space::SM;
 
+        // The caption carries the glass rebuild's cost. It sits here rather
+        // than in the rows below because the rows are a fixed grid with a chart
+        // under them, and one more row moves everything below it.
+        let mut caption = Buf::new();
+        caption
+            .push_str("render and present, glass ")
+            .push_fixed2(self.stats.glass_ms)
+            .push_str(" ms");
         text::draw(
             screen,
             x,
             y + typography::MICRO.ascent(),
-            "render and present, last drawn frame",
+            caption.as_str(),
             typography::MICRO,
             color::TEXT_TERTIARY,
             clip,
