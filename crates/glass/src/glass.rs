@@ -564,10 +564,16 @@ fn apply_face(sample: Color, face: Face) -> Color {
         (luma + (value - luma) * saturation).clamp(0.0, 1.0)
     };
 
+    // The band is applied to a luminance computed in linear light, and the
+    // result is written as an encoded byte rather than converted back. That is
+    // what the source does, and it is checkable: a backdrop at sRGB 20 through
+    // this transform gives 34, which is where the platform's dark glass
+    // measures. Converting the result back to sRGB instead gives 102, which is
+    // what a mid-grey panel and unreadable text look like.
     Color::rgba(
-        gfx::blend::to_srgb((shape(r) * 65535.0) as u32),
-        gfx::blend::to_srgb((shape(g) * 65535.0) as u32),
-        gfx::blend::to_srgb((shape(b) * 65535.0) as u32),
+        (shape(r).clamp(0.0, 1.0) * 255.0) as u8,
+        (shape(g).clamp(0.0, 1.0) * 255.0) as u8,
+        (shape(b).clamp(0.0, 1.0) * 255.0) as u8,
         sample.a,
     )
 }
