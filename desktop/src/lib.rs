@@ -1493,6 +1493,18 @@ impl Desktop {
             if !rect.overlaps(clip) {
                 continue;
             }
+            // The band first, full-bleed across the panel, then the row's own
+            // type on top of it.
+            let hover = self.row_hover[index].value(self.now);
+            if hover > 0.0 {
+                let band = Rect::new(self.layout.main.x, rect.y, self.layout.main.w, rect.h);
+                if band.overlaps(clip) {
+                    screen.fill_rect(
+                        band,
+                        color::SELECTION.with_alpha((hover * color::SELECTION.a as f32) as u8),
+                    );
+                }
+            }
             ListRow {
                 title,
                 detail,

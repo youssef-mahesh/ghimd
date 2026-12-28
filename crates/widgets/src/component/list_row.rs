@@ -36,17 +36,13 @@ impl<'a> ListRow<'a> {
         // no rounded box, no rim, no accent. The row is the same surface it was,
         // one step lighter, which is what "this one" looks like without drawing
         // a second surface inside the first.
-        if self.selected {
-            // A full-bleed band with square ends and a small step, not a card:
-            // a rounded highlight with a rim reads as a surface inside a
-            // surface, which is the thing that keeps coming back one level
-            // down. Twelve levels of lightness says "this line" without saying
-            // "this box".
-            target.fill_rect(rect, color::SELECTION);
-        }
-        if state.hover > 0.0 || state.press > 0.0 {
-            shape.fill(target, surface_color(state), clip);
-        }
+        // The row draws no background at all. A highlighted row is a
+        // full-bleed band painted by the surface it belongs to, across that
+        // surface's own width: a rounded highlight inside a panel is a card
+        // inside a card, which is the thing that keeps coming back one level
+        // down, and a band inset to the content edge reads as a bar floating in
+        // the panel rather than as a row of it.
+        let _ = (&shape, &self.selected);
         if state.focus > 0.0 {
             shape.stroke(
                 target,

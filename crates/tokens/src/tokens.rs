@@ -45,7 +45,7 @@ pub mod color {
     pub const RAISED: Color = Color::rgba(0xff, 0xc4, 0x9e, 0x0a);
     /// A selected line: a small lightness step across a full-bleed band, with
     /// no radius and no rim. Twelve levels, not forty-three.
-    pub const SELECTION: Color = Color::rgba(0xff, 0xff, 0xff, 0x0d);
+    pub const SELECTION: Color = Color::rgba(0xff, 0xc4, 0x9e, 0x08);
     pub const RAISED_HOVER: Color = Color::rgba(0xff, 0xc4, 0x9e, 0x12);
     pub const RAISED_PRESSED: Color = Color::rgba(0xff, 0xc4, 0x9e, 0x1c);
     /// The face a window paints, before its elevation. A window's canvas is
