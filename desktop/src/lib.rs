@@ -911,7 +911,7 @@ impl Desktop {
             screen,
             content.x,
             content.y + typography::HEADING.line_height() + space::XS + typography::CAPTION.ascent(),
-            "Phase 1 \u{00b7} the kit and the desktop",
+            "The kernel, its memory and its interrupts",
             typography::CAPTION,
             color::TEXT_TERTIARY.with_alpha(alpha),
             clip,
