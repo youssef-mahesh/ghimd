@@ -109,6 +109,11 @@ pub fn paint_dusk(target: &Surface, area: Rect) {
         index += 1;
     }
 
+    let cells = [
+        (width / DUSK_CELLS[0]).max(1.0) as i32,
+        (width / DUSK_CELLS[1]).max(1.0) as i32,
+        (width / DUSK_CELLS[2]).max(1.0) as i32,
+    ];
     for x in area.x..area.right() {
         let nx = (x - area.x) as f32 / width;
 
@@ -124,6 +129,12 @@ pub fn paint_dusk(target: &Surface, area: Rect) {
         }
         let sun_x = sq((nx - 0.26) / 0.24);
         let radius_x = sq((nx - 0.5) / 0.82);
+        let column = x - area.x;
+        let mut noise_columns = [
+            NoiseColumn::begin(cells[0], column, 0),
+            NoiseColumn::begin(cells[1], column, 0),
+            NoiseColumn::begin(cells[2], column, 0),
+        ];
 
         for y in area.y..area.bottom() {
             let row = (y - area.y) as usize;
@@ -177,7 +188,15 @@ pub fn paint_dusk(target: &Surface, area: Rect) {
             // Texture. This is the layer the refraction bites on: without it
             // the face is a tint over a smooth ramp and a bend of any size
             // lands on the same value.
-            let texture = dusk_texture(nx, ny, width) / peak;
+            // The generator addresses its noise in width-relative units on both
+            // axes, so the row coordinate is the frame's row scaled by the
+            // width, not the row index: `(ny * width)`, exactly as `noise` was
+            // given it before.
+            let sample_y = (ny * width) as i32;
+            let texture = (DUSK_WEIGHTS[0] * (noise_columns[0].value(sample_y) as f32 / 255.0)
+                + DUSK_WEIGHTS[1] * (noise_columns[1].value(sample_y) as f32 / 255.0)
+                + DUSK_WEIGHTS[2] * (noise_columns[2].value(sample_y) as f32 / 255.0))
+                / peak;
             let luma = 0.2126 * r + 0.7152 * g + 0.0722 * b;
             let amplitude = 5.2 * (0.35 + 0.65 * clamp(luma * 4.0 / 255.0, 0.0, 1.0));
             let textured = (texture * 2.0 - 1.0) * amplitude;
@@ -187,12 +206,21 @@ pub fn paint_dusk(target: &Surface, area: Rect) {
 
             // The vignette: the frame falls away at its corners, and it is flat
             // inside its own radius, where the power is skipped.
-            let radius = f_sqrt(radius_x + sq((ny - 0.5) / 0.82));
-            let over = radius - 0.36;
-            let fall = if over <= 0.0 {
+            // The vignette is flat inside its own radius, and that is most of
+            // the frame. Testing the squared radius first skips a square root
+            // that is twenty-four Newton steps and a power on top of it: the
+            // same answer, because inside the radius the answer is one.
+            let radius_squared = radius_x + sq((ny - 0.5) / 0.82);
+            let fall = if radius_squared <= 0.36 * 0.36 {
                 1.0
             } else {
-                clamp(1.0 - 0.50 * f_pow(clamp(over, 0.0, 2.0), 1.5), 0.42, 1.0)
+                let radius = f_sqrt(radius_squared);
+                let over = radius - 0.36;
+                if over <= 0.0 {
+                    1.0
+                } else {
+                    clamp(1.0 - 0.50 * f_pow(clamp(over, 0.0, 2.0), 1.5), 0.42, 1.0)
+                }
             };
             r *= fall;
             g *= fall;
@@ -210,6 +238,61 @@ pub fn paint_dusk(target: &Surface, area: Rect) {
                 ),
             );
         }
+    }
+}
+
+/// One cell size's noise down one column, advanced as the row advances instead
+/// of recomputed for every pixel.
+///
+/// `noise` asks the hash four times for every pixel - the four corners of the
+/// cell - and a cell is two to six pixels tall, so most of those answers are
+/// the same as the pixel above's. This keeps the four corners of the current
+/// cell and rolls them forward when the row changes: the same numbers, in the
+/// same order, computed twice per cell instead of four times per pixel. The
+/// interpolation is untouched, which is why the output is identical rather than
+/// nearly identical.
+struct NoiseColumn {
+    cell: i32,
+    cx: i32,
+    fx: u32,
+    cy: i32,
+    a: u32,
+    b: u32,
+    c: u32,
+    d: u32,
+}
+
+impl NoiseColumn {
+    fn begin(cell: i32, x: i32, first_y: i32) -> Self {
+        let cell = cell.max(1);
+        let cx = x.div_euclid(cell);
+        let fx = (x.rem_euclid(cell) * 255 / cell) as u32;
+        let cy = first_y.div_euclid(cell);
+        Self {
+            cell,
+            cx,
+            fx,
+            cy,
+            a: hash(cx, cy) & 0xff,
+            b: hash(cx + 1, cy) & 0xff,
+            c: hash(cx, cy + 1) & 0xff,
+            d: hash(cx + 1, cy + 1) & 0xff,
+        }
+    }
+
+    fn value(&mut self, y: i32) -> u32 {
+        let cy = y.div_euclid(self.cell);
+        while self.cy < cy {
+            self.cy += 1;
+            self.a = self.c;
+            self.b = self.d;
+            self.c = hash(self.cx, self.cy + 1) & 0xff;
+            self.d = hash(self.cx + 1, self.cy + 1) & 0xff;
+        }
+        let fy = (y.rem_euclid(self.cell) * 255 / self.cell) as u32;
+        let top = self.a * (255 - self.fx) + self.b * self.fx;
+        let bottom = self.c * (255 - self.fx) + self.d * self.fx;
+        (top * (255 - fy) + bottom * fy) / (255 * 255)
     }
 }
 

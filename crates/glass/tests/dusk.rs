@@ -66,6 +66,21 @@ fn the_dusk_lands_on_the_numbers_it_was_drawn_to() {
         y += 20;
     }
 
+    // The bake, exactly as it lands in the backplate, so a change to the
+    // generator can be proved identical rather than argued identical.
+    {
+        let mut bytes = Vec::with_capacity(width * height * 3);
+        for y in 0..height as i32 {
+            for x in 0..width as i32 {
+                let c = screen.read(x, y);
+                bytes.push(c.r);
+                bytes.push(c.g);
+                bytes.push(c.b);
+            }
+        }
+        std::fs::write("/tmp/scene_bake.rgb", &bytes).unwrap();
+    }
+
     let start = std::time::Instant::now();
     for _ in 0..5 {
         backdrop::paint_dusk(&screen, screen.bounds());
