@@ -325,8 +325,12 @@ impl Compositor {
         for row in 0..area.h {
             let local_y = area.y + row - window.rect.y;
             let inset = corner_inset(local_y, window.rect.h, window.radius);
-            let left = area.x + inset;
-            let right = area.right() - inset;
+            // The silhouette comes from the window's own rectangle; the damaged
+            // region only decides which part of that row's span is written. Pull
+            // the span in from the region's edge instead and every region that
+            // does not start at the window's edge gets a notch cut out of it.
+            let left = area.x.max(window.rect.x + inset);
+            let right = area.right().min(window.rect.right() - inset);
             if right <= left {
                 continue;
             }
@@ -491,7 +495,9 @@ impl Compositor {
             for y in bounds.y..bounds.bottom() {
                 let local_y = y - window.rect.y;
                 let inset = corner_inset(local_y, window.rect.h, window.radius);
-                for x in (bounds.x + inset)..(bounds.right() - inset) {
+                for x in (bounds.x.max(window.rect.x + inset))
+                    ..(bounds.right().min(window.rect.right() - inset))
+                {
                     // The canvas is read in its own coordinates; the window's
                     // position is the destination's, not the source's.
                     let color = canvas.read(x - window.origin.0, y - window.origin.1);
