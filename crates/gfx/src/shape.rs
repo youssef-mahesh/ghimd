@@ -15,6 +15,15 @@
 //! The distance field is also what the glass bevel uses: the gradient of the
 //! same field is the surface normal there, so the rim highlight and the shape
 //! of the rim can never disagree.
+//!
+//! Two rules earned the hard way, and both cost a frame when they are broken:
+//! a scan that walks in from an end must be bounded by the geometry that
+//! justifies it, or a row that is entirely edge walks its whole width and finds
+//! nothing; and a damaged rectangle must be the size of the work rather than
+//! the size of the thing it belongs to. A caret that repaints its field, a
+//! span search that searches the whole row and a hairline that walks its band
+//! are the same mistake in three places, and the next one will not look like
+//! them.
 
 use crate::draw::Draw;
 use crate::blend::Color;
