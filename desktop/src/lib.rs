@@ -35,6 +35,11 @@ const WINDOW_CORNER: i32 = 26;
 const FACE_FALLOFF: i32 = 34;
 const FACE_FALLOFF_DEPTH: u8 = 14;
 
+/// The hairline around a window: one pixel, and how far below the window's own
+/// face it sits. A boundary, not a highlight.
+const HAIRLINE: i32 = 1;
+const HAIRLINE_DEPTH: u8 = 10;
+
 pub fn paint_window(
     surface: &Surface,
     card: Rect,
@@ -79,30 +84,12 @@ pub fn paint_window(
         };
         let sample = Color::rgba(mix(a.r, b.r, c.r, d.r), mix(a.g, b.g, c.g, d.g), mix(a.b, b.b, c.b, d.b), 255);
         let mut derived = face.apply(sample);
-        // The same falloff a panel's face has: a pane's light path lengthens at
-        // its border, so its face is not one value across it. A window without
-        // this was a sheet of one colour laid on a panel that is not.
-        let edge = (x - card.x)
-            .min(y - card.y)
-            .min(card.right() - x)
-            .min(card.bottom() - y)
-            .max(0);
-        if edge < FACE_FALLOFF {
-            let t = (FACE_FALLOFF - edge) as u32;
-            // The rim's own pixels are not fallen off, for the same reason the
-            // panels' are not: the rim lifts the face, and a face already down
-            // fourteen levels has nothing to lift.
-            let enter = (edge - gfx::shape::Shape::RIM_WIDTH as i32 + 1).max(0) as u32;
-            let amount = (t * t * FACE_FALLOFF_DEPTH as u32 * enter.min(4)
-                / (FACE_FALLOFF as u32 * FACE_FALLOFF as u32 * 4)) as u8;
-            // A darkening of the colour, not a reduction of its alpha: this
-            // pixel is opaque, and the alpha below is overwritten with the
-            // lift's own. The first version scaled the alpha and did nothing at
-            // all - traced on the running build, the face read 93,14,0 before
-            // the falloff and 93,14,0 after it.
-            let darken = |v: u8| (v as u32 * (255 - amount as u32) / 255) as u8;
-            derived = Color::rgba(darken(derived.r), darken(derived.g), darken(derived.b), 255);
-        }
+        // No falloff at the border. A panel darkens toward its own edge because
+        // a pane's light path lengthens there, and a window inherited that rule
+        // when the two were made the same object. What it produces is a window
+        // whose perimeter is a different tone from its interior - fourteen
+        // levels over thirty-four pixels - and that is the thing being removed.
+        // A window is one piece of glass from edge to edge.
         // Elevation multiplies rather than painting white over the face: more
         // light on the same surface keeps the hue, and a warm face stays warm
         // as it rises.
@@ -138,11 +125,36 @@ pub fn paint_window(
             1,
             &shape,
             tint,
-            &glass::refraction::Bevel::DEFAULT,
+            // The bend, without the lip: the highlight is what made the edge
+            // brighter than the face, and the face is what the edge has to
+            // match. The displacement, the width and the falloff stay.
+            &glass::refraction::Bevel {
+                highlight: Color::rgba(0, 0, 0, 0),
+                ..glass::refraction::Bevel::DEFAULT
+            },
             clip,
         );
     }
-    shape.rim(surface, light, lift, clip);
+    // No rim light. The perimeter must not be a different tone from the
+    // interior, and a rim is exactly that: a lit line around the edge.
+    let _ = (light, lift);
+
+    // With the rim and the lip gone, the window's boundary against a dark panel
+    // is the same tone on both sides - measured at x=600, 24 outside and 24
+    // inside - so the edge is not visible at all there. A window that has no
+    // edge is not a window. This is the thinnest thing that gives it back: one
+    // pixel, a few levels *below* the face rather than above it, so it is a
+    // boundary and not a highlight.
+    {
+        let face_here = surface.read(card.x + HAIRLINE + 1, card.y + HAIRLINE + 1);
+        let darker = |v: u8| v.saturating_sub(HAIRLINE_DEPTH);
+        shape.stroke(
+            surface,
+            HAIRLINE,
+            Color::rgba(darker(face_here.r), darker(face_here.g), darker(face_here.b), 255),
+            clip,
+        );
+    }
 
     // The edge band. A window is a rectangle whose edges are dark the whole way
     // round with its content inside them, not one flat card: the perimeter is
