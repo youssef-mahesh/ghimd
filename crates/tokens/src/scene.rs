@@ -72,8 +72,8 @@ impl Scene {
     /// Neutral grey, no hue: sky, three ridges, mist, and one light above and
     /// to the left, which is where the rim highlight thinks the light is.
     pub const DEFAULT: Scene = Scene {
-        sky_top: Color::rgb(0x0b, 0x0b, 0x0b),
-        sky_bottom: Color::rgb(0x21, 0x21, 0x21),
+        sky_top: Color::rgb(0x07, 0x07, 0x07),
+        sky_bottom: Color::rgb(0x17, 0x17, 0x17),
         // Far to near. Each one is a clear step darker than the one behind it,
         // and its foot sits in its own mist, so the layers read as depth
         // instead of one silhouette.
@@ -109,6 +109,6 @@ impl Scene {
         light_x: 380,
         light_y: 470,
         light_radius: 640,
-        light: Color::rgba(0xc8, 0xc8, 0xc8, 0x2a),
+        light: Color::rgba(0xc8, 0xc8, 0xc8, 0x33),
     };
 }
