@@ -313,27 +313,33 @@ pub fn moved_strips(before: Rect, after: Rect) -> [Rect; 4] {
     let union = before.union(after);
     let outer = union.inset(-reach);
     let shared = before.intersect(after);
-    let mut strips = [Rect::NOTHING; 4];
     if shared.is_empty() {
         // No overlap at all: the whole of both positions changed.
-        strips[0] = outer;
-        return strips;
+        return [outer, Rect::NOTHING, Rect::NOTHING, Rect::NOTHING];
     }
-    strips[0] = Rect::new(outer.x, outer.y, shared.x - outer.x, outer.h);
-    strips[1] = Rect::new(
-        shared.right(),
-        outer.y,
-        outer.right() - shared.right(),
-        outer.h,
-    );
-    strips[2] = Rect::new(shared.x, outer.y, shared.w, shared.y - outer.y);
-    strips[3] = Rect::new(
-        shared.x,
-        shared.bottom(),
-        shared.w,
-        outer.bottom() - shared.bottom(),
-    );
-    strips
+    // The four bands of `outer` around `shared`. Every one of them reaches to
+    // the shadow's full extent, not just to the other rectangle's edge: a band
+    // that stops at the old edge leaves the shadow it uncovered unpainted, and
+    // a band that stops short of the reach is a shadow with its falloff cut
+    // off in a straight line. They are disjoint by construction, which matters
+    // because the damage list merges overlapping rectangles into their
+    // bounding box and a bounding box here is the whole window again.
+    [
+        Rect::new(outer.x, outer.y, shared.x - outer.x, outer.h),
+        Rect::new(
+            shared.right(),
+            outer.y,
+            outer.right() - shared.right(),
+            outer.h,
+        ),
+        Rect::new(shared.x, outer.y, shared.w, shared.y - outer.y),
+        Rect::new(
+            shared.x,
+            shared.bottom(),
+            shared.w,
+            outer.bottom() - shared.bottom(),
+        ),
+    ]
 }
 
 /// Moves a window to the top of the stack, everything above it down one place.
