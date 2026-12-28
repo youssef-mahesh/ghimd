@@ -66,6 +66,11 @@ fn the_dusk_lands_on_the_numbers_it_was_drawn_to() {
         y += 20;
     }
 
+    let start = std::time::Instant::now();
+    for _ in 0..5 {
+        backdrop::paint_dusk(&screen, screen.bounds());
+    }
+    println!("bake {:.2} ms each", start.elapsed().as_secs_f64() / 5.0 * 1e3);
     println!("mean {mean:.1} peak {peak:.1} local {low:.1} to {high:.1}");
     assert!((mean - 19.7).abs() < 3.0, "mean {mean}");
     assert!((peak - 74.0).abs() < 8.0, "peak {peak}");
