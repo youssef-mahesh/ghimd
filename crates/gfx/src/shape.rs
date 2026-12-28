@@ -398,9 +398,15 @@ impl<'a> Shape<'a> {
                 let dy = self.distance(x as i64 * one, (y as i64 + 1) * one)
                     - self.distance(x as i64 * one, (y as i64 - 1) * one);
                 let scale = dx.abs().max(dy.abs()).max(1);
-                let lit = (dx * light.0 as i64 + dy * light.1 as i64) / scale;
-                let lit = lit.clamp(0, 1000);
-                let alpha = base as i64 + range as i64 * lit / 1000;
+                let facing = (dx * light.0 as i64 + dy * light.1 as i64) / scale;
+                let lit = facing.clamp(0, 1000);
+                let opposite = (-facing).clamp(0, 1000);
+                // Both lobes, G8: lit^3 + 0.85 * opp^3. A rim that lights only
+                // the side facing the light leaves every other edge invisible,
+                // and that is the loudest reason a panel reads as a rectangle.
+                let lobe = (lit * lit * lit + opposite * opposite * opposite * 85 / 100)
+                    / (1000 * 1000);
+                let alpha = base as i64 + range as i64 * lobe / 1000;
                 target.blend(x, y, colour.with_alpha(alpha.clamp(0, 255) as u8));
             }
         }
