@@ -240,34 +240,42 @@ impl Layout {
         let offset_x = (width - design_width) / 2;
         let offset_y = (height - design_height) / 2;
 
-        // No dead margin. A surface either reaches the screen's edge or the
-        // space between carries the scene; a strip that is neither the surface
-        // nor the scene is a band that breaks the light for nothing. So the
-        // rail runs to the left, top and bottom edges and the command bar to
-        // the bottom, and the only gaps left are the gutters between surfaces.
+        // No dead margin, and no cropped corner. A surface that meets the
+        // screen's edge runs past it by the corner radius, so the corners the
+        // screen cuts off are the ones that would have been rounded and the
+        // surface reads as flush rather than as a panel someone cropped. What
+        // is left visible is square at the edge and rounded toward the inside.
+        let bleed = WINDOW_CORNER;
         let left = offset_x;
         let top = offset_y;
         let right_edge = offset_x + design_width;
         let column_height = design_height - layout::BAR_HEIGHT - layout::GUTTER;
 
-        let rail = Rect::new(left, top, layout::RAIL_WIDTH, design_height);
+        let rail = Rect::new(
+            left - bleed,
+            top - bleed,
+            layout::RAIL_WIDTH + bleed,
+            column_height + bleed,
+        );
+        // The bar starts to the right of the rail: two surfaces that meet get a
+        // gutter and no overlap. Only the screen's own edges are flush.
         let bar = Rect::new(
-            left,
+            rail.right() + layout::GUTTER,
             offset_y + design_height - layout::BAR_HEIGHT,
-            design_width,
-            layout::BAR_HEIGHT,
+            right_edge - (rail.right() + layout::GUTTER) + bleed,
+            layout::BAR_HEIGHT + bleed,
         );
         let right = Rect::new(
             right_edge - layout::RIGHT_WIDTH,
-            top,
-            layout::RIGHT_WIDTH,
-            column_height,
+            top - bleed,
+            layout::RIGHT_WIDTH + bleed,
+            column_height + bleed,
         );
         let main = Rect::new(
             rail.right() + layout::GUTTER,
-            top,
+            top - bleed,
             right.x - layout::GUTTER - (rail.right() + layout::GUTTER),
-            column_height,
+            column_height + bleed,
         );
 
         Self {

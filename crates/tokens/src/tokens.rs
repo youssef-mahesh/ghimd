@@ -220,7 +220,10 @@ pub mod shadow {
     /// Blur order of the silhouette's Gaussian.
     pub const BLUR_ORDER: usize = 14;
     /// Pixels of falloff kept around the silhouette.
-    pub const SPREAD: i32 = 28;
+    /// Pixels of falloff kept around the silhouette. Kept under the gutter,
+    /// because a shadow that spreads wider than the gap between two surfaces
+    /// fills that gap and the strip between them stops being the scene.
+    pub const SPREAD: i32 = 12;
     /// Opacity of the darkest part.
     /// Opacity of the darkest part. Full opacity cost the backplate its detail
     /// under the panels - measured, the block detail went 2.07 to 0.85 - and a

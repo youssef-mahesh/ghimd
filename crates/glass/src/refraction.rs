@@ -149,7 +149,20 @@ pub fn paint(
             let sample_x = point_x + normal_x * shift / ONE;
             let sample_y = point_y + normal_y * shift / ONE;
 
-            let mut color = tint.over(sample_backdrop(backdrop, sample_x, sample_y));
+            // The tint darkens the sample rather than laying a grey over it: a
+            // grey overlay neutralises the hue, which is the same "different
+            // colour" defect as a face derived from its backdrop - and on the
+            // command bar it made the rim read 66,62,61 while everything else
+            // on the screen was umber at hue 21.
+            let sample = sample_backdrop(backdrop, sample_x, sample_y);
+            let keep = 1.0 - (tint.a as f32 / 255.0) * 0.55;
+            let channel = |v: u8| (v as f32 * keep).min(255.0) as u8;
+            let mut color = Color::rgba(
+                channel(sample.r),
+                channel(sample.g),
+                channel(sample.b),
+                sample.a,
+            );
 
             // Fresnel. The gradient normal above is 2D: it says which way the
             // edge faces, not how far the surface tilts. The tilt comes from
@@ -185,10 +198,19 @@ pub fn paint(
             let highlight = falloff * sheen / ONE * BEVEL_HIGHLIGHT / 10;
             let alpha = highlight * bevel.highlight.a as i64 / ONE;
             if alpha > 0 {
-                color = bevel
-                    .highlight
-                    .with_alpha(alpha.min(255) as u8)
-                    .over(color);
+                // The bevel brightens the surface's own colour rather than
+                // painting white over it. White over an umber face is a neutral
+                // grey band, which is the same "different colour" defect as a
+                // face derived from its backdrop - in one element, on every
+                // panel's edge.
+                let gain = 1.0 + (alpha as f32 / 255.0) * 1.6;
+                let channel = |v: u8| (v as f32 * gain).min(255.0) as u8;
+                color = Color::rgba(
+                    channel(color.r),
+                    channel(color.g),
+                    channel(color.b),
+                    color.a,
+                );
             }
 
             // Fade the bevel out towards the flat interior, so the refracted
