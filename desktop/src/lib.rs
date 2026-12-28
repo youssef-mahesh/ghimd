@@ -708,7 +708,11 @@ impl Desktop {
     /// pointer. They sit under the cards, one row each.
     fn row_rect(&self, index: usize) -> Rect {
         let content = self.window_frame().content_rect(self.layout.main);
-        let top = self.card_rect(0).bottom() + space::LG;
+        // The gap between sections is the larger end of the scale; the gaps
+        // inside one are the smaller end. That contrast is what gives the panel
+        // a beat - the window's air is the space after its title, not a bigger
+        // inset.
+        let top = self.card_rect(0).bottom() + space::XL;
         Rect::new(
             content.x,
             top + index as i32 * ListRow::HEIGHT,
@@ -717,13 +721,23 @@ impl Desktop {
         )
     }
 
+    /// Where the first section starts: under the header block, one large step
+    /// below it. The header's own height comes from the type, so the step is
+    /// the only number here.
+    fn section_top(content: Rect) -> i32 {
+        let header = typography::HEADING.line_height()
+            + space::XS
+            + typography::CAPTION.line_height();
+        content.y + header + space::XL
+    }
+
     fn card_rect(&self, index: usize) -> Rect {
         let content = self.window_frame().content_rect(self.layout.main);
         let gap = space::LG;
         let width = (content.w - 2 * gap) / 3;
         Rect::new(
             content.x + index as i32 * (width + gap),
-            content.y + 76,
+            Self::section_top(content),
             width,
             88,
         )

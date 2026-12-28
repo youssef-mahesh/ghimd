@@ -241,7 +241,7 @@ pub mod shadow {
     /// shadow that flattens the scene it falls on is not a shadow. The detail
     /// wins; the shadow reads 9 levels rather than 42, and the window still
     /// floats because its face stands 20 above the panel.
-    pub const ALPHA: u8 = 0x22;
+    pub const ALPHA: u8 = 0x30;
 }
 
 /// The layout: the four zones, on the spacing scale.
