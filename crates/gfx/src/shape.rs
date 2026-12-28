@@ -349,6 +349,59 @@ impl<'a> Shape<'a> {
         }
     }
 
+    /// A one-pixel line just inside the silhouette, taken from the fill's own
+    /// coverage: a pixel is on the line when it is covered and a neighbour is
+    /// not.
+    ///
+    /// This is the hairline for a surface. `stroke` draws a distance field of
+    /// its own, and a field that is not the fill's field drifts off the fill
+    /// where the fill curves: at a corner radius the arc came out with no line
+    /// on it at all, so a window's border broke at every corner. The coverage
+    /// below is the same coverage the fill uses, so the line cannot leave the
+    /// silhouette, and an arc is followed one pixel at a time.
+    pub fn edge(&self, target: &Surface, color: Color, clip: Rect) {
+        const WIDTH: usize = 512;
+        if color.a == 0 {
+            return;
+        }
+        let area = self.bounds().inset(-1).intersect(clip);
+        if area.is_empty() || area.w as usize > WIDTH {
+            // Wider than the row buffers: the old field, rather than nothing.
+            self.stroke(target, 1, color, clip);
+            return;
+        }
+        let width = area.w as usize;
+        let mut previous = [false; WIDTH];
+        let mut current = [false; WIDTH];
+        for y in area.y..area.bottom() {
+            for x in 0..width {
+                current[x] = self.coverage(area.x + x as i32, y) > 0;
+            }
+            for x in 0..width {
+                let here = current[x];
+                let left = x > 0 && current[x - 1];
+                let right = x + 1 < width && current[x + 1];
+                let up = previous[x];
+                let up_left = x > 0 && previous[x - 1];
+                let up_right = x + 1 < width && previous[x + 1];
+                // A covered pixel with an uncovered neighbour, diagonals
+                // included: an arc at forty-five degrees crosses a pixel
+                // corner to corner, so with the four straight neighbours only
+                // there is no uncovered neighbour to find and the line stops
+                // dead where the straight edge becomes the curve.
+                if here && !(left && right && up && up_left && up_right) {
+                    target.blend(area.x + x as i32, y, color);
+                }
+                // And the bottom edge, seen from the row below: a covered
+                // pixel whose neighbour under it is not.
+                if up && !(here && left && right) {
+                    target.blend(area.x + x as i32, y - 1, color);
+                }
+            }
+            previous = current;
+        }
+    }
+
     /// Draws a `thickness`-pixel outline centred on the edge.
     pub fn stroke(&self, target: &Surface, thickness: i32, color: Color, clip: Rect) {
         if color.a == 0 || thickness <= 0 {

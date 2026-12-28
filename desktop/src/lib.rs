@@ -34,8 +34,10 @@ pub fn paint_window(surface: &Surface, card: Rect, radius: i32, face: Color, rai
     // the scene's light will tint once the derived tint lands.
     shape.fill(surface, face, clip);
     shape.fill(surface, raised, clip);
-    // One hairline, on the outer edge, and nothing inside it (G1).
-    shape.stroke(surface, 1, color::HAIRLINE_STRONG, clip);
+    // One hairline, on the outer edge, and nothing inside it (G1). Taken from
+    // the fill's coverage rather than from a distance field of its own, so it
+    // runs the straight edges and follows the arc around each corner.
+    shape.edge(surface, color::HAIRLINE_STRONG, clip);
     let inset = layout::PANEL_PADDING;
     text::draw(
         surface,
