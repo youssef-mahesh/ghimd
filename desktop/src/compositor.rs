@@ -264,6 +264,17 @@ pub struct Compositor {
     cursor: Cursor,
 }
 
+impl Window {
+    /// Everything this window's presence can change: its rectangle, and the
+    /// box of the shadow it drags with it.
+    pub fn damage_box(&self) -> Rect {
+        match self.shadow.as_ref() {
+            Some(shadow) => self.rect.union(shadow.bounds()),
+            None => self.rect,
+        }
+    }
+}
+
 impl Compositor {
     pub fn new(backplate: Surface, canvas: Surface) -> Self {
         // The desktop's canvas is the whole screen, so its rectangle is the
@@ -455,9 +466,22 @@ impl Compositor {
         // composes into its own canvas, and what is different about it is that
         // its canvas is the size of the screen.
         for region in damage.regions(bounds) {
-            let whole = region.intersect(bounds);
+            let mut whole = region.intersect(bounds);
             if whole.is_empty() {
                 continue;
+            }
+            // The damaged rectangle has to be the size of the work. A window's
+            // work is its rectangle plus the shadow it drags, which falls
+            // outside it, so a region that touches the window grows to the
+            // window's own damage box. Painting a shadow outside the region
+            // instead would modify pixels the region does not own, and the next
+            // region to own them would paint it away.
+            for slot in 0..self.count {
+                if let Some(window) = self.windows[slot].as_ref() {
+                    if !whole.intersect(window.rect).is_empty() {
+                        whole = whole.union(window.damage_box()).intersect(bounds);
+                    }
+                }
             }
             // The desktop first: compose it, put it on the screen, and draw
             // its overlay there. The overlay is the desktop's own pixels, so

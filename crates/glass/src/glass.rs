@@ -103,13 +103,29 @@ impl Shadow {
         }
     }
 
+    /// The box this shadow can touch: the surface's rectangle, spread by the
+    /// shadow's reach and pushed down by its offset.
+    pub fn bounds(&self) -> Rect {
+        Rect::new(
+            self.origin_x,
+            self.origin_y,
+            self.width as i32 * gt::DOWNSAMPLE,
+            self.height as i32 * gt::DOWNSAMPLE,
+        )
+    }
+
     pub fn build(&mut self, shape: &Shape) {
         let step = gt::DOWNSAMPLE;
         let mask = &mut self.mask[..self.width * self.height];
         for row in 0..self.height {
             for column in 0..self.width {
                 let x = self.origin_x + column as i32 * step + step / 2;
-                let y = self.origin_y + row as i32 * step + step / 2 + st::OFFSET_Y;
+                // Down, not up: the light is above, so the shadow of a
+                // silhouette falls below it. Sampling at y + OFFSET_Y puts the
+                // shadow above the surface that casts it, which is what every
+                // surface in this system was doing - the dip under a panel was
+                // its own shadow seen from the wrong side.
+                let y = self.origin_y + row as i32 * step + step / 2 - st::OFFSET_Y;
                 let coverage = shape.coverage(x, y);
                 mask[row * self.width + column] =
                     (coverage * 255 / gfx::shape::SAMPLES) as u8;
