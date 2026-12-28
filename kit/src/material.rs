@@ -52,10 +52,7 @@ pub enum State {
 }
 
 /// What a surface was given.
-///
-/// Not `PartialEq`: a `Color` carries no comparison, and two realisations are
-/// compared by which one they are, which is what the tests match on.
-#[derive(Clone, Copy)]
+#[derive(Clone, Copy, PartialEq, Eq, Debug)]
 pub enum Realisation {
     /// The full recipe: shadow, blurred backdrop, tint, bevel, rim.
     GlassPanel,
