@@ -70,3 +70,56 @@ fn the_falloff_away_from_an_edge_never_steps() {
         &values[..24]
     );
 }
+
+/// The darkest a shadow may leave the darkest surface the scene has.
+///
+/// A shadow multiplies the light that reaches what it falls on, so over the
+/// scene's own floor - the backdrop behind a window, (10, 8, 20) - it does go
+/// below that floor: measured, (3, 3, 8). What it may never do is reach black.
+/// Black is not a shadow, it is a hole, and a scene with no holes in it is the
+/// whole point of the material.
+const SHADOW_FLOOR: (u8, u8, u8) = (3, 3, 8);
+
+/// The darkest pixel the shadow leaves on a screen filled with `floor`.
+fn darkest_over(floor: (u8, u8, u8)) -> (u8, u8, u8) {
+    let (width, height) = (700usize, 700usize);
+    let mut pixels = vec![0u32; width * height];
+    let screen = Surface::from_buffer(pixels.as_mut_ptr(), width, height, format());
+    for y in 0..height as i32 {
+        for x in 0..width as i32 {
+            screen.write(x, y, Color::rgb(floor.0, floor.1, floor.2));
+        }
+    }
+    let window = Rect::new(200, 200, 200, 120);
+    let (sw, sh) = shadow_size(window.w, window.h);
+    let mut shadow = Shadow::new(leak_u8(sw * sh), sw, sh, window)
+        .with_alpha(leak_u8(sw * sh * 16));
+    shadow.build(&Shape::rounded(window, 26));
+    shadow.paint(&screen, screen.bounds());
+    let mut darkest = (255u8, 255u8, 255u8);
+    for y in 0..height as i32 {
+        for x in 0..width as i32 {
+            let pixel = screen.read(x, y);
+            let value = (pixel.r, pixel.g, pixel.b);
+            if value.0 < darkest.0 {
+                darkest = value;
+            }
+        }
+    }
+    darkest
+}
+
+#[test]
+fn a_shadow_never_paints_black_over_the_scene() {
+    let darkest = darkest_over((10, 8, 20));
+    assert_eq!(
+        darkest, SHADOW_FLOOR,
+        "the shadow took the scene's floor to {:?}; black is not a shadow",
+        darkest
+    );
+    assert!(
+        darkest.0 > 0 && darkest.1 > 0 && darkest.2 > 0,
+        "the shadow painted a black channel: {:?}",
+        darkest
+    );
+}
