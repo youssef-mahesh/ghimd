@@ -83,6 +83,9 @@ pub fn sample_backdrop(backdrop: &Surface, x: i64, y: i64) -> Color {
 
 /// Paints the bevel band of a panel: the refracted backdrop, the highlight and
 /// the inner line. The flat interior is left to the caller.
+/// The ramp the bevel's highlight falls over, in pixels.
+pub const BEVEL_RAMP: i64 = 4;
+
 pub fn paint(
     target: &Surface,
     backdrop: &Surface,
@@ -144,16 +147,16 @@ pub fn paint(
             // the bevel's profile, modelled as a quarter circle: at the rim
             // the surface is edge-on to the viewer, at the inner edge of the
             // band it is flat again.
-            let across_band = ((band - depth) * ONE / band).clamp(0, ONE);
-            let facing_viewer =
-                isqrt((ONE * ONE - across_band * across_band).max(0)).clamp(0, ONE);
-            let grazing = ONE - facing_viewer;
-            // Schlick: F = F0 + (1 - F0) * (1 - cos)^5
-            let squared = grazing * grazing / ONE;
-            let fourth = squared * squared / ONE;
-            let fifth = fourth * grazing / ONE;
-            let fresnel =
-                FRESNEL_NORMAL_INCIDENCE + (ONE - FRESNEL_NORMAL_INCIDENCE) * fifth / ONE;
+            // The bevel is the surface turning away from the eye, so its
+            // profile follows that turn: brightest at the outer pixel, falling
+            // away fastest at the edge. Schlick's fifth power is the physical
+            // curve and it is also a one-pixel spike - measured, the rim read
+            // 142 and the next pixel in read 31 - so the profile here is
+            // squared over a four-pixel ramp, which is the curve a person can
+            // see and the guide asks for.
+            let ramp = BEVEL_RAMP * ONE;
+            let t = (ramp - depth).clamp(0, ramp);
+            let falloff = t * t / (ramp * ramp / ONE);
 
             // A directional sheen from the light, so the rim is brighter where
             // the light is rather than uniformly bright.
@@ -164,7 +167,7 @@ pub fn paint(
                 ONE / 4
             };
 
-            let highlight = fresnel * sheen / ONE;
+            let highlight = falloff * sheen / ONE;
             let alpha = highlight * bevel.highlight.a as i64 / ONE;
             if alpha > 0 {
                 color = bevel
