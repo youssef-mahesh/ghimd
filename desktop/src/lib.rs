@@ -156,6 +156,8 @@ impl View {
 #[derive(Clone, Copy, PartialEq, Eq)]
 pub enum Hit {
     Rail(usize),
+    /// One of the service rows under the cards.
+    Row(usize),
     Toggle,
     Slider,
     Field,
@@ -286,6 +288,8 @@ impl TextInput {
 /// Both are drawn as an overlay, after the cached panels, so light on the glass
 /// never costs a content repaint. The radius is the whole cost: the disc is
 /// what gets repainted, and it is repainted from the canvas.
+/// The service rows in the overview: one per service the desktop shows.
+const SERVICE_ROWS: usize = 4;
 const SHEEN_RADIUS: i32 = 160;
 /// How much of the remaining distance the sheen closes each frame. A fraction
 /// rather than a step, so it settles instead of arriving.
@@ -340,6 +344,15 @@ pub struct Desktop {
     indicator: Spring,
     /// How much each rail item is hovered, eased.
     hover_amounts: [Animated; 4],
+    /// The same for the service rows, which are the things in the main panel a
+    /// pointer can land on.
+    row_hover: [Animated; 4],
+    /// What each of those was last painted at. A fade that has finished still
+    /// has one frame left to paint, and a fade that settles between two frames
+    /// damages nothing: without this the row keeps the value from the last
+    /// frame that happened to fall inside the animation, which is a highlight
+    /// that never goes away.
+    hover_painted: [f32; 8],
     /// How focused the command bar is, eased.
     field_focus: Animated,
     /// How far the panel content has come in after a view change.
@@ -388,6 +401,8 @@ impl Desktop {
             pressed: Hit::None,
             indicator: Spring::new(0.0, 0.0),
             hover_amounts: [Animated::new(0.0); 4],
+            row_hover: [Animated::new(0.0); 4],
+            hover_painted: [0.0; 8],
             field_focus: Animated::new(0.0),
             content_arrival: Animated::new(1.0),
             field: TextInput::new(),
@@ -490,6 +505,19 @@ impl Desktop {
     }
 
     /// The three cards at the top of the overview.
+    /// One of the service rows: the things in the main panel that answer to a
+    /// pointer. They sit under the cards, one row each.
+    fn row_rect(&self, index: usize) -> Rect {
+        let content = self.window_frame().content_rect(self.layout.main);
+        let top = self.card_rect(0).bottom() + space::LG;
+        Rect::new(
+            content.x,
+            top + index as i32 * ListRow::HEIGHT,
+            content.w,
+            ListRow::HEIGHT,
+        )
+    }
+
     fn card_rect(&self, index: usize) -> Rect {
         let content = self.window_frame().content_rect(self.layout.main);
         let gap = space::LG;
@@ -537,6 +565,13 @@ impl Desktop {
         for index in 0..View::ALL.len() {
             if self.rail_item_rect(index).contains_point(x, y) {
                 return Hit::Rail(index);
+            }
+        }
+        if self.view == View::Overview {
+            for index in 0..SERVICE_ROWS {
+                if self.row_rect(index).contains_point(x, y) {
+                    return Hit::Row(index);
+                }
             }
         }
         if self.power_rect().contains_point(x, y) {
@@ -681,6 +716,7 @@ impl Desktop {
     fn hit_bounds(&self, hit: Hit) -> Rect {
         match hit {
             Hit::Rail(index) => self.rail_item_rect(index).inset(-space::XS),
+            Hit::Row(index) => self.row_rect(index).inset(-space::XS),
             Hit::Toggle => self.settings_toggle_rect().inset(-space::XS),
             Hit::Slider => self.settings_slider_rect().inset(-space::SM),
             Hit::Field => self.field_rect().inset(-space::XS),
@@ -849,8 +885,24 @@ impl Desktop {
                 timing::FAST_MS,
                 timing::CURVE_STANDARD,
             );
-            if self.hover_amounts[index].is_animating(self.now) {
+            let value = self.hover_amounts[index].value(self.now);
+            if value != self.hover_painted[index] {
+                self.hover_painted[index] = value;
                 damage.add(self.rail_item_rect(index).inset(-space::XS));
+            }
+        }
+
+        for index in 0..SERVICE_ROWS {
+            let target = if self.hover == Hit::Row(index) {
+                1.0
+            } else {
+                0.0
+            };
+            self.row_hover[index].set(target, self.now, timing::FAST_MS, timing::CURVE_STANDARD);
+            let value = self.row_hover[index].value(self.now);
+            if value != self.hover_painted[4 + index] {
+                self.hover_painted[4 + index] = value;
+                damage.add(self.row_rect(index).inset(-space::XS));
             }
         }
 
@@ -1184,19 +1236,28 @@ impl Desktop {
             ("Storage", self.storage_label, Icon::Folder),
             ("Display", self.display.firmware, Icon::File),
         ];
-        let mut y = self.card_rect(0).bottom() + space::LG;
-        for (title, detail, icon) in rows {
-            let rect = Rect::new(content.x, y, content.w, ListRow::HEIGHT);
-            if rect.overlaps(clip) {
-                ListRow {
-                    title,
-                    detail,
-                    icon: Some(icon),
-                    selected: false,
-                }
-                .paint(screen, rect, State::DEFAULT, clip);
+        for (index, (title, detail, icon)) in rows.iter().enumerate() {
+            let rect = self.row_rect(index);
+            if !rect.overlaps(clip) {
+                continue;
             }
-            y += ListRow::HEIGHT;
+            ListRow {
+                title,
+                detail,
+                icon: Some(*icon),
+                selected: false,
+            }
+            .paint(
+                screen,
+                rect,
+                State {
+                    hover: self.row_hover[index].value(self.now),
+                    press: 0.0,
+                    focus: 0.0,
+                    disabled: false,
+                },
+                clip,
+            );
         }
     }
 
