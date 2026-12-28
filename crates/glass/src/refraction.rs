@@ -86,7 +86,7 @@ pub fn sample_backdrop(backdrop: &Surface, x: i64, y: i64) -> Color {
 /// The ramp the bevel's highlight falls over, in pixels, and its height in
 /// tenths of what the profile gives.
 pub const BEVEL_RAMP: i64 = 4;
-pub const BEVEL_HIGHLIGHT: i64 = 4;
+pub const BEVEL_HIGHLIGHT: i64 = 2;
 
 pub fn paint(
     target: &Surface,
@@ -172,8 +172,9 @@ pub fn paint(
             // A bevel is a suggestion, not a line. Measured before this, the
             // ramp reached 88 at the edge against a face of 49, so the panel's
             // edge was the loudest thing on the screen and quieting the rim
-            // could not quiet it. The ramp keeps its shape and loses six
-            // tenths of its height.
+            // could not quiet it. The ramp keeps its shape and loses eight
+            // tenths of its height: a panel is the lowest thing on the
+            // elevation curve and the lowest thing should be the quietest.
             let highlight = falloff * sheen / ONE * BEVEL_HIGHLIGHT / 10;
             let alpha = highlight * bevel.highlight.a as i64 / ONE;
             if alpha > 0 {
