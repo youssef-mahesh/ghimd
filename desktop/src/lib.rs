@@ -585,6 +585,9 @@ pub struct Desktop {
     /// The same for the service rows, which are the things in the main panel a
     /// pointer can land on.
     row_hover: [Animated; 4],
+    /// Which row of the service list is the current one. A row is selected by
+    /// being the thing the panel is about, not by the pointer.
+    selected_row: usize,
     /// What each of those was last painted at. A fade that has finished still
     /// has one frame left to paint, and a fade that settles between two frames
     /// damages nothing: without this the row keeps the value from the last
@@ -645,6 +648,7 @@ impl Desktop {
             indicator: Spring::new(0.0, 0.0),
             hover_amounts: [Animated::new(0.0); 4],
             row_hover: [Animated::new(0.0); 4],
+            selected_row: 3,
             hover_painted: [0.0; 8],
             focus_painted: 0.0,
             arrival_painted: 1.0,
@@ -1494,14 +1498,20 @@ impl Desktop {
                 continue;
             }
             // The band first, full-bleed across the panel, then the row's own
-            // type on top of it.
-            let hover = self.row_hover[index].value(self.now);
-            if hover > 0.0 {
+            // type on top of it. Its rectangle comes from the row's own rect at
+            // paint time - the same one the icon and the label use - so it
+            // cannot drift from the row when the layout moves. The selected row
+            // carries a full step and a hovered one a fraction of it.
+            // One band, on the selected row, and none on hover: a second band
+            // under the pointer one row away reads as a two-row selection.
+            let amount = if index == self.selected_row { 1.0 } else { 0.0 };
+            if amount > 0.0 {
                 let band = Rect::new(self.layout.main.x, rect.y, self.layout.main.w, rect.h);
                 if band.overlaps(clip) {
                     screen.fill_rect(
                         band,
-                        color::SELECTION.with_alpha((hover * color::SELECTION.a as f32) as u8),
+                        color::SELECTION
+                            .with_alpha((amount * color::SELECTION.a as f32) as u8),
                     );
                 }
             }
@@ -1509,7 +1519,7 @@ impl Desktop {
                 title,
                 detail,
                 icon: Some(*icon),
-                selected: false,
+                selected: index == self.selected_row,
             }
             .paint(
                 screen,
