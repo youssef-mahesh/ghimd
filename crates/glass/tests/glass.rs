@@ -57,7 +57,7 @@ fn a_panel_blurs_and_tints_what_is_behind_it() {
         panel,
     );
     let shape = Shape::rounded(panel, 16);
-    glass_panel.rebuild(&screen, &shape, Color::rgba(20, 20, 20, 200), &Bevel::DEFAULT);
+    glass_panel.rebuild(&screen, &shape, Color::rgba(20, 20, 20, 200), &Bevel::DEFAULT, (707, 707));
     let before = screen.read(140, 100);
     glass_panel.blit(&screen, panel);
     let after = screen.read(140, 100);
