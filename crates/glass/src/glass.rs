@@ -108,6 +108,11 @@ pub const fn layer_size(panel_width: i32, panel_height: i32) -> (usize, usize) {
 /// `min(0.25 h, 20)` pt at an index of 1.24 and walks the sample outward; this
 /// is that walk at this screen's scale, with the reference's squared ease.
 pub const REFRACT_PUSH: i32 = 6;
+/// How much of the base's light the frame keeps, and how much of its own
+/// colour it holds, both in percent. A frame is the same colour with less
+/// light in it, pinned rather than transparent.
+const FRAME_SHARE: u32 = 32;
+const FRAME_TINT: u32 = 85;
 pub const FACE_FALLOFF: i32 = 34;
 pub const FACE_FALLOFF_DEPTH: u8 = 14;
 
@@ -479,6 +484,13 @@ impl Glass {
 
     /// Marks the cache stale: the pixels behind the panel changed.
     pub fn invalidate(&mut self) {
+        self.valid = false;
+    }
+
+    /// Gives this surface a face of its own. The glass is built before anyone
+    /// knows which surface it is, so the caller that does know says so here.
+    pub fn set_face(&mut self, face: Face) {
+        self.face = face;
         self.valid = false;
     }
 
@@ -1039,13 +1051,36 @@ fn face_target(level: f32) -> f32 {
 /// shows through - as light and shade rather than as five colours.
 #[derive(Clone, Copy)]
 pub struct Face {
-    /// Kept so a caller can ask for a face by the surface it is for; the
-    /// material no longer varies with size, because one material does not.
+    /// The tint the surface carries. The material does not vary with size,
+    /// because one material does not; it varies with *job*, and there are two
+    /// jobs - a surface you see through and the frame that holds them.
     pub base: Color,
+    /// How much of the surface is the tint rather than the backdrop, in
+    /// percent. Twelve for glass; more for a frame, because a frame is not a
+    /// window and must not transmit what is behind it.
+    pub tint: u32,
 }
 
 impl Face {
-    pub const DARK: Face = Face { base: BASE };
+    pub const DARK: Face = Face { base: BASE, tint: 12 };
+
+    /// The frame's face.
+    ///
+    /// The rail is the one surface whose whole job is to be a boundary, and at
+    /// twelve percent it fails at it: its tint is brighter than the scene, so
+    /// it always sits a few levels above its own surroundings and reads as a
+    /// card laid on the picture rather than as the frame around it. A frame
+    /// therefore takes the same colour at less light and holds much more of it:
+    /// the rail stops transmitting, and the scene stops showing through the
+    /// thing that is supposed to bound it.
+    pub const FRAME: Face = Face {
+        base: Color::rgb(
+            (BASE.r as u32 * FRAME_SHARE / 100) as u8,
+            (BASE.g as u32 * FRAME_SHARE / 100) as u8,
+            (BASE.b as u32 * FRAME_SHARE / 100) as u8,
+        ),
+        tint: FRAME_TINT,
+    };
 
     /// The share of the surface that is tint rather than backdrop, in percent.
     ///
@@ -1054,7 +1089,7 @@ impl Face {
     /// ours; the alpha is theirs, because the alpha is what decides whether a
     /// surface reads as a colour laid on a picture or as a sheet of glass with
     /// the picture inside it.
-    pub const TINT: u32 = 12;
+
 
     /// The face: the backdrop seen through the tint.
     ///
@@ -1065,7 +1100,7 @@ impl Face {
     /// taste.
     pub fn apply(&self, sample: Color) -> Color {
         let mix = |backdrop: u8, tint: u8| {
-            ((backdrop as u32 * (100 - Self::TINT) + tint as u32 * Self::TINT) / 100) as u8
+            ((backdrop as u32 * (100 - self.tint) + tint as u32 * self.tint) / 100) as u8
         };
         Color::rgba(
             mix(sample.r, self.base.r),
@@ -1078,6 +1113,7 @@ impl Face {
     pub fn for_short_side(_short: i32) -> Face {
         Face::DARK
     }
+
 }
 
 /// The finished blur, back to the sRGB bytes the rest of the renderer samples.
