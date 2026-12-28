@@ -35,14 +35,15 @@ pub mod color {
     pub const BAR_TINT: Color = Color::rgba(0x14, 0x14, 0x14, 0x58);
 
     /// A surface lifted above a panel: a card, a field, a row.
-    /// A step above the surface it sits on, in the material's own colour
-    /// rather than in white. White lifts every channel toward white, so a
-    /// raised element inside the bar came out neutral - saturation 3.9 against
-    /// 22 to 24 everywhere else - and a field is the same substance at a
-    /// different lightness, not a grey rectangle laid on one.
-    pub const RAISED: Color = Color::rgba(0xff, 0xc4, 0x9e, 0x0a);
-    pub const RAISED_HOVER: Color = Color::rgba(0xff, 0xc4, 0x9e, 0x12);
-    pub const RAISED_PRESSED: Color = Color::rgba(0xff, 0xc4, 0x9e, 0x1c);
+    /// A step above the surface it sits on. Neutral, and that is the user's
+    /// standing rule for chrome: R, G and B within a step or two, enforced by
+    /// `crates/tokens/tests/theme.rs`. The material's warm base is glass, which
+    /// the rule exempts; a raised fill is chrome, which it does not. Bringing
+    /// the field onto the material's hue would break that rule, so it is not a
+    /// change to make here - it is a decision for him.
+    pub const RAISED: Color = Color::rgba(0xff, 0xff, 0xff, 0x0a);
+    pub const RAISED_HOVER: Color = Color::rgba(0xff, 0xff, 0xff, 0x12);
+    pub const RAISED_PRESSED: Color = Color::rgba(0xff, 0xff, 0xff, 0x1c);
     /// The face a window paints, before its elevation. A window's canvas is
     /// opaque and it is the same material as a panel, so this is the panel
     /// band's own value: sRGB 29, which is where the face puts a panel over
