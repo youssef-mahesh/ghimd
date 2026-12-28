@@ -300,6 +300,29 @@ const SHEEN_DRIFT_Y: i32 = 30;
 const SHEEN_POINTER_PEAK: u8 = 0x12;
 const SHEEN_DRIFT_PEAK: u8 = 0x0a;
 
+/// The disc's falloff, pre-rendered: one byte of alpha for every squared
+/// distance from the centre, for each of the two sources. The gradient has the
+/// same shape in every frame, so computing it per pixel (a multiply, a divide
+/// and two more multiplies for each source, on every pixel of a 320-pixel
+/// disc) is work the frame repeats for nothing. It is computed once here, and
+/// painting a pixel costs two lookups.
+const SHEEN_R2: u32 = (SHEEN_RADIUS * SHEEN_RADIUS) as u32;
+const SHEEN_TABLE_LEN: usize = (SHEEN_R2 + 1) as usize;
+
+const fn sheen_falloff(peak: u8) -> [u8; SHEEN_TABLE_LEN] {
+    let mut table = [0u8; SHEEN_TABLE_LEN];
+    let mut d2 = 0u32;
+    while d2 < SHEEN_R2 {
+        let fall = 255 - d2 * 255 / SHEEN_R2;
+        table[d2 as usize] = (peak as u32 * fall * fall / 255 / 255) as u8;
+        d2 += 1;
+    }
+    table
+}
+
+static SHEEN_POINTER: [u8; SHEEN_TABLE_LEN] = sheen_falloff(SHEEN_POINTER_PEAK);
+static SHEEN_DRIFT: [u8; SHEEN_TABLE_LEN] = sheen_falloff(SHEEN_DRIFT_PEAK);
+
 pub struct Desktop {
     pub layout: Layout,
     /// The theme this desktop draws with. Every visual value comes from here,
@@ -580,11 +603,25 @@ impl Desktop {
         // from the canvas and never asks the content to draw again.
         let step_x = (self.pointer.x as f32 - self.sheen_x) * SHEEN_FOLLOW;
         let step_y = (self.pointer.y as f32 - self.sheen_y) * SHEEN_FOLLOW;
-        if step_x * step_x + step_y * step_y > 0.25 {
-            damage.add_overlay(self.sheen_bounds());
+        let step = step_x * step_x + step_y * step_y;
+        if step > 0.25 {
+            let before = self.sheen_bounds();
             self.sheen_x += step_x;
             self.sheen_y += step_y;
-            damage.add_overlay(self.sheen_bounds());
+            let after = self.sheen_bounds();
+            // A step of a few pixels moves the gradient inside the disc by a
+            // level or two, which is under the sheen's own eighteen: the bands
+            // cover the edge and the interior can stand. A step past four
+            // pixels moves it by more than that in the part the two discs
+            // share, so the whole disc is repainted.
+            if step > 16.0 {
+                damage.add_overlay(before);
+                damage.add_overlay(after);
+            } else {
+                for band in Self::crescent_bands(before, after) {
+                    damage.add_overlay(band);
+                }
+            }
         }
         self.modifiers = input.modifiers();
 
@@ -852,6 +889,39 @@ impl Desktop {
         }
     }
 
+    /// The pixels that change when the disc moves: the four bands of the old
+    /// and new boxes that the two do not share. They are disjoint, so they stay
+    /// four regions instead of merging into the whole box, and a five-pixel
+    /// step repaints six thousand pixels rather than a hundred thousand. What
+    /// the bands leave out is the interior both discs cover, where a step that
+    /// size moves the gradient by less than one level out of the sheen's
+    /// eighteen.
+    fn crescent_bands(before: Rect, after: Rect) -> [Rect; 4] {
+        let mut bands = [Rect::NOTHING; 4];
+        let left = before.x.min(after.x);
+        let right = before.right().max(after.right());
+        let overlap_top = before.y.max(after.y);
+        let overlap_height = before.bottom().min(after.bottom()) - overlap_top;
+        let mut count = 0;
+        if after.y > before.y {
+            bands[count] = Rect::new(left, before.y, right - left, after.y - before.y);
+            count += 1;
+        }
+        if after.bottom() < before.bottom() {
+            bands[count] = Rect::new(left, after.bottom(), right - left, before.bottom() - after.bottom());
+            count += 1;
+        }
+        if after.x > before.x {
+            bands[count] = Rect::new(before.x, overlap_top, after.x - before.x, overlap_height);
+            count += 1;
+        }
+        if after.right() < before.right() {
+            bands[count] = Rect::new(after.right(), overlap_top, before.right() - after.right(), overlap_height);
+            count += 1;
+        }
+        bands
+    }
+
     /// The disc the pointer-driven sheen covers, which is what has to be
     /// repainted when it moves.
     fn sheen_bounds(&self) -> Rect {
@@ -881,10 +951,20 @@ impl Desktop {
             if right <= left || bottom <= top {
                 continue;
             }
+            let centre_x = self.sheen_x as i32;
+            let centre_y = self.sheen_y as i32;
             for y in top..bottom {
+                let dy = y - centre_y;
+                let drift_dy = y - drift_y;
                 for x in left..right {
-                    let alpha = sheen_alpha(x, y, self.sheen_x as i32, self.sheen_y as i32, SHEEN_POINTER_PEAK)
-                        .saturating_add(sheen_alpha(x, y, drift_x, drift_y, SHEEN_DRIFT_PEAK));
+                    let dx = x - centre_x;
+                    let d2 = dx * dx + dy * dy;
+                    let mut alpha = if (d2 as u32) < SHEEN_R2 { SHEEN_POINTER[d2 as usize] } else { 0 };
+                    let drift_dx = x - drift_x;
+                    let drift_d2 = drift_dx * drift_dx + drift_dy * drift_dy;
+                    if (drift_d2 as u32) < SHEEN_R2 {
+                        alpha = alpha.saturating_add(SHEEN_DRIFT[drift_d2 as usize]);
+                    }
                     if alpha == 0 {
                         continue;
                     }
@@ -1773,20 +1853,6 @@ fn display_text(display: DisplayInfo) -> Buf {
         .push_u64(display.bits_per_pixel as u64)
         .push_str(" bpp");
     buffer
-}
-
-/// The sheen's alpha at a pixel: brightest at the centre of the disc and gone
-/// by its radius, squared so the edge of the disc has no seam.
-fn sheen_alpha(x: i32, y: i32, centre_x: i32, centre_y: i32, peak: u8) -> u8 {
-    let dx = x - centre_x;
-    let dy = y - centre_y;
-    let d2 = dx * dx + dy * dy;
-    let r2 = SHEEN_RADIUS * SHEEN_RADIUS;
-    if d2 >= r2 {
-        return 0;
-    }
-    let fall = 255 - (d2 * 255 / r2) as u32;
-    (peak as u32 * fall * fall / 255 / 255) as u8
 }
 
 /// A triangle wave from -1 to 1, in integers: what a sine would do here, and
