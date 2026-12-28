@@ -269,7 +269,7 @@ pub const WINDOW_START: [Rect; WINDOW_COUNT] = [
 /// erases a window also erases the shadow it left behind. The shadow's surface
 /// is the window inset by the spread, and this is that spread plus the
 /// quarter-scale rounding.
-pub const WINDOW_SHADOW_REACH: i32 = 44;
+pub const WINDOW_SHADOW_REACH: i32 = 70;
 
 /// How far the focused window's rim stands above its face, and how far an
 /// unfocused one's does. Same expression, same light, a smaller amount: focus

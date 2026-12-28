@@ -42,8 +42,17 @@ const fn binomial_kernel(order: usize) -> [i64; 33] {
 
 const KERNEL: [i64; 33] = binomial_kernel(gt::BLUR_ORDER);
 const TAPS: usize = gt::BLUR_ORDER + 1;
-const SHADOW_KERNEL: [i64; 33] = binomial_kernel(st::BLUR_ORDER);
-const SHADOW_TAPS: usize = st::BLUR_ORDER + 1;
+/// The silhouette's blur, as a Gaussian of sigma 4.875 mask pixels - 19.5
+/// screen pixels, which is Apple's window shadow measured out of a capture.
+/// A single Gaussian fits all three of their edges to within a level, so this
+/// is one kernel and not a stack. Weights are in 26.6 fixed point and sum to
+/// exactly 1 << 26.
+const SHADOW_KERNEL: [i64; 25] = [
+    268189, 435103, 676814, 1009423, 1443453, 1979056, 2601594, 3279041, 3962599, 4591339,
+    5100639, 5432949, 5548463, 5432949, 5100639, 4591339, 3962599, 3279041, 2601594, 1979056,
+    1443453, 1009423, 676814, 435103, 268192,
+];
+const SHADOW_TAPS: usize = SHADOW_KERNEL.len();
 
 // ---------------------------------------------------------------------------
 // Sizes. A caller sizes its buffers with these, so the arithmetic that lays

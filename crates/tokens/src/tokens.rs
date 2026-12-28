@@ -227,24 +227,26 @@ pub mod glass {
 pub mod shadow {
     /// Downwards offset of the silhouette, in pixels.
     pub const OFFSET_Y: i32 = 18;
-    /// Blur order of the silhouette's Gaussian.
-    /// A wide, shallow blur. The shadow reads as elevation through how slowly
-    /// it falls off, not through how dark it is: a tight, dark shadow lands
-    /// darker than the surface it falls on in one pixel, which is a stain
-    /// rather than a shadow.
+    /// Fixed-point order of the silhouette's blur kernel.
+    ///
+    /// The blur itself is a Gaussian of sigma 19.5 screen pixels, which is
+    /// Apple's window shadow measured out of a capture of a real Finder window:
+    /// a single Gaussian fits the falloff on all three edges to within one
+    /// level out of 255. It is a fixed kernel in points, not a fraction of the
+    /// window, so a small window casts the same shadow as a large one.
     pub const BLUR_ORDER: usize = 26;
     /// Pixels of falloff kept around the silhouette.
     /// Pixels of falloff kept around the silhouette. Kept under the gutter,
     /// because a shadow that spreads wider than the gap between two surfaces
     /// fills that gap and the strip between them stops being the scene.
-    pub const SPREAD: i32 = 40;
+    pub const SPREAD: i32 = 51;
     /// Opacity of the darkest part.
     /// Opacity of the darkest part. Full opacity cost the backplate its detail
     /// under the panels - measured, the block detail went 2.07 to 0.85 - and a
     /// shadow that flattens the scene it falls on is not a shadow. The detail
     /// wins; the shadow reads 9 levels rather than 42, and the window still
     /// floats because its face stands 20 above the panel.
-    pub const ALPHA: u8 = 0x30;
+    pub const ALPHA: u8 = 0xb0;
 }
 
 /// The layout: the four zones, on the spacing scale.
