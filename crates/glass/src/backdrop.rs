@@ -59,11 +59,11 @@ impl Backdrop for Scene {
             if band.colour.a == 0 || band.height <= 0 {
                 continue;
             }
-            let top = area.y + height * band.top as i32 / 255;
-            let bottom = (top + band.height).min(area.bottom());
-            for y in top..bottom {
+            let flat_top = area.y + height * band.top as i32 / 255;
+            let bottom = (flat_top + band.height).min(area.bottom());
+            for y in flat_top..bottom {
                 // Soft at both ends: a band with a hard edge is a rectangle.
-                let from_top = y - top;
+                let from_top = y - flat_top;
                 let from_bottom = bottom - 1 - y;
                 let edge = from_top.min(from_bottom).min(64) as u32;
                 let fade = (edge * 255 / 64).min(255);
@@ -97,7 +97,16 @@ impl Backdrop for Scene {
                 if top >= area.bottom() {
                     continue;
                 }
-                target.fill_rect(Rect::new(x, top, 1, area.bottom() - top), ridge.color);
+                // A ridge darkens toward its base: a silhouette with one flat
+                // colour is a shape, not terrain.
+                let span = (area.bottom() - top).max(1);
+                let mut y = top;
+                while y < area.bottom() {
+                    let depth = ((y - top) * 255 / span) as u32;
+                    let shade = 255 - depth * 90 / 255;
+                    target.blend(x, y, ridge.color.scaled_alpha(shade as u32, 255));
+                    y += 1;
+                }
             }
             if ridge.mist == 0 || self.mist_height <= 0 {
                 continue;

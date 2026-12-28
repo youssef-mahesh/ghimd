@@ -128,19 +128,19 @@ impl Scene {
                 top: 60,
                 height: 150,
                 cell: 72,
-                colour: Color::rgba(0x3a, 0x3a, 0x56, 0xd8),
+                colour: Color::rgba(0x46, 0x46, 0x66, 0xe8),
             },
             Band {
                 top: 130,
                 height: 170,
                 cell: 56,
-                colour: Color::rgba(0x5a, 0x44, 0x50, 0xcc),
+                colour: Color::rgba(0x6a, 0x50, 0x5c, 0xe0),
             },
             Band {
                 top: 190,
                 height: 150,
                 cell: 40,
-                colour: Color::rgba(0x8a, 0x5a, 0x3a, 0xc0),
+                colour: Color::rgba(0x9a, 0x66, 0x42, 0xd8),
             },
         ],
         // Far to near, each a clear step darker than the one behind it, and
@@ -196,6 +196,6 @@ impl Scene {
         cool_radius: 380,
         cool: Color::rgba(0x5a, 0x76, 0xb4, 0x20),
         mist_cell: 96,
-        grain: 3,
+        grain: 10,
     };
 }
