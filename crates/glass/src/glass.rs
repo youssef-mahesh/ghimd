@@ -200,7 +200,7 @@ impl Glass {
             // the fallback for a surface with nothing behind it, which the
             // resolver reports as NoBackdrop; a panel over a scene takes the
             // scene's colour instead.
-            let color = apply_face(sample_bilinear(blur, u, v), self.face);
+            let color = self.face.apply(sample_bilinear(blur, u, v));
             layer.blend(x, y, color.scaled_alpha(coverage, gfx::shape::SAMPLES));
         });
 
@@ -497,13 +497,22 @@ fn convolve_vertical(source: &Wide, destination: &mut Wide, taps: usize) {
 /// A panel is not a grey rectangle with a tint on it. It takes the colour of
 /// what is behind it, compresses that colour's luminance into a narrow band and
 /// carries its chroma through, amplified. The band is why a panel is never a
-/// dark hole (its black is 0.125, not 0) and never blows out (its white is
-/// 1.125, capped by the taper); the chroma multiplier is why a yellow cover
+/// dark hole (its floor is 0.107, not 0) and never blows out (the taper, capped
+/// by the un-fitted max_luma); the chroma multiplier is why a yellow cover
 /// behind a bar makes the bar amber instead of grey.
 ///
-/// Numbers measured off the platform this is imitating, for the dark face. The
-/// light face is a different set of constants and a different last line, and it
-/// is not written yet.
+/// The dark row is measured, not fitted. Off the platform's own over-dark
+/// reference the disc interior reads p5/p50/p95 = 27.3 / 28.7 / 30.3 over a
+/// backdrop ring spanning 1.0 to 48.5, which is a floor of 0.107 and a slope of
+/// 0.063 in encoded sRGB. A backdrop at sRGB 20 through this transform gives
+/// sRGB 29.
+///
+/// Every number here is encoded sRGB, the space the backdrop is stored in. The
+/// face is a tone curve and lives in that space end to end; only the blur
+/// converts to linear. There is exactly one conversion boundary in the pipeline
+/// and it is at the blur (G3b). Reading the black and white pair as a range to
+/// normalise 0.125 onto 1.125 is the misreading that turns a backdrop of sRGB
+/// 20 into sRGB 100 (G3c).
 #[derive(Clone, Copy)]
 pub struct Face {
     pub black: f32,
@@ -514,8 +523,8 @@ pub struct Face {
 
 impl Face {
     pub const DARK: Face = Face {
-        black: 0.125,
-        white: 1.125,
+        black: 0.107,
+        white: 0.170,
         chroma: 1.30,
         max_luma: 0.35,
     };
@@ -524,8 +533,26 @@ impl Face {
     /// 0.60 at 64 px and under, 0.35 at 104 and over, linear between. Two
     /// surfaces on one screen can legitimately take two different values.
     ///
+    /// Both numbers are un-fitted for the dark face (G3a). They were fitted
+    /// against a bright backdrop, which is the case there is no measurement
+    /// for, and at a slope of 0.063 they barely fire. They stay at the table
+    /// values: an un-fitted constant that does nothing is honest, one tuned by
+    /// eye is a number nobody can defend later.
+    ///
+    /// Both numbers are un-fitted for the dark face (G3a). They were fitted
+    /// against a bright backdrop, which is the case there is no measurement
+    /// for, and at a slope of 0.063 they barely fire. They stay at the table
+    /// values: an un-fitted constant that does nothing is honest, one tuned by
+    /// eye is a number nobody can defend later.
+    ///
     /// Latched when the panel is made rather than read from a live size, so a
     /// window being resized cannot make a panel's face breathe.
+    /// The transform itself, exposed so a host test can check the arithmetic
+    /// the constants claim.
+    pub fn apply(&self, sample: Color) -> Color {
+        apply_face(sample, *self)
+    }
+
     pub fn for_short_side(short: i32) -> Face {
         let t = (((short.clamp(24, 160) - 64) as f32) / 40.0).clamp(0.0, 1.0);
         Face {
@@ -535,16 +562,12 @@ impl Face {
     }
 }
 
-#[inline]
-fn linear_of(byte: u8) -> f32 {
-    gfx::blend::to_linear(byte) as f32 / 65535.0
-}
-
-/// The face, per pixel, on a colour sampled from the frosted backdrop.
+/// The face, per pixel, on a colour sampled from the frosted backdrop. Encoded
+/// sRGB in, encoded sRGB out, one conversion boundary and it is not here.
 fn apply_face(sample: Color, face: Face) -> Color {
-    let r = linear_of(sample.r);
-    let g = linear_of(sample.g);
-    let b = linear_of(sample.b);
+    let r = sample.r as f32 / 255.0;
+    let g = sample.g as f32 / 255.0;
+    let b = sample.b as f32 / 255.0;
     let luma = (0.2126 * r + 0.7152 * g + 0.0722 * b).clamp(0.0, 1.0);
 
     let mapped = face.black + (face.white - face.black) * luma;
@@ -557,19 +580,22 @@ fn apply_face(sample: Color, face: Face) -> Color {
     let lift = |channel: f32| (mapped + (channel - luma) * face.chroma) * scale;
 
     // And saturation follows the backdrop: a dark backdrop comes through more
-    // vivid, a bright one more muted.
+    // vivid, a bright one more muted. It pivots on the mapped luminance, not on
+    // the backdrop's, so a neutral backdrop passes the tone curve unchanged:
+    // pivoting on the backdrop's own luma lifts black to sRGB 32 while sRGB 20
+    // comes out at 29, which is a curve that goes backwards at the bottom.
     let saturation = 1.2 + (0.8 - 1.2) * luma;
+    let pivot = mapped * scale;
     let shape = |channel: f32| {
         let value = lift(channel).clamp(0.0, 1.0);
-        (luma + (value - luma) * saturation).clamp(0.0, 1.0)
+        (pivot + (value - pivot) * saturation).clamp(0.0, 1.0)
     };
 
-    // The band is applied to a luminance computed in linear light, and the
-    // result is written as an encoded byte rather than converted back. That is
-    // what the source does, and it is checkable: a backdrop at sRGB 20 through
-    // this transform gives 34, which is where the platform's dark glass
-    // measures. Converting the result back to sRGB instead gives 102, which is
-    // what a mid-grey panel and unreadable text look like.
+    // Checkable, and checked by a host test: a backdrop at sRGB 20 through this
+    // transform gives sRGB 29, which is where the platform's dark glass
+    // measures. The same backdrop through the 0.125 / 1.125 pair gives 51, and
+    // through a version that converts back to sRGB gives 102 - a mid-grey panel
+    // with unreadable text on it.
     Color::rgba(
         (shape(r).clamp(0.0, 1.0) * 255.0) as u8,
         (shape(g).clamp(0.0, 1.0) * 255.0) as u8,
