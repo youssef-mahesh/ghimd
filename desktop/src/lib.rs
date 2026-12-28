@@ -25,32 +25,35 @@ pub mod compositor;
 /// That is the whole point of a window owning a canvas: nothing in here knows
 /// or cares where the window sits on the screen, and moving it costs nothing
 /// but a different rectangle in the compositor.
-pub fn paint_window(surface: &Surface) {
-    let bounds = surface.bounds();
-    let paper = Color::rgb(0x2b, 0x2b, 0x2b);
-    for y in bounds.y..bounds.bottom() {
-        for x in bounds.x..bounds.right() {
-            surface.write(x, y, paper);
-        }
-    }
-    let inset = space::LG;
+pub fn paint_window(surface: &Surface, card: Rect, radius: i32, face: Color, raised: Color) {
+    let clip = surface.bounds();
+    let shape = Shape::RoundedRect { rect: card, radius };
+    // The face first, then the resolver's raised fill over it. A raised fill is
+    // white at four percent, so it needs something under it to sit on: the
+    // window is a fill over the desktop rather than glass, and its face is what
+    // the scene's light will tint once the derived tint lands.
+    shape.fill(surface, face, clip);
+    shape.fill(surface, raised, clip);
+    // One hairline, on the outer edge, and nothing inside it (G1).
+    shape.stroke(surface, 1, color::HAIRLINE_STRONG, clip);
+    let inset = layout::PANEL_PADDING;
     text::draw(
         surface,
-        bounds.x + inset,
-        bounds.y + inset + typography::HEADING.ascent(),
+        card.x + inset,
+        card.y + inset + typography::HEADING.ascent(),
         "Ghimd",
         typography::HEADING,
         color::TEXT_PRIMARY,
-        bounds,
+        clip,
     );
     text::draw(
         surface,
-        bounds.x + inset,
-        bounds.y + inset + typography::HEADING.line_height() + space::XS + typography::CAPTION.ascent(),
+        card.x + inset,
+        card.y + inset + typography::HEADING.line_height() + space::XS + typography::CAPTION.ascent(),
         "a window, drawn into its own canvas",
         typography::CAPTION,
         color::TEXT_TERTIARY,
-        bounds,
+        clip,
     );
 }
 

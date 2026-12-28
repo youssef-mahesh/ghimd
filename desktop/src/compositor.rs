@@ -232,6 +232,15 @@ pub struct Window {
     /// thirty times a memory write, so every read-modify-write a window does is
     /// kept out of it.
     pub canvas: Surface,
+    /// Where the canvas's (0, 0) sits on the screen. Equal to the rect's corner
+    /// for a window whose canvas is exactly its rectangle; a window that needs
+    /// room for a shadow carries a larger canvas and puts its origin outside
+    /// its own rect.
+    pub origin: (i32, i32),
+    /// The corner radius the blit honours. Zero means the canvas is a plain
+    /// rectangle and a damaged region is one row copy, which is what the
+    /// desktop wants.
+    pub radius: i32,
 }
 
 /// How many windows the compositor can hold. Fixed, like everything else below
@@ -256,6 +265,9 @@ impl Compositor {
         let desktop = Window {
             rect: backplate.bounds(),
             canvas,
+            // The desktop's canvas is the screen: no offset, no corners.
+            origin: (0, 0),
+            radius: 0,
         };
         let mut windows: [Option<Window>; MAX_WINDOWS] = [const { None }; MAX_WINDOWS];
         windows[0] = Some(desktop);
@@ -271,14 +283,62 @@ impl Compositor {
     /// Adds a window above the ones already in the list and returns its place
     /// in the stack. The bottom of the stack is drawn first, so the last window
     /// added is the one on top.
-    pub fn add_window(&mut self, rect: Rect, canvas: Surface) -> Option<usize> {
+    pub fn add_window(
+        &mut self,
+        rect: Rect,
+        canvas: Surface,
+        origin: (i32, i32),
+        radius: i32,
+    ) -> Option<usize> {
         if self.count == MAX_WINDOWS {
             return None;
         }
         let slot = self.count;
-        self.windows[slot] = Some(Window { rect, canvas });
+        self.windows[slot] = Some(Window {
+            rect,
+            canvas,
+            origin,
+            radius,
+        });
         self.count += 1;
         Some(slot)
+    }
+
+    /// Puts one window's pixels on the screen for `area`, inside its corners.
+    ///
+    /// A window with no corners and no offset is one row copy per region, which
+    /// is what the desktop is and what it was before there were windows. A
+    /// window with a radius is the same copy with each row's ends pulled in by
+    /// the corner's own inset, so a corner costs two square roots a row and
+    /// nothing else.
+    fn blit(screen: &Surface, window: &Window, area: Rect) {
+        if window.radius <= 0 && window.origin == (window.rect.x, window.rect.y) {
+            let source = Rect::new(
+                area.x - window.origin.0,
+                area.y - window.origin.1,
+                area.w,
+                area.h,
+            );
+            screen.copy_rect(area, &window.canvas, source);
+            return;
+        }
+        for row in 0..area.h {
+            let local_y = area.y + row - window.rect.y;
+            let inset = corner_inset(local_y, window.rect.h, window.radius);
+            let left = area.x + inset;
+            let right = area.right() - inset;
+            if right <= left {
+                continue;
+            }
+            let span = Rect::new(left, area.y + row, right - left, 1);
+            let source = Rect::new(
+                span.x - window.origin.0,
+                span.y - window.origin.1,
+                span.w,
+                1,
+            );
+            screen.copy_rect(span, &window.canvas, source);
+        }
     }
 
     /// Window zero: the desktop. Present for the compositor's own passes, which
@@ -358,7 +418,9 @@ impl Compositor {
                     layer.blit(&view, whole);
                 }
                 content(&view, whole);
-                screen.copy_rect(whole, &canvas, whole);
+            }
+            if let Some(root) = self.windows[0].as_ref() {
+                Self::blit(screen, root, whole);
             }
             overlay(screen, whole);
             // Then every window above it, in stack order. Two rectangles, said
@@ -367,16 +429,14 @@ impl Compositor {
             // no translation because its canvas and the screen share an
             // origin, which is why this only showed up at the second window.
             for slot in 1..self.count {
-                let (rect, canvas) = match self.windows[slot].as_ref() {
-                    Some(window) => (window.rect, window.canvas.view()),
-                    None => continue,
+                let Some(window) = self.windows[slot].as_ref() else {
+                    continue;
                 };
-                let area = whole.intersect(rect);
+                let area = whole.intersect(window.rect);
                 if area.is_empty() {
                     continue;
                 }
-                let source = Rect::new(area.x - rect.x, area.y - rect.y, area.w, area.h);
-                screen.copy_rect(area, &canvas, source);
+                Self::blit(screen, window, area);
             }
             // The cursor is above the whole stack rather than above the
             // desktop, and it is drawn on the screen, never into a canvas.
@@ -399,16 +459,14 @@ impl Compositor {
             // whose only damage is the overlay still has to show the window
             // that covers it, or the desktop reappears underneath.
             for slot in 1..self.count {
-                let (rect, window_canvas) = match self.windows[slot].as_ref() {
-                    Some(window) => (window.rect, window.canvas.view()),
-                    None => continue,
+                let Some(window) = self.windows[slot].as_ref() else {
+                    continue;
                 };
-                let area = whole.intersect(rect);
+                let area = whole.intersect(window.rect);
                 if area.is_empty() {
                     continue;
                 }
-                let source = Rect::new(area.x - rect.x, area.y - rect.y, area.w, area.h);
-                screen.copy_rect(area, &window_canvas, source);
+                Self::blit(screen, window, area);
             }
             self.draw_cursor(screen, whole);
         }
@@ -425,16 +483,18 @@ impl Compositor {
         // Every window, in the same order the frame is composed in, so a fade
         // cannot show the desktop through the window that sits on top of it.
         for slot in 0..self.count {
-            let (rect, canvas) = match self.windows[slot].as_ref() {
-                Some(window) => (window.rect, window.canvas.view()),
-                None => continue,
+            let Some(window) = self.windows[slot].as_ref() else {
+                continue;
             };
-            let bounds = rect.intersect(screen.bounds());
+            let canvas = window.canvas.view();
+            let bounds = window.rect.intersect(screen.bounds());
             for y in bounds.y..bounds.bottom() {
-                for x in bounds.x..bounds.right() {
+                let local_y = y - window.rect.y;
+                let inset = corner_inset(local_y, window.rect.h, window.radius);
+                for x in (bounds.x + inset)..(bounds.right() - inset) {
                     // The canvas is read in its own coordinates; the window's
                     // position is the destination's, not the source's.
-                    let color = canvas.read(x - rect.x, y - rect.y);
+                    let color = canvas.read(x - window.origin.0, y - window.origin.1);
                     screen.write(
                         x,
                         y,
@@ -478,4 +538,26 @@ impl Compositor {
         arrow.fill(screen, color::CURSOR_FILL, clip);
         arrow.stroke(screen, stroke::HAIRLINE + 1, color::CURSOR_EDGE, clip);
     }
+}
+
+/// How far into a rounded rectangle's row the corner reaches.
+///
+/// `y` is the row measured from the shape's top, `height` the shape's height.
+/// Rows in the straight middle have no inset; the corner rows are pulled in by
+/// the circle's own width at that height, which is the only place a window's
+/// canvas needs arithmetic to become a shape.
+fn corner_inset(y: i32, height: i32, radius: i32) -> i32 {
+    if radius <= 0 || y < 0 || y >= height {
+        return 0;
+    }
+    let from_top = y;
+    let from_bottom = height - 1 - y;
+    let depth = from_top.min(from_bottom);
+    if depth >= radius {
+        return 0;
+    }
+    let dy = radius - depth;
+    let remaining = radius * radius - dy * dy;
+    let reach = kit::shape::isqrt(remaining.max(0) as i64) as i32;
+    radius - reach
 }
