@@ -13,6 +13,9 @@
 pub use ::gfx::{blend, fmt, shape, surface};
 pub use ::gfx::Draw;
 
+// What a surface asks for and what it is given: §5 of the visual guide.
+pub mod material;
+
 // The glass and the motion are crates too; these keep the short paths.
 pub mod backdrop {
     pub use ::glass::backdrop::*;
