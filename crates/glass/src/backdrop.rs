@@ -46,6 +46,9 @@ impl Backdrop for Scene {
         // the refraction an edge to work on without moving the page's dark end.
         light_lobe(target, area, self.light_x, self.light_y, self.light_core_radius, self.light_core);
         light_lobe(target, area, self.light_x, self.light_y, self.light_radius, self.light);
+        // The cool side of the sky, which is what makes the warm side read as a
+        // source rather than as a field.
+        light_lobe(target, area, self.cool_x, self.cool_y, self.cool_radius, self.cool);
 
         // Cloud bands, before the ridges: they are the sky's own structure and
         // the ridges cut through them. Noise at the band's own cell size, so
@@ -70,7 +73,10 @@ impl Backdrop for Scene {
                     // 70 px and survives the blur.
                     let cell = band.cell.max(3);
                     let n = (noise(x, y, cell) * 2 + noise(x, y, cell / 3)) / 3;
-                    let body = (n * 3 / 2).min(255);
+                    // A threshold, not a wash: below 96 there is no cloud, above
+                    // it the band builds to full strength. That is what gives
+                    // the sky edges at 20 to 70 px instead of a slow gradient.
+                    let body = ((n as i32 - 96).clamp(0, 255) * 2).min(255) as u32;
                     let alpha = (band.colour.a as u32 * fade / 255 * body / 255) as u8;
                     if alpha == 0 {
                         continue;

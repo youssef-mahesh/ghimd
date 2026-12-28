@@ -93,6 +93,13 @@ pub struct Scene {
     /// How coarse the mist is: the cell size of the noise that breaks it up,
     /// in pixels. Zero is a flat band, which is what a gradient looks like and
     /// what the panels cannot show anything through.
+    /// A cool counter-light, high and to the right: the side of the sky that
+    /// answers the warm one. A dusk with one light is a poster; depth needs the
+    /// second, even at a fraction of the strength.
+    pub cool_x: i32,
+    pub cool_y: i32,
+    pub cool_radius: i32,
+    pub cool: Color,
     pub mist_cell: i32,
     /// The film grain, in levels. The scene is the one place grain belongs: a
     /// surface with visible noise on it is a defect (section 6), but a sky with
@@ -110,7 +117,7 @@ impl Scene {
         // Dusk. Deep blue-violet at the top, warm at the horizon, and the
         // warmth is carried by the light rather than by the ramp, because the
         // horizon is low and to the left and a vertical ramp cannot say that.
-        sky_top: Color::rgb(0x0d, 0x0c, 0x18),
+        sky_top: Color::rgb(0x0a, 0x09, 0x14),
         sky_bottom: Color::rgb(0x24, 0x1a, 0x14),
         // Three bands between a third of the way down and the ridges, each
         // coarser than the one behind it, so the sky has depth instead of a
@@ -166,8 +173,10 @@ impl Scene {
             },
             Ridge::NONE,
         ],
-        mist: Color::rgba(0x6a, 0x5a, 0x50, 0x70),
-        mist_height: 170,
+        mist: Color::rgba(0x6a, 0x58, 0x4c, 0x8c),
+        // Deep enough to dissolve the ridges into the sky: a dusk has no
+        // horizon line, and a ridge whose top is a hard edge reads as one.
+        mist_height: 300,
         // Low and off-centre, behind the lower left of the main panel: an edge
         // catches it on one side and falls away on the other, which is what a
         // sheet of glass over a light looks like. Centred, every edge would be
@@ -175,13 +184,17 @@ impl Scene {
         // light (G11), so it does not move on its own.
         light_x: 470,
         light_y: 560,
-        light_radius: 600,
-        light: Color::rgba(0xff, 0xb4, 0x86, 0x70),
-        light_core_radius: 260,
+        light_radius: 420,
+        light: Color::rgba(0xff, 0xa8, 0x74, 0x58),
+        light_core_radius: 150,
         // A source, not a region: nearly opaque at the centre so the horizon
         // reaches 140 to 170, and desaturated enough that a panel over it
         // carries chroma 30 to 40 rather than 68.
         light_core: Color::rgba(0xff, 0xe6, 0xd2, 0xff),
+        cool_x: 1040,
+        cool_y: 210,
+        cool_radius: 380,
+        cool: Color::rgba(0x5a, 0x76, 0xb4, 0x20),
         mist_cell: 96,
         grain: 3,
     };
