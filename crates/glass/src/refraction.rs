@@ -132,15 +132,22 @@ pub fn paint(
             // The bend is strongest right at the rim and fades out.
             let falloff = towards_inside * towards_inside / ONE;
 
-            // Displace inwards, against the normal: the band then shows the
-            // panel's own interior pulled toward the rim, which is what makes a
-            // sheet of glass read as having thickness. Outwards compresses what
-            // lies beyond the edge into the band, and the edge reads as a hole
-            // in the screen instead of a lens on it.
+            // Displace outwards, along the normal: the band then shows what
+            // lies beyond the edge, compressed into it, which is what a lens
+            // with thickness does and what makes the edge read as thick rather
+            // than as a drawn line. Sampling inwards instead can only ever show
+            // the pane's own tint, which is why the first version of this was
+            // invisible: the band's own interior is nearly uniform.
+            //
+            // The sample may cross the edge, but the band still carries the
+            // tint and the blurred backdrop on top of it, so it reads as glass
+            // bending the room rather than as a hole; and the falloff keeps the
+            // displacement smooth to zero at the inner edge, so there is no
+            // step where the band meets the flat interior.
             let strength = falloff * (bevel.index_of_refraction - 100) as i64 / 50;
             let shift = ((bevel.max_shift as i64) << 16) * strength / ONE;
-            let sample_x = point_x - normal_x * shift / ONE;
-            let sample_y = point_y - normal_y * shift / ONE;
+            let sample_x = point_x + normal_x * shift / ONE;
+            let sample_y = point_y + normal_y * shift / ONE;
 
             let mut color = tint.over(sample_backdrop(backdrop, sample_x, sample_y));
 

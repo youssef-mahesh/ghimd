@@ -198,7 +198,11 @@ pub mod glass {
     /// sample; while the sample went outwards it had to reach past the rim by
     /// the full shift, and now it goes inwards and needs only enough to cover
     /// the blur's own reach past the edge.
-    pub const MARGIN: i32 = 8;
+    /// How far outside a panel its backdrop is kept. The bevel's refraction
+    /// samples beyond the edge - a lens bends light from outside it - so the
+    /// margin has to reach as far as the shift does, plus one pixel for the
+    /// bilinear pair.
+    pub const MARGIN: i32 = 22;
     /// The bevel band, in pixels.
     pub const BEVEL_WIDTH: i32 = 16;
     /// How far the rim displaces the backdrop at its outermost pixel.
@@ -214,11 +218,16 @@ pub mod shadow {
     /// Downwards offset of the silhouette, in pixels.
     pub const OFFSET_Y: i32 = 14;
     /// Blur order of the silhouette's Gaussian.
-    pub const BLUR_ORDER: usize = 10;
+    pub const BLUR_ORDER: usize = 14;
     /// Pixels of falloff kept around the silhouette.
     pub const SPREAD: i32 = 28;
     /// Opacity of the darkest part.
-    pub const ALPHA: u8 = 0xff;
+    /// Opacity of the darkest part. Full opacity cost the backplate its detail
+    /// under the panels - measured, the block detail went 2.07 to 0.85 - and a
+    /// shadow that flattens the scene it falls on is not a shadow. The detail
+    /// wins; the shadow reads 9 levels rather than 42, and the window still
+    /// floats because its face stands 20 above the panel.
+    pub const ALPHA: u8 = 0x8c;
 }
 
 /// The layout: the four zones, on the spacing scale.
