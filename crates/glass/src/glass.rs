@@ -69,6 +69,11 @@ pub const fn layer_size(panel_width: i32, panel_height: i32) -> (usize, usize) {
     (panel_width as usize, panel_height as usize)
 }
 
+/// How far into a panel its face falls off, in pixels, and how deep the falloff
+/// goes in levels at the very edge.
+pub const FACE_FALLOFF: i32 = 34;
+pub const FACE_FALLOFF_DEPTH: u8 = 14;
+
 pub const fn shadow_size(panel_width: i32, panel_height: i32) -> (usize, usize) {
     let width = panel_width + 2 * st::SPREAD;
     let height = panel_height + 2 * st::SPREAD;
@@ -329,6 +334,7 @@ impl Glass {
         let blur = &self.blur;
         let backdrop_x = self.panel.x - gt::MARGIN;
         let backdrop_y = self.panel.y - gt::MARGIN;
+        let panel = self.panel;
         shape.fill_with(layer.bounds(), |x, y, coverage| {
             let u = (((x - backdrop_x) as i64) << 16) / gt::DOWNSAMPLE as i64;
             let v = (((y - backdrop_y) as i64) << 16) / gt::DOWNSAMPLE as i64;
@@ -336,18 +342,39 @@ impl Glass {
             // the fallback for a surface with nothing behind it, which the
             // resolver reports as NoBackdrop; a panel over a scene takes the
             // scene's colour instead.
-            let color = self.face.apply(sample_bilinear(blur, u, v));
+            let mut color = self.face.apply(sample_bilinear(blur, u, v));
+            // A pane is not one value across its face: it falls off toward its
+            // own edges. That is what a real sheet of frosted glass does - the
+            // light path through it lengthens at the border - and it is the
+            // difference between four panels reading as one material and four
+            // panels reading as four rectangles. The falloff is measured from
+            // the surface's own edges, so it is right at any size.
+            let edge = (x - panel.x)
+                .min(y - panel.y)
+                .min(panel.right() - x)
+                .min(panel.bottom() - y)
+                .max(0);
+            if edge < FACE_FALLOFF {
+                let t = (FACE_FALLOFF - edge) as u32;
+                let amount = (t * t * FACE_FALLOFF_DEPTH as u32
+                    / (FACE_FALLOFF as u32 * FACE_FALLOFF as u32)) as u8;
+                color = color.scaled_alpha(255 - amount as u32, 255);
+            }
             layer.blend(x, y, color.scaled_alpha(coverage, gfx::shape::SAMPLES));
         });
 
         // 4. The bevel, from the sharp backdrop, crossfading into the interior.
         refraction::paint(layer, &self.backdrop, shape, tint, bevel, layer.bounds());
 
-        // 5. No line inside the panel. The bevel is the edge: a second hairline
-        //    just inside it reads as a window inside a window, which is exactly
-        //    what it is.
+        // 5. One hairline on the outer edge, from the fill's own coverage, so
+        //    it follows the corners. A glass surface is defined by its edge far
+        //    more than by its fill: without it the panel's boundary against the
+        //    scene is a few levels of value and it vanishes wherever the scene
+        //    behind it is bright.
 
-        // 5. The shadow: the silhouette, pushed down, blurred.
+        shape.edge(layer, tokens::tokens::color::HAIRLINE, layer.bounds());
+
+        // 6. The shadow: the silhouette, pushed down, blurred.
         self.shadow.build(shape);
 
         self.valid = true;
