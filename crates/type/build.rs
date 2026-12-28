@@ -44,11 +44,16 @@ struct Style {
     size_px: f32,
 }
 
-const STYLES: [Style; 6] = [
+const STYLES: [Style; 7] = [
     Style { ident: "SANS_12", file: "IBMPlexSans-Regular.ttf", size_px: 12.0 },
     Style { ident: "SANS_15", file: "IBMPlexSans-Regular.ttf", size_px: 15.0 },
     Style { ident: "SANS_17", file: "IBMPlexSans-Medium.ttf", size_px: 17.0 },
     Style { ident: "SANS_22", file: "IBMPlexSans-SemiBold.ttf", size_px: 22.0 },
+    // A window's title. The scale had no step above 22, so a title and the
+    // caption under it were the same rank once the contrast floor pushed both
+    // toward white; hierarchy belongs in the type, not in a colour the floor
+    // forbids.
+    Style { ident: "SANS_28", file: "IBMPlexSans-SemiBold.ttf", size_px: 28.0 },
     Style { ident: "MONO_11", file: "IBMPlexMono-Regular.ttf", size_px: 11.0 },
     Style { ident: "MONO_13", file: "IBMPlexMono-Medium.ttf", size_px: 13.0 },
 ];

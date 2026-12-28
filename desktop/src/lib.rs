@@ -190,16 +190,16 @@ pub fn paint_window(
     text::draw(
         surface,
         card.x + inset,
-        card.y + inset + typography::HEADING.ascent(),
+        card.y + inset + typography::DISPLAY.ascent(),
         "Ghimd",
-        typography::HEADING,
+        typography::DISPLAY,
         color::TEXT_PRIMARY,
         clip,
     );
     text::draw(
         surface,
         card.x + inset,
-        card.y + inset + typography::HEADING.line_height() + space::XS + typography::CAPTION.ascent(),
+        card.y + inset + typography::DISPLAY.line_height() + space::XS + typography::CAPTION.ascent(),
         "a window, drawn into its own canvas",
         typography::CAPTION,
         secondary,

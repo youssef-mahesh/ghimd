@@ -148,6 +148,8 @@ pub mod typography {
     pub const TITLE: Style = Style::Sans17;
     /// The greeting, and panel headings.
     pub const HEADING: Style = Style::Sans22;
+    /// A window's title. One step above a heading.
+    pub const DISPLAY: Style = Style::Sans28;
     /// Measured numbers, which must not shift as they change.
     pub const NUMERIC: Style = Style::Mono13;
 }

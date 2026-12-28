@@ -9,7 +9,7 @@
 //! character, and the build step has already folded in the kerning. That is
 //! the whole text stack a kernel with no allocator can afford.
 
-use crate::atlas::{Face, MONO_11, MONO_13, SANS_12, SANS_15, SANS_17, SANS_22};
+use crate::atlas::{Face, MONO_11, MONO_13, SANS_12, SANS_15, SANS_17, SANS_22, SANS_28};
 use gfx::Draw;
 use gfx::blend::Color;
 use gfx::surface::{Rect, Surface};
@@ -33,6 +33,7 @@ impl FaceOf for Style {
             Style::Sans15 => &SANS_15,
             Style::Sans17 => &SANS_17,
             Style::Sans22 => &SANS_22,
+            Style::Sans28 => &SANS_28,
             Style::Mono11 => &MONO_11,
             Style::Mono13 => &MONO_13,
         }

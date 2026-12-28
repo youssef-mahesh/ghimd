@@ -12,6 +12,9 @@ pub enum Style {
     Sans17,
     /// Headings and the greeting.
     Sans22,
+    /// A window's title: the one step above a heading, so a title outranks the
+    /// caption under it in the type itself.
+    Sans28,
     /// Numbers in a column, keyboard hints.
     Mono11,
     /// Measured values, which must not jitter as they change.
