@@ -22,13 +22,17 @@ pub mod color {
     pub const INK_TOP: Color = Color::rgb(0x0a, 0x0a, 0x0a);
     pub const INK_BOTTOM: Color = Color::rgb(0x11, 0x11, 0x11);
 
-    /// What a glass panel mixes into the blurred backdrop behind it.
-    pub const PANEL_TINT: Color = Color::rgba(0x18, 0x18, 0x18, 0x88);
+    /// What a glass panel mixes into the blurred backdrop behind it. This is
+    /// deliberately low: glass over a dark scene is mostly transparent, and the
+    /// content is what does the work. A heavy tint turns the panel into a grey
+    /// slab, and then no light behind it can show through and the bevel has
+    /// nothing to bend. If a panel needs to be darker, darken the scene.
+    pub const PANEL_TINT: Color = Color::rgba(0x14, 0x14, 0x14, 0x52);
     /// The rail sits a shade darker than the main panel: it is the frame.
-    pub const RAIL_TINT: Color = Color::rgba(0x11, 0x11, 0x11, 0x94);
+    pub const RAIL_TINT: Color = Color::rgba(0x10, 0x10, 0x10, 0x5e);
     /// The command bar is the lightest surface, because it is the one you
     /// type into.
-    pub const BAR_TINT: Color = Color::rgba(0x18, 0x18, 0x18, 0x8c);
+    pub const BAR_TINT: Color = Color::rgba(0x14, 0x14, 0x14, 0x58);
 
     /// A surface lifted above a panel: a card, a field, a row.
     pub const RAISED: Color = Color::rgba(0xff, 0xff, 0xff, 0x0a);
