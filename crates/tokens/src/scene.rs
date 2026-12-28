@@ -78,6 +78,9 @@ pub struct Scene {
 impl Scene {
     /// Neutral grey, no hue: sky, three ridges, mist, and one light above and
     /// to the left, which is where the rim highlight thinks the light is.
+    /// Still, and deliberately: the glass samples this once at boot and a
+    /// rebuild costs 658 ms, so nothing here may animate. Movement belongs
+    /// above the glass or inside a window's canvas.
     pub const DEFAULT: Scene = Scene {
         sky_top: Color::rgb(0x07, 0x07, 0x07),
         sky_bottom: Color::rgb(0x17, 0x17, 0x17),

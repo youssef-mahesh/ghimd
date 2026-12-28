@@ -369,6 +369,11 @@ impl Compositor {
     /// and the lights in it. This is what the panels' glass is built from, so
     /// it comes first; the shadows go on after, once every panel has sampled
     /// the backdrop it is going to blur.
+    /// The scene is still, and that is a decision rather than a limitation.
+    /// A rebuild of the glass costs 658 ms measured on the emulator, so a
+    /// backdrop that moved would cost a rebuild every frame. Everything that
+    /// moves in this system moves above the glass or inside a window's canvas,
+    /// never in the backdrop. Do not add a drifting gradient to this.
     pub fn build_background(&mut self, screen: &Surface, scene: &tokens::scene::Scene) {
         scene.paint(&self.backplate, screen.bounds());
     }
