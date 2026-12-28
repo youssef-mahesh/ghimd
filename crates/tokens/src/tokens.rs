@@ -87,7 +87,15 @@ pub mod color {
     // Text. Neutral greys, brightest at the top of the hierarchy.
     pub const TEXT_PRIMARY: Color = Color::rgb(0xf0, 0xf0, 0xf0);
     pub const TEXT_SECONDARY: Color = Color::rgb(0x9a, 0x9a, 0x9a);
-    pub const TEXT_TERTIARY: Color = Color::rgb(0x6b, 0x6b, 0x6b);
+    /// The dimmest label: a window's row names, rail captions, units.
+    ///
+    /// 0xAD is Apple's secondary label for a dark appearance - white at sixty
+    /// percent - composited over this system's own backdrop, which is what the
+    /// token has to be: the value 0x6b it used to carry was chosen against a
+    /// face that was opaque, and once the face became the backdrop at twelve
+    /// percent the labels were measured at 2.0 to 2.4 to 1, which is not a dim
+    /// label but an unreadable one.
+    pub const TEXT_TERTIARY: Color = Color::rgb(0xad, 0xad, 0xad);
     pub const TEXT_DISABLED: Color = Color::rgb(0x44, 0x44, 0x44);
     pub const TEXT_ON_ACCENT: Color = Color::rgb(0x0a, 0x0a, 0x0a);
 
