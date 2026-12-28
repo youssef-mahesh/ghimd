@@ -127,12 +127,15 @@ pub fn paint(
             // The bend is strongest right at the rim and fades out.
             let falloff = towards_inside * towards_inside / ONE;
 
-            // Displace outwards along the normal: the rim then shows a
-            // compressed view of what lies just beyond the edge.
+            // Displace inwards, against the normal: the band then shows the
+            // panel's own interior pulled toward the rim, which is what makes a
+            // sheet of glass read as having thickness. Outwards compresses what
+            // lies beyond the edge into the band, and the edge reads as a hole
+            // in the screen instead of a lens on it.
             let strength = falloff * (bevel.index_of_refraction - 100) as i64 / 50;
             let shift = ((bevel.max_shift as i64) << 16) * strength / ONE;
-            let sample_x = point_x + normal_x * shift / ONE;
-            let sample_y = point_y + normal_y * shift / ONE;
+            let sample_x = point_x - normal_x * shift / ONE;
+            let sample_y = point_y - normal_y * shift / ONE;
 
             let mut color = tint.over(sample_backdrop(backdrop, sample_x, sample_y));
 
