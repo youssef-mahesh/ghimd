@@ -353,6 +353,11 @@ pub struct Desktop {
     /// frame that happened to fall inside the animation, which is a highlight
     /// that never goes away.
     hover_painted: [f32; 8],
+    /// The same guard for the two animations that are not hover: the field's
+    /// focus and the content arriving after a view change. Both end on a value
+    /// worth painting, and neither used to be painted at the end.
+    focus_painted: f32,
+    arrival_painted: f32,
     /// How focused the command bar is, eased.
     field_focus: Animated,
     /// How far the panel content has come in after a view change.
@@ -403,6 +408,8 @@ impl Desktop {
             hover_amounts: [Animated::new(0.0); 4],
             row_hover: [Animated::new(0.0); 4],
             hover_painted: [0.0; 8],
+            focus_painted: 0.0,
+            arrival_painted: 1.0,
             field_focus: Animated::new(0.0),
             content_arrival: Animated::new(1.0),
             field: TextInput::new(),
@@ -909,11 +916,15 @@ impl Desktop {
         let focus_target = if self.field_focused { 1.0 } else { 0.0 };
         self.field_focus
             .set(focus_target, self.now, timing::BASE_MS, timing::CURVE_STANDARD);
-        if self.field_focus.is_animating(self.now) {
+        let focus = self.field_focus.value(self.now);
+        if focus != self.focus_painted {
+            self.focus_painted = focus;
             damage.add(self.field_rect().inset(-space::XS));
         }
 
-        if self.content_arrival.is_animating(self.now) {
+        let arrival = self.content_arrival.value(self.now);
+        if arrival != self.arrival_painted {
+            self.arrival_painted = arrival;
             damage.add(self.window_frame().content_rect(self.layout.main));
         }
 
