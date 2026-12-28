@@ -161,7 +161,12 @@ pub mod glass {
     /// The backdrop is reduced by this factor before blurring.
     pub const DOWNSAMPLE: i32 = 4;
     /// Pixels of backdrop kept around a panel for the bevel to refract.
-    pub const MARGIN: i32 = 24;
+    ///
+    /// Eight, not twenty-four. The margin exists so the bevel has backdrop to
+    /// sample; while the sample went outwards it had to reach past the rim by
+    /// the full shift, and now it goes inwards and needs only enough to cover
+    /// the blur's own reach past the edge.
+    pub const MARGIN: i32 = 8;
     /// The bevel band, in pixels.
     pub const BEVEL_WIDTH: i32 = 16;
     /// How far the rim displaces the backdrop at its outermost pixel.
