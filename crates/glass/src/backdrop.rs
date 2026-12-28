@@ -92,7 +92,38 @@ const DUSK_WEIGHTS: [f32; 3] = [0.55, 0.30, 0.15];
 /// computed once per row and once per column and read by the pixel loop, which
 /// is what took the bake from 4,131 ms down. Only the texture is genuinely
 /// two-dimensional.
+/// Which backdrop the desktop is drawn over. The dunes are the settled look;
+/// the detailed scene exists to give the glass something to separate, and it is
+/// a variant beside them, never a replacement.
+#[derive(Clone, Copy, PartialEq, Eq)]
+pub enum Backdrop {
+    Dunes,
+    Detail,
+}
+
+pub const BACKDROP: Backdrop = Backdrop::Dunes;
+
+pub fn paint_scene(target: &Surface, area: Rect) {
+    match BACKDROP {
+        Backdrop::Dunes => paint_dusk(target, area),
+        Backdrop::Detail => paint_detail(target, area),
+    }
+}
+
 pub fn paint_dusk(target: &Surface, area: Rect) {
+    paint_with(target, area, false)
+}
+
+/// The same sun, the same mood, and stone where the dunes were: ridges whose
+/// crests are crisp, faces broken into blocks with their own chroma - cool
+/// slate against warm ochre - and a grain at the pixel. The point is a backdrop
+/// whose chroma is not a monotone ramp, so the glass's refraction and its
+/// dispersion have something to separate.
+pub fn paint_detail(target: &Surface, area: Rect) {
+    paint_with(target, area, true)
+}
+
+fn paint_with(target: &Surface, area: Rect, detail: bool) {
     let width = area.w.max(1) as f32;
     let height = area.h.max(1) as f32;
     let peak = dusk_texture_peak(width, height);
@@ -124,7 +155,7 @@ pub fn paint_dusk(target: &Surface, area: Rect) {
             let ridge = &DUSK_RIDGES[ridge_index];
             edges[ridge_index] = ridge.base
                 + ridge.amplitude * f_sin(TAU * nx * ridge.frequency + ridge.phase)
-                + (noise5(nx) - 0.5) * 0.055;
+                + (noise5(nx) - 0.5) * if detail { 0.008 } else { 0.055 };
             ridge_index += 1;
         }
         let sun_x = sq((nx - 0.26) / 0.24);
@@ -183,6 +214,28 @@ pub fn paint_dusk(target: &Surface, area: Rect) {
                 r = ridge.colour.0 * darken + rim;
                 g = ridge.colour.1 * darken + rim;
                 b = ridge.colour.2 * darken + rim;
+
+                if detail {
+                    // Stone rather than a wash: blocks forty pixels across,
+                    // each either cool slate or warm ochre, and within a block
+                    // a grain at the pixel that steps in hard edges instead of
+                    // sliding. The chroma difference between a warm block and a
+                    // cool one is the field the glass has been missing.
+                    let cool = (hash(x / 40, y / 40) & 1) == 0;
+                    let grain = (hash(x, y) & 0x3f) as f32 / 63.0 - 0.5;
+                    let step = if grain > 0.30 {
+                        11.0
+                    } else if grain < -0.30 {
+                        -13.0
+                    } else {
+                        0.0
+                    };
+                    let depth_fade = 1.0 - 0.45 * clamp(below * 1.6, 0.0, 1.0);
+                    let (warm_r, warm_b) = if cool { (-11.0, 21.0) } else { (17.0, -12.0) };
+                    r += (warm_r + step) * depth_fade;
+                    g += step * 0.75 * depth_fade;
+                    b += (warm_b + step) * depth_fade;
+                }
             }
 
             // Texture. This is the layer the refraction bites on: without it

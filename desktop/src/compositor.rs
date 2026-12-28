@@ -508,7 +508,7 @@ impl Compositor {
     /// never in the backdrop. Do not add a drifting gradient to this.
     pub fn build_background(&mut self, screen: &Surface, scene: &tokens::scene::Scene) {
         let _ = scene;
-        glass::backdrop::paint_dusk(&self.backplate, screen.bounds());
+        glass::backdrop::paint_scene(&self.backplate, screen.bounds());
     }
 
     /// The scene's own block detail: the mean standard deviation of luminance
