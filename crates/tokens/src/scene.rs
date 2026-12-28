@@ -51,11 +51,28 @@ impl Ridge {
     }
 }
 
-/// The whole scene: sky, ridges, mist and one light.
+/// A band of cloud: where it sits, how tall, how coarse its noise is, and what
+/// it is made of. It is what gives the sky structure at the scale the blur
+/// softens rather than erases - 30 to 80 pixels - which is the difference
+/// between a place and a gradient.
+#[derive(Clone, Copy)]
+pub struct Band {
+    /// The top of the band, as a fraction of the screen height, 0 to 255.
+    pub top: u8,
+    /// Its height in pixels.
+    pub height: i32,
+    /// The cell size of the noise that breaks it up, in pixels.
+    pub cell: i32,
+    pub colour: Color,
+}
+
+/// The whole scene: sky, bands, ridges, mist and one light.
 #[derive(Clone, Copy)]
 pub struct Scene {
     pub sky_top: Color,
     pub sky_bottom: Color,
+    /// Cloud bands, far to near. They are the sky's structure.
+    pub bands: [Band; 3],
     /// Four ridges, drawn far to near. `Ridge::NONE` means "no ridge".
     pub ridges: [Ridge; 4],
     /// The band of mist that sits on the horizon, and its colour.
@@ -93,8 +110,32 @@ impl Scene {
         // Dusk. Deep blue-violet at the top, warm at the horizon, and the
         // warmth is carried by the light rather than by the ramp, because the
         // horizon is low and to the left and a vertical ramp cannot say that.
-        sky_top: Color::rgb(0x0e, 0x0d, 0x1c),
-        sky_bottom: Color::rgb(0x2a, 0x1e, 0x16),
+        sky_top: Color::rgb(0x0d, 0x0c, 0x18),
+        sky_bottom: Color::rgb(0x24, 0x1a, 0x14),
+        // Three bands between a third of the way down and the ridges, each
+        // coarser than the one behind it, so the sky has depth instead of a
+        // gradient. Their hue is the sky's: a cool band high, two warmer ones
+        // low where the light reaches them.
+        bands: [
+            Band {
+                top: 60,
+                height: 150,
+                cell: 72,
+                colour: Color::rgba(0x3a, 0x3a, 0x56, 0xd8),
+            },
+            Band {
+                top: 130,
+                height: 170,
+                cell: 56,
+                colour: Color::rgba(0x5a, 0x44, 0x50, 0xcc),
+            },
+            Band {
+                top: 190,
+                height: 150,
+                cell: 40,
+                colour: Color::rgba(0x8a, 0x5a, 0x3a, 0xc0),
+            },
+        ],
         // Far to near, each a clear step darker than the one behind it, and
         // each foot in its own mist, so the layers read as depth instead of one
         // silhouette. Their hue is the sky's, not the chrome's.
@@ -134,10 +175,13 @@ impl Scene {
         // light (G11), so it does not move on its own.
         light_x: 470,
         light_y: 560,
-        light_radius: 620,
-        light: Color::rgba(0xff, 0x96, 0x46, 0x40),
-        light_core_radius: 190,
-        light_core: Color::rgba(0xff, 0xbe, 0x78, 0xc0),
+        light_radius: 600,
+        light: Color::rgba(0xff, 0xb4, 0x86, 0x70),
+        light_core_radius: 260,
+        // A source, not a region: nearly opaque at the centre so the horizon
+        // reaches 140 to 170, and desaturated enough that a panel over it
+        // carries chroma 30 to 40 rather than 68.
+        light_core: Color::rgba(0xff, 0xe6, 0xd2, 0xff),
         mist_cell: 96,
         grain: 3,
     };

@@ -226,6 +226,11 @@ const ARROW: [shape::Point; 7] = [
 /// needs: a window that grows allocates a canvas that grew with it, and nothing
 /// above this line has to know how big the screen is.
 pub struct Window {
+    /// Slot zero is the desktop, and its rect is the screen. Any loop over the
+    /// windows that treats slot zero like the others does something the size of
+    /// the screen: a region that grows to its damage box becomes a full-screen
+    /// repaint, and composing through it instead of through the list is the
+    /// other half of the same mistake.
     pub rect: Rect,
     /// Where this window's frame is put together. Content is drawn here, in
     /// memory, and copied to the screen once: a framebuffer write is roughly
@@ -449,6 +454,11 @@ impl Compositor {
     }
 
     /// Repaints every damaged region, then forgets them.
+    /// Two loops, and they must paint the same things in the same order. The
+    /// first is content; the second is a region where only the layer above
+    /// moved - the cursor - and it restores pixels instead of painting them.
+    /// A thing painted in one loop and not the other will be erased by the
+    /// half that does not know about it.
     pub fn present(
         &mut self,
         screen: &Surface,
@@ -539,6 +549,11 @@ impl Compositor {
             if whole.is_empty() {
                 continue;
             }
+            // A restore from a layer is not a restore of the screen. This copy
+            // comes from the root's canvas, which holds the desktop's own
+            // pixels and none of what is painted above them - so everything
+            // above has to be put back by hand, in the same order as the
+            // content loop, or this loop silently removes it.
             screen.copy_rect(whole, &canvas, whole);
             // The desktop's overlay goes on before the windows, for the same
             // reason as above.

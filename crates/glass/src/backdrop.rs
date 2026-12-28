@@ -20,7 +20,7 @@ use gfx::blend::Blend;
 use gfx::blend::Color;
 use gfx::surface::{Rect, Surface};
 
-pub use tokens::scene::{Ridge, Scene};
+pub use tokens::scene::{Band, Ridge, Scene};
 
 /// Painting the scene. The data is in the tokens crate; turning it into pixels
 /// needs a surface, so it lives here.
@@ -46,6 +46,39 @@ impl Backdrop for Scene {
         // the refraction an edge to work on without moving the page's dark end.
         light_lobe(target, area, self.light_x, self.light_y, self.light_core_radius, self.light_core);
         light_lobe(target, area, self.light_x, self.light_y, self.light_radius, self.light);
+
+        // Cloud bands, before the ridges: they are the sky's own structure and
+        // the ridges cut through them. Noise at the band's own cell size, so
+        // the detail is at 30 to 80 px where the blur softens it rather than
+        // erasing it.
+        let height = (area.bottom() - area.y).max(1);
+        for band in self.bands.iter() {
+            if band.colour.a == 0 || band.height <= 0 {
+                continue;
+            }
+            let top = area.y + height * band.top as i32 / 255;
+            let bottom = (top + band.height).min(area.bottom());
+            for y in top..bottom {
+                // Soft at both ends: a band with a hard edge is a rectangle.
+                let from_top = y - top;
+                let from_bottom = bottom - 1 - y;
+                let edge = from_top.min(from_bottom).min(64) as u32;
+                let fade = (edge * 255 / 64).min(255);
+                for x in area.x..area.right() {
+                    // Two octaves: the cell gives the band's shape and the
+                    // third-cell gives it an edge, so the detail is at 20 to
+                    // 70 px and survives the blur.
+                    let cell = band.cell.max(3);
+                    let n = (noise(x, y, cell) * 2 + noise(x, y, cell / 3)) / 3;
+                    let body = (n * 3 / 2).min(255);
+                    let alpha = (band.colour.a as u32 * fade / 255 * body / 255) as u8;
+                    if alpha == 0 {
+                        continue;
+                    }
+                    target.blend(x, y, band.colour.with_alpha(alpha));
+                }
+            }
+        }
 
         // Ridges far to near. Each is followed by the mist at its foot: the
         // ridge goes back into it, and the next ridge comes out in front.
