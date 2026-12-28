@@ -182,6 +182,8 @@ pub struct FrameStats {
     /// Timer interrupts taken since boot: a stalled timer is a number that
     /// stops moving.
     pub ticks: u64,
+    /// Every interrupt taken, of any kind.
+    pub interrupts: u64,
     history: [f32; 48],
     history_len: usize,
     history_head: usize,
@@ -203,6 +205,7 @@ impl FrameStats {
             memory_used: 0,
             memory_reserved: 0,
             ticks: 0,
+            interrupts: 0,
             history: [0.0; 48],
             history_len: 0,
             history_head: 0,
@@ -1288,12 +1291,16 @@ impl Desktop {
         let mut ticks = Buf::new();
         ticks.push_u64(self.stats.ticks);
 
-        let rows: [(&str, &str); 6] = [
+        let mut irqs = Buf::new();
+        irqs.push_u64(self.stats.interrupts);
+
+        let rows: [(&str, &str); 7] = [
             ("interval", interval.as_str()),
             ("regions", damaged.as_str()),
             ("area", area.as_str()),
             ("frames", frames.as_str()),
             ("ticks", ticks.as_str()),
+            ("irqs", irqs.as_str()),
             ("rate", fps.as_str()),
         ];
         for (label, value) in rows {
