@@ -567,7 +567,54 @@ impl Compositor {
     /// radius is in **output** pixels: run this radius on the small grid and
     /// the window comes out four times softer than the panel beside it, which
     /// reads as fog rather than as glass.
-    pub fn window_backdrop(&self, screen: &Surface, rect: Rect, out: &Surface) {
+    /// The topmost window below `slot` that covers a screen point.
+    ///
+    /// A window is glass over the panels and over every window under it, and
+    /// over nothing above it or itself. Sampling the desktop's canvas alone
+    /// makes the top window of an overlapping pair show the panel where the
+    /// lower window is standing, as if it were not there.
+    fn window_below(&self, slot: usize, x: i32, y: i32) -> Option<&Window> {
+        for below in (1..slot).rev() {
+            let Some(window) = self.windows[below].as_ref() else {
+                continue;
+            };
+            let rect = window.rect;
+            if x >= rect.x && x < rect.right() && y >= rect.y && y < rect.bottom() {
+                return Some(window);
+            }
+        }
+        None
+    }
+
+    /// Lays the windows below `slot` over `target`, whose own (0, 0) sits at
+    /// `origin` on the screen. The band's backdrop is the sharp frame under a
+    /// window, and the frame under a window includes the windows beneath it.
+    pub fn stamp_below(&self, slot: usize, target: &Surface, origin: (i32, i32)) {
+        for below in 1..slot {
+            let Some(window) = self.windows[below].as_ref() else {
+                continue;
+            };
+            let rect = window.rect;
+            let area = target.bounds().intersect(Rect::new(
+                rect.x - origin.0,
+                rect.y - origin.1,
+                rect.w,
+                rect.h,
+            ));
+            if area.is_empty() {
+                continue;
+            }
+            let source = Rect::new(
+                area.x + origin.0 - window.origin.0,
+                area.y + origin.1 - window.origin.1,
+                area.w,
+                area.h,
+            );
+            target.copy_rect(area, &window.canvas, source);
+        }
+    }
+
+    pub fn window_backdrop(&self, slot: usize, screen: &Surface, rect: Rect, out: &Surface) {
         const DOWN: i32 = 4;
         const RADIUS: i32 = 2;
         let small_w = out.width as i32;
@@ -583,7 +630,14 @@ impl Compositor {
                 let (mut r, mut g, mut b) = (0u32, 0u32, 0u32);
                 for dy in 0..DOWN {
                     for dx in 0..DOWN {
-                        let c = screen.read(rect.x + sx * DOWN + dx, rect.y + sy * DOWN + dy);
+                        let x = rect.x + sx * DOWN + dx;
+                        let y = rect.y + sy * DOWN + dy;
+                        let c = match self.window_below(slot, x, y) {
+                            Some(window) => {
+                                window.canvas.read(x - window.origin.0, y - window.origin.1)
+                            }
+                            None => screen.read(x, y),
+                        };
                         r += c.r as u32;
                         g += c.g as u32;
                         b += c.b as u32;
