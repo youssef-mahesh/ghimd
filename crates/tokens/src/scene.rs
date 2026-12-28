@@ -64,8 +64,15 @@ pub struct Scene {
     /// The one soft light: where it is, how wide, and how bright.
     pub light_x: i32,
     pub light_y: i32,
+    /// The long tail: the wide part of the glow, which is what the blur
+    /// spreads and what lifts the page if it is too strong.
     pub light_radius: i32,
     pub light: Color,
+    /// The small bright core. A light with only a wide falloff has no gradient
+    /// steep enough for the bevel to bend, so the core is what the refraction
+    /// actually shows.
+    pub light_core_radius: i32,
+    pub light_core: Color,
 }
 
 impl Scene {
@@ -106,9 +113,15 @@ impl Scene {
         ],
         mist: Color::rgba(0x4a, 0x4a, 0x4a, 0x8a),
         mist_height: 170,
-        light_x: 380,
-        light_y: 470,
-        light_radius: 640,
-        light: Color::rgba(0xc8, 0xc8, 0xc8, 0x33),
+        // Low and off-centre, behind the lower left of the main panel: an edge
+        // catches it on one side and falls away on the other, which is what a
+        // sheet of glass over a light looks like. Centred, every edge would be
+        // lit the same and none of them would read.
+        light_x: 470,
+        light_y: 560,
+        light_radius: 620,
+        light: Color::rgba(0xc8, 0xc8, 0xc8, 0x22),
+        light_core_radius: 190,
+        light_core: Color::rgba(0xe8, 0xe8, 0xe8, 0x30),
     };
 }

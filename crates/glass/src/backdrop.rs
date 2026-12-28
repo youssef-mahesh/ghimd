@@ -39,33 +39,13 @@ impl Backdrop for Scene {
             target.fill_rect(Rect::new(area.x, y, area.w, 1), sky);
         }
 
-        // The light, behind everything: a soft radial falloff, brightest at
-        // its centre and gone by its radius, so the sky above the far ridge
-        // lifts and the ridges stay in silhouette.
-        let radius = self.light_radius;
-        if self.light.a > 0 && radius > 0 {
-            let r2 = radius * radius;
-            let top = (self.light_y - radius).max(area.y);
-            let bottom = (self.light_y + radius).min(area.bottom());
-            let left = (self.light_x - radius).max(area.x);
-            let right = (self.light_x + radius).min(area.right());
-            for y in top..bottom {
-                let dy = y - self.light_y;
-                for x in left..right {
-                    let dx = x - self.light_x;
-                    let d2 = dx * dx + dy * dy;
-                    if d2 >= r2 {
-                        continue;
-                    }
-                    let fall = 255 - (d2 * 255 / r2) as u32;
-                    let alpha = (self.light.a as u32 * (fall * fall / 255) / 255) as u8;
-                    if alpha == 0 {
-                        continue;
-                    }
-                    target.blend(x, y, self.light.with_alpha(alpha));
-                }
-            }
-        }
+        // The light, behind everything: a small bright core inside a long
+        // tail. One lobe cannot do both jobs. A wide even glow has no gradient
+        // steep enough for the bevel to bend and it lifts the whole page; a
+        // tight one has nothing for the blur to spread. The two together give
+        // the refraction an edge to work on without moving the page's dark end.
+        light_lobe(target, area, self.light_x, self.light_y, self.light_core_radius, self.light_core);
+        light_lobe(target, area, self.light_x, self.light_y, self.light_radius, self.light);
 
         // Ridges far to near. Each is followed by the mist at its foot: the
         // ridge goes back into it, and the next ridge comes out in front.
@@ -95,6 +75,42 @@ impl Backdrop for Scene {
                 }
                 target.fill_rect(Rect::new(area.x, y, area.w, 1), self.mist.with_alpha(alpha));
             }
+        }
+    }
+}
+
+/// One radial lobe: brightest at its centre, gone by its radius, squared so
+/// the edge of the lobe has no seam.
+fn light_lobe(
+target: &Surface,
+    area: Rect,
+    centre_x: i32,
+    centre_y: i32,
+    radius: i32,
+    colour: Color,
+) {
+    if colour.a == 0 || radius <= 0 {
+        return;
+    }
+    let r2 = radius * radius;
+    let top = (centre_y - radius).max(area.y);
+    let bottom = (centre_y + radius).min(area.bottom());
+    let left = (centre_x - radius).max(area.x);
+    let right = (centre_x + radius).min(area.right());
+    for y in top..bottom {
+        let dy = y - centre_y;
+        for x in left..right {
+            let dx = x - centre_x;
+            let d2 = dx * dx + dy * dy;
+            if d2 >= r2 {
+                continue;
+            }
+            let fall = 255 - (d2 * 255 / r2) as u32;
+            let alpha = (colour.a as u32 * (fall * fall / 255) / 255) as u8;
+            if alpha == 0 {
+                continue;
+            }
+            target.blend(x, y, colour.with_alpha(alpha));
         }
     }
 }
