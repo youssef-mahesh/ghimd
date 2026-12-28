@@ -5,14 +5,16 @@ use tokens::tokens::{color, space};
 
 #[test]
 fn the_compiled_defaults_are_neutral() {
-    // The palette rule: R, G and B within a step or two of each other, so
-    // nothing reads as blue, green or warm.
+    // The palette rule, narrowed: chrome that stands on its own is neutral -
+    // R, G and B within a step or two - while a fill inside a glass surface
+    // takes the material's colour, because that surface is one substance and
+    // its children are that substance at a different lightness. The raised
+    // fill is the narrowed half and is checked below.
     let theme = Theme::DEFAULT;
     for c in [
         theme.color.ink_top,
         theme.color.ink_bottom,
         theme.color.panel_tint,
-        theme.color.raised,
         theme.color.text_primary,
         theme.color.text_secondary,
         theme.color.hairline,
@@ -21,6 +23,17 @@ fn the_compiled_defaults_are_neutral() {
         let low = c.r.min(c.g).min(c.b) as i32;
         assert!(high - low <= 2, "colour is not neutral: {}, {}, {}", c.r, c.g, c.b);
     }
+    // And the narrowed half: a raised fill is the material's colour, not a
+    // neutral. A neutral here is the defect - a grey box inside a warm bar -
+    // so the test fails in the other direction now.
+    let raised = theme.color.raised;
+    assert!(
+        raised.r as i32 - raised.b as i32 >= 20,
+        "the raised fill went neutral: {}, {}, {}",
+        raised.r,
+        raised.g,
+        raised.b
+    );
     assert_eq!(space::UNIT, 4);
     assert_eq!(color::TEXT_PRIMARY.a, 255);
 }
