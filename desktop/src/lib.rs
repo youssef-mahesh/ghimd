@@ -609,49 +609,8 @@ impl TextInput {
     }
 }
 
-/// The sheen: a highlight that follows the pointer across the glass, plus a
-/// second, slower one that keeps the surface alive when nothing is touched.
-/// Both are drawn as an overlay, after the cached panels, so light on the glass
-/// never costs a content repaint. The radius is the whole cost: the disc is
-/// what gets repainted, and it is repainted from the canvas.
 /// The service rows in the overview: one per service the desktop shows.
 const SERVICE_ROWS: usize = 4;
-const SHEEN_RADIUS: i32 = 160;
-/// How much of the remaining distance the sheen closes each frame. A fraction
-/// rather than a step, so it settles instead of arriving.
-const SHEEN_FOLLOW: f32 = 0.18;
-/// The slow source's period in milliseconds, and how far it wanders. It stays
-/// well inside the pointer's disc, so one damaged disc covers both.
-const SHEEN_DRIFT_MS: u64 = 24_000;
-const SHEEN_DRIFT_X: i32 = 60;
-const SHEEN_DRIFT_Y: i32 = 30;
-/// Peak alpha of each source, out of 255. Both are low: a sheen that reads as
-/// a spot of white is a spot of white, not light.
-const SHEEN_POINTER_PEAK: u8 = 0x12;
-const SHEEN_DRIFT_PEAK: u8 = 0x0a;
-
-/// The disc's falloff, pre-rendered: one byte of alpha for every squared
-/// distance from the centre, for each of the two sources. The gradient has the
-/// same shape in every frame, so computing it per pixel (a multiply, a divide
-/// and two more multiplies for each source, on every pixel of a 320-pixel
-/// disc) is work the frame repeats for nothing. It is computed once here, and
-/// painting a pixel costs two lookups.
-const SHEEN_R2: u32 = (SHEEN_RADIUS * SHEEN_RADIUS) as u32;
-const SHEEN_TABLE_LEN: usize = (SHEEN_R2 + 1) as usize;
-
-const fn sheen_falloff(peak: u8) -> [u8; SHEEN_TABLE_LEN] {
-    let mut table = [0u8; SHEEN_TABLE_LEN];
-    let mut d2 = 0u32;
-    while d2 < SHEEN_R2 {
-        let fall = 255 - d2 * 255 / SHEEN_R2;
-        table[d2 as usize] = (peak as u32 * fall * fall / 255 / 255) as u8;
-        d2 += 1;
-    }
-    table
-}
-
-static SHEEN_POINTER: [u8; SHEEN_TABLE_LEN] = sheen_falloff(SHEEN_POINTER_PEAK);
-static SHEEN_DRIFT: [u8; SHEEN_TABLE_LEN] = sheen_falloff(SHEEN_DRIFT_PEAK);
 
 pub struct Desktop {
     pub layout: Layout,
@@ -710,10 +669,6 @@ pub struct Desktop {
     /// Whether the caret is in its visible half of the blink, so a change is
     /// one overlay repaint of the caret and not a repaint of the field.
     caret_on: bool,
-    /// Where the pointer-driven sheen is, in screen pixels. It lags the
-    /// pointer: a highlight that snaps reads as a cursor.
-    sheen_x: f32,
-    sheen_y: f32,
 
     wall: Option<WallClock>,
     clock_source: &'static str,
@@ -731,8 +686,6 @@ pub struct Desktop {
 
 impl Desktop {
     pub fn new(layout: Layout, glass: [Glass; PANEL_COUNT], started: u64) -> Self {
-        let sheen_x = layout.main.x as f32 + layout.main.w as f32 * 0.5;
-        let sheen_y = layout.main.y as f32 + layout.main.h as f32 * 0.5;
         let mut desktop = Self {
             layout,
             theme: Theme::DEFAULT,
@@ -776,8 +729,6 @@ impl Desktop {
             grid: false,
             tint: kit::tokens::color::PANEL_TINT.a,
             caret_on: true,
-            sheen_x,
-            sheen_y,
             wall: None,
             clock_source: "none",
             display: DisplayInfo {
@@ -1029,32 +980,6 @@ impl Desktop {
         input.poll(&mut events);
         self.pointer = input.pointer();
 
-        // The sheen lags the pointer by a fraction of the gap each frame. What
-        // it leaves behind and what it arrives at are both overlay damage: the
-        // pixels underneath did not change, so the compositor repaints them
-        // from the canvas and never asks the content to draw again.
-        let step_x = (self.pointer.x as f32 - self.sheen_x) * SHEEN_FOLLOW;
-        let step_y = (self.pointer.y as f32 - self.sheen_y) * SHEEN_FOLLOW;
-        let step = step_x * step_x + step_y * step_y;
-        if step > 0.25 {
-            let before = self.sheen_bounds();
-            self.sheen_x += step_x;
-            self.sheen_y += step_y;
-            let after = self.sheen_bounds();
-            // A step of a few pixels moves the gradient inside the disc by a
-            // level or two, which is under the sheen's own eighteen: the bands
-            // cover the edge and the interior can stand. A step past four
-            // pixels moves it by more than that in the part the two discs
-            // share, so the whole disc is repainted.
-            if step > 16.0 {
-                damage.add_overlay(before);
-                damage.add_overlay(after);
-            } else {
-                for band in Self::crescent_bands(before, after) {
-                    damage.add_overlay(band);
-                }
-            }
-        }
         self.modifiers = input.modifiers();
 
         for event in events.iter() {
@@ -1487,57 +1412,20 @@ impl Desktop {
         );
     }
 
-    /// The disc the pointer-driven sheen covers, which is what has to be
-    /// repainted when it moves.
-    fn sheen_bounds(&self) -> Rect {
-        let r = SHEEN_RADIUS;
-        Rect::new(self.sheen_x as i32 - r, self.sheen_y as i32 - r, r * 2, r * 2)
-    }
 
-    /// Everything drawn above the cached panels and their content: the sheen,
-    /// which follows the pointer, and the slow one under it that keeps the
-    /// glass alive when nothing is touched. Clipped to the panels, so a
-    /// highlight only ever appears where there is glass.
+    /// Everything drawn above the cached panels and their content. It is the
+    /// caret, and only the caret.
+    ///
+    /// There was a sheen here: a highlight that followed the pointer across the
+    /// glass with a slow drift under it. It is gone, because Apple does not put
+    /// one on a window backdrop - the reference has no pointer-following light
+    /// on any surface - and because a disc centred on the pointer, cut off by
+    /// whatever window covers it, is a hard-edged dome of light sitting on a
+    /// panel. Measured: 136 px wide, 12 px tall, +5/+6/+7 over a 29,22,18 face,
+    /// above the window and nowhere else. With the two peaks set to zero the
+    /// same two pixels read 29,22,18 in both frames, which is what named it.
     pub fn paint_overlay(&self, screen: &Surface, clip: Rect) {
         self.paint_caret(screen, clip);
-        let bounds = self.sheen_bounds();
-        if !bounds.overlaps(clip) {
-            return;
-        }
-        let phase = (self.now % SHEEN_DRIFT_MS) as i32;
-        let half = (SHEEN_DRIFT_MS / 2) as i32;
-        let span = (half / 2).max(1);
-        let drift_x = self.sheen_x as i32 + triangle(phase, half) * SHEEN_DRIFT_X / span;
-        let drift_y = self.sheen_y as i32 + triangle(phase + half / 2, half) * SHEEN_DRIFT_Y / span;
-        for panel in [self.layout.rail, self.layout.main, self.layout.right, self.layout.bar] {
-            let left = panel.x.max(bounds.x).max(clip.x);
-            let top = panel.y.max(bounds.y).max(clip.y);
-            let right = panel.right().min(bounds.right()).min(clip.right());
-            let bottom = panel.bottom().min(bounds.bottom()).min(clip.bottom());
-            if right <= left || bottom <= top {
-                continue;
-            }
-            let centre_x = self.sheen_x as i32;
-            let centre_y = self.sheen_y as i32;
-            for y in top..bottom {
-                let dy = y - centre_y;
-                let drift_dy = y - drift_y;
-                for x in left..right {
-                    let dx = x - centre_x;
-                    let d2 = dx * dx + dy * dy;
-                    let mut alpha = if (d2 as u32) < SHEEN_R2 { SHEEN_POINTER[d2 as usize] } else { 0 };
-                    let drift_dx = x - drift_x;
-                    let drift_d2 = drift_dx * drift_dx + drift_dy * drift_dy;
-                    if (drift_d2 as u32) < SHEEN_R2 {
-                        alpha = alpha.saturating_add(SHEEN_DRIFT[drift_d2 as usize]);
-                    }
-                    if alpha == 0 {
-                        continue;
-                    }
-                    screen.blend(x, y, Color::rgba(0xff, 0xff, 0xff, alpha));
-                }
-            }
-        }
     }
 
     fn paint_rail(&self, screen: &Surface, clip: Rect) {
