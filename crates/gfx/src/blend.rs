@@ -345,12 +345,16 @@ const SRGB: [u8; 4096] = [
 ];
 
 /// sRGB byte to linear light, 0..=65535.
-fn to_linear(component: u8) -> u32 {
+///
+/// Public because a blur has to happen in linear light to mean anything: a
+/// Gaussian over sRGB bytes is a Gaussian over a logarithm, and its sigma is
+/// not the sigma anyone wrote down.
+pub fn to_linear(component: u8) -> u32 {
     LINEAR[component as usize]
 }
 
 /// Linear light, 0..=65535, back to an sRGB byte.
-fn to_srgb(linear: u32) -> u8 {
+pub fn to_srgb(linear: u32) -> u8 {
     SRGB[((linear >> (16 - SRGB_BITS)).min(4095)) as usize]
 }
 

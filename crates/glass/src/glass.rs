@@ -82,7 +82,11 @@ pub const fn shadow_size(panel_width: i32, panel_height: i32) -> (usize, usize) 
 /// them in `.bss`, the gallery allocates them.
 pub struct GlassBuffers {
     pub blur: &'static mut [u32],
-    pub scratch: &'static mut [u32],
+    /// The linear-light intermediate: four u16 channels a pixel, so two words
+    /// a pixel. Two of them, because a separable blur cannot read and write the
+    /// same pixels.
+    pub wide_a: &'static mut [u32],
+    pub wide_b: &'static mut [u32],
     pub backdrop: &'static mut [u32],
     pub layer: &'static mut [u32],
     pub shadow: &'static mut [u8],
@@ -92,9 +96,9 @@ pub struct Glass {
     format: PixelFormat,
     /// The downsampled, blurred copy of what is behind the panel.
     blur: Surface,
-    /// A second buffer, because a separable blur cannot read and write the
-    /// same pixels.
-    scratch: Surface,
+    /// The blur's working surfaces, in linear light at sixteen bits a channel.
+    wide_a: Wide,
+    wide_b: Wide,
     /// What is behind the panel at full resolution, with a margin, because the
     /// bevel's refraction samples just outside the edge.
     backdrop: Surface,
@@ -127,12 +131,6 @@ impl Glass {
 
         let blur =
             Surface::from_buffer(buffers.blur.as_mut_ptr(), blur_width, blur_height, format);
-        let scratch = Surface::from_buffer(
-            buffers.scratch.as_mut_ptr(),
-            blur_width,
-            blur_height,
-            format,
-        );
         let layer = Surface::from_buffer(
             buffers.layer.as_mut_ptr(),
             layer_width,
@@ -140,11 +138,14 @@ impl Glass {
             format,
         )
         .with_origin(panel.x, panel.y);
+        let wide_a = Wide::new(buffers.wide_a, blur_width, blur_height);
+        let wide_b = Wide::new(buffers.wide_b, blur_width, blur_height);
 
         Self {
             format,
             blur,
-            scratch,
+            wide_a,
+            wide_b,
             backdrop,
             layer,
             shadow: buffers.shadow,
@@ -174,10 +175,14 @@ impl Glass {
         let backdrop_area = self.backdrop.bounds();
         self.backdrop.copy_rect(backdrop_area, screen, backdrop_area);
 
-        // 2. Reduce it and blur it.
-        downsample(&self.backdrop, &self.blur, gt::DOWNSAMPLE);
-        convolve_horizontal(&self.blur, &self.scratch, TAPS);
-        convolve_vertical(&self.scratch, &self.blur, TAPS);
+        // 2. Reduce it and blur it, in linear light. A Gaussian over sRGB
+        //    bytes is a Gaussian over a logarithm: the sigma would not be the
+        //    sigma in the guide, and the frost would read tighter than the
+        //    number says.
+        downsample_linear(&self.backdrop, &mut self.wide_a, gt::DOWNSAMPLE);
+        convolve_horizontal(&self.wide_a, &mut self.wide_b, TAPS);
+        convolve_vertical(&self.wide_b, &mut self.wide_a, TAPS);
+        to_srgb(&self.wide_a, &self.blur);
 
         // 3. The interior: the blurred backdrop, tinted, under the panel's
         //    coverage.
@@ -324,42 +329,102 @@ impl Glass {
     }
 }
 
-/// Averages `step` x `step` blocks of `source` into `destination`.
-fn downsample(source: &Surface, destination: &Surface, step: i32) {
+/// A quarter-scale surface in linear light: four 16-bit channels a pixel.
+///
+/// The blur happens here rather than on an 8-bit surface because a Gaussian
+/// over sRGB bytes is a Gaussian over a logarithm. Eight bits of linear light
+/// would not do instead: the whole interface lives between sRGB 12 and 70,
+/// which is 0.004 to 0.06 in linear, so an 8-bit linear buffer would leave the
+/// dark half of the design about four codes to be drawn in.
+struct Wide {
+    base: *mut u16,
+    width: usize,
+    height: usize,
+}
+
+impl Wide {
+    fn new(words: &'static mut [u32], width: usize, height: usize) -> Self {
+        Self {
+            base: words.as_mut_ptr() as *mut u16,
+            width,
+            height,
+        }
+    }
+
+    #[inline]
+    fn at(&self, x: i32, y: i32) -> *mut u16 {
+        let x = x.clamp(0, self.width as i32 - 1) as usize;
+        let y = y.clamp(0, self.height as i32 - 1) as usize;
+        // SAFETY: the clamp above keeps the index inside the buffer the caller
+        // handed over, which is width * height * 4 u16 long by construction.
+        unsafe { self.base.add((y * self.width + x) * 4) }
+    }
+
+    #[inline]
+    fn read(&self, x: i32, y: i32) -> [i64; 4] {
+        let at = self.at(x, y);
+        // SAFETY: four channels of one pixel, inside the buffer.
+        unsafe {
+            [
+                (*at) as i64,
+                (*at.add(1)) as i64,
+                (*at.add(2)) as i64,
+                (*at.add(3)) as i64,
+            ]
+        }
+    }
+
+    #[inline]
+    fn write(&mut self, x: i32, y: i32, value: [i64; 4]) {
+        let at = self.at(x, y);
+        // SAFETY: as above; each channel is clamped to sixteen bits here, so no
+        // caller can write past the end of a channel.
+        unsafe {
+            for channel in 0..4 {
+                *at.add(channel) = value[channel].clamp(0, 65535) as u16;
+            }
+        }
+    }
+}
+
+/// Averages `step` x `step` blocks of `source` into `destination`, in linear
+/// light: every sample is converted before it is summed, so the average is an
+/// average of light rather than of encoded bytes.
+fn downsample_linear(source: &Surface, destination: &mut Wide, step: i32) {
     let width = destination.width as i32;
     let height = destination.height as i32;
     let origin_x = source.origin_x;
     let origin_y = source.origin_y;
-    let samples = (step * step) as u32;
+    let samples = (step * step) as i64;
 
     for y in 0..height {
         for x in 0..width {
-            let mut red = 0u32;
-            let mut green = 0u32;
-            let mut blue = 0u32;
+            let mut sum = [0i64; 4];
             for dy in 0..step {
                 for dx in 0..step {
                     let color = source.read(origin_x + x * step + dx, origin_y + y * step + dy);
-                    red += color.r as u32;
-                    green += color.g as u32;
-                    blue += color.b as u32;
+                    sum[0] += gfx::blend::to_linear(color.r) as i64;
+                    sum[1] += gfx::blend::to_linear(color.g) as i64;
+                    sum[2] += gfx::blend::to_linear(color.b) as i64;
+                    sum[3] += color.a as i64;
                 }
             }
             destination.write(
                 x,
                 y,
-                Color::rgb(
-                    (red / samples) as u8,
-                    (green / samples) as u8,
-                    (blue / samples) as u8,
-                ),
+                [
+                    sum[0] / samples,
+                    sum[1] / samples,
+                    sum[2] / samples,
+                    sum[3] / samples,
+                ],
             );
         }
     }
 }
 
-/// One separable Gaussian pass, left to right.
-fn convolve_horizontal(source: &Surface, destination: &Surface, taps: usize) {
+/// One separable Gaussian pass over a wide surface, left to right.
+fn convolve_horizontal(source: &Wide, destination: &mut Wide, taps: usize) {
     let width = source.width as i32;
     let height = source.height as i32;
     let half = taps as i32 / 2;
@@ -367,32 +432,30 @@ fn convolve_horizontal(source: &Surface, destination: &Surface, taps: usize) {
 
     for y in 0..height {
         for x in 0..width {
-            let mut red = 0i64;
-            let mut green = 0i64;
-            let mut blue = 0i64;
+            let mut sum = [0i64; 4];
             for tap in 0..taps as i32 {
-                let index = (x + tap - half).clamp(0, width - 1);
-                let color = source.read(index, y);
+                let color = source.read(x + tap - half, y);
                 let weight = KERNEL[tap as usize];
-                red += color.r as i64 * weight;
-                green += color.g as i64 * weight;
-                blue += color.b as i64 * weight;
+                for channel in 0..4 {
+                    sum[channel] += color[channel] * weight;
+                }
             }
             destination.write(
                 x,
                 y,
-                Color::rgb(
-                    (red / normaliser) as u8,
-                    (green / normaliser) as u8,
-                    (blue / normaliser) as u8,
-                ),
+                [
+                    sum[0] / normaliser,
+                    sum[1] / normaliser,
+                    sum[2] / normaliser,
+                    sum[3] / normaliser,
+                ],
             );
         }
     }
 }
 
-/// One separable Gaussian pass, top to bottom.
-fn convolve_vertical(source: &Surface, destination: &Surface, taps: usize) {
+/// One separable Gaussian pass over a wide surface, top to bottom.
+fn convolve_vertical(source: &Wide, destination: &mut Wide, taps: usize) {
     let width = source.width as i32;
     let height = source.height as i32;
     let half = taps as i32 / 2;
@@ -400,24 +463,43 @@ fn convolve_vertical(source: &Surface, destination: &Surface, taps: usize) {
 
     for y in 0..height {
         for x in 0..width {
-            let mut red = 0i64;
-            let mut green = 0i64;
-            let mut blue = 0i64;
+            let mut sum = [0i64; 4];
             for tap in 0..taps as i32 {
-                let index = (y + tap - half).clamp(0, height - 1);
-                let color = source.read(x, index);
+                let color = source.read(x, y + tap - half);
                 let weight = KERNEL[tap as usize];
-                red += color.r as i64 * weight;
-                green += color.g as i64 * weight;
-                blue += color.b as i64 * weight;
+                for channel in 0..4 {
+                    sum[channel] += color[channel] * weight;
+                }
             }
             destination.write(
                 x,
                 y,
-                Color::rgb(
-                    (red / normaliser) as u8,
-                    (green / normaliser) as u8,
-                    (blue / normaliser) as u8,
+                [
+                    sum[0] / normaliser,
+                    sum[1] / normaliser,
+                    sum[2] / normaliser,
+                    sum[3] / normaliser,
+                ],
+            );
+        }
+    }
+}
+
+/// The finished blur, back to the sRGB bytes the rest of the renderer samples.
+fn to_srgb(source: &Wide, destination: &Surface) {
+    let width = destination.width as i32;
+    let height = destination.height as i32;
+    for y in 0..height {
+        for x in 0..width {
+            let color = source.read(x, y);
+            destination.write(
+                x,
+                y,
+                Color::rgba(
+                    gfx::blend::to_srgb(color[0] as u32),
+                    gfx::blend::to_srgb(color[1] as u32),
+                    gfx::blend::to_srgb(color[2] as u32),
+                    color[3].clamp(0, 255) as u8,
                 ),
             );
         }
