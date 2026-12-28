@@ -551,6 +551,14 @@ impl Compositor {
                     continue;
                 };
                 let area = whole.intersect(window.rect);
+                // The shadow again, for the same reason the window is put back:
+                // this path restores pixels from the root's canvas, and the
+                // root's canvas never had the window's shadow on it. Restoring
+                // from a layer is what erased the shadow under every cursor
+                // move.
+                if let Some(shadow) = window.shadow.as_ref() {
+                    shadow.paint(screen, whole);
+                }
                 if area.is_empty() {
                     continue;
                 }
