@@ -218,13 +218,32 @@ const ARROW: [shape::Point; 7] = [
     shape::at(13, 10),
 ];
 
+/// One window: a rectangle on the screen and the canvas it draws itself into.
+///
+/// The desktop is window zero and is not a special case in the list - it is the
+/// window whose rectangle happens to be the whole screen. Its canvas is sized
+/// to that rectangle like every other, which is the property the window work
+/// needs: a window that grows allocates a canvas that grew with it, and nothing
+/// above this line has to know how big the screen is.
+pub struct Window {
+    pub rect: Rect,
+    /// Where this window's frame is put together. Content is drawn here, in
+    /// memory, and copied to the screen once: a framebuffer write is roughly
+    /// thirty times a memory write, so every read-modify-write a window does is
+    /// kept out of it.
+    pub canvas: Surface,
+}
+
+/// How many windows the compositor can hold. Fixed, like everything else below
+/// the heap: the number of windows is decided at build time until a program can
+/// ask for one.
+pub const MAX_WINDOWS: usize = 4;
+
 pub struct Compositor {
     backplate: Surface,
-    /// Where a frame is put together. Content is drawn here, in memory, and
-    /// then copied to the screen once: a framebuffer write is roughly thirty
-    /// times a memory write, so every read-modify-write the panels do is kept
-    /// out of it.
-    canvas: Surface,
+    /// The window list, bottom of the stack first. Window zero is the desktop.
+    windows: [Option<Window>; MAX_WINDOWS],
+    count: usize,
     /// How much of the composed frame reaches the screen, 0 to 255.
     entry: u8,
     cursor: Cursor,
@@ -232,11 +251,45 @@ pub struct Compositor {
 
 impl Compositor {
     pub fn new(backplate: Surface, canvas: Surface) -> Self {
+        // The desktop's canvas is the whole screen, so its rectangle is the
+        // backplate's. Every other window will be a rectangle inside that.
+        let desktop = Window {
+            rect: backplate.bounds(),
+            canvas,
+        };
+        let mut windows: [Option<Window>; MAX_WINDOWS] = [const { None }; MAX_WINDOWS];
+        windows[0] = Some(desktop);
         Self {
             backplate,
-            canvas,
+            windows,
+            count: 1,
             entry: 255,
             cursor: Cursor::HIDDEN,
+        }
+    }
+
+    /// Adds a window above the ones already in the list and returns its place
+    /// in the stack. The bottom of the stack is drawn first, so the last window
+    /// added is the one on top.
+    pub fn add_window(&mut self, rect: Rect, canvas: Surface) -> Option<usize> {
+        if self.count == MAX_WINDOWS {
+            return None;
+        }
+        let slot = self.count;
+        self.windows[slot] = Some(Window { rect, canvas });
+        self.count += 1;
+        Some(slot)
+    }
+
+    /// Window zero: the desktop. Present for the compositor's own passes, which
+    /// compose the background into the window that covers the screen.
+    fn desktop_canvas(&self) -> Surface {
+        match self.windows[0].as_ref() {
+            Some(window) => window.canvas.view(),
+            // Unreachable: `new` puts a window in slot zero and nothing removes
+            // it. A zero-sized surface here paints nothing rather than
+            // faulting, which is the failure a broken invariant deserves.
+            None => self.backplate.view(),
         }
     }
 
@@ -283,34 +336,55 @@ impl Compositor {
             return;
         }
         let bounds = screen.bounds();
-        // Content first: it is the expensive pass, and it draws the overlay too.
-        for region in damage.regions(bounds) {
-            let area = region.intersect(bounds);
-            if area.is_empty() {
-                continue;
+        // Bottom of the stack first, so the window on top is painted last. The
+        // desktop is slot zero and takes the same road as any other window: it
+        // composes into its own canvas, and what is different about it is that
+        // its canvas is the size of the screen.
+        for slot in 0..self.count {
+            // Taken out of the list before the body runs: the body calls back
+            // into `self` for the cursor, which cannot happen while a window is
+            // borrowed out of the same list.
+            let (rect, canvas) = match self.windows[slot].as_ref() {
+                Some(window) => (window.rect, window.canvas.view()),
+                None => continue,
+            };
+            for region in damage.regions(bounds) {
+                let area = region.intersect(rect).intersect(bounds);
+                if area.is_empty() {
+                    continue;
+                }
+                if slot == 0 {
+                    // The root composes: the backdrop, then the glass, then
+                    // whatever the desktop draws.
+                    canvas.copy_rect(area, &self.backplate, area);
+                    let view = canvas.view();
+                    for layer in layers {
+                        layer.blit(&view, area);
+                    }
+                    content(&view, area);
+                }
+                screen.copy_rect(area, &canvas, area);
+                if slot == 0 {
+                    // The overlay and the cursor are drawn on the screen, never
+                    // into the canvas: the canvas is the frame without them,
+                    // which is what makes an overlay-only repaint possible. If
+                    // they went into the canvas, a region repainted from it
+                    // would keep the old highlight.
+                    overlay(screen, area);
+                    self.draw_cursor(screen, area);
+                }
             }
-            self.canvas.copy_rect(area, &self.backplate, area);
-            let view = self.canvas.view();
-            for layer in layers {
-                layer.blit(&view, area);
-            }
-            content(&view, area);
-            screen.copy_rect(area, &self.canvas, area);
-            // The overlay and the cursor are drawn on the screen, never into
-            // the canvas: the canvas is the frame without them, which is what
-            // makes an overlay-only repaint possible. If they went into the
-            // canvas, a region repainted from it would keep the old highlight.
-            overlay(screen, area);
-            self.draw_cursor(screen, area);
         }
         // Then the regions where only the layer above moved: the same cached
-        // pixels, no content paint.
+        // pixels, no content paint. The pixels come from the root's canvas,
+        // which is where the frame under the overlay was composed.
+        let canvas = self.desktop_canvas();
         for index in 0..damage.overlay_count {
             let area = damage.overlay[index].intersect(bounds);
             if area.is_empty() {
                 continue;
             }
-            screen.copy_rect(area, &self.canvas, area);
+            screen.copy_rect(area, &canvas, area);
             overlay(screen, area);
             self.draw_cursor(screen, area);
         }
@@ -327,7 +401,7 @@ impl Compositor {
         let level = self.entry as u32;
         for y in bounds.y..bounds.bottom() {
             for x in bounds.x..bounds.right() {
-                let color = self.canvas.read(x, y);
+                let color = self.desktop_canvas().read(x, y);
                 screen.write(
                     x,
                     y,
