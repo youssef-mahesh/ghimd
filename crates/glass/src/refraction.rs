@@ -91,6 +91,8 @@ pub const BEVEL_HIGHLIGHT: i64 = 2;
 pub fn paint(
     target: &Surface,
     backdrop: &Surface,
+    origin: (i32, i32),
+    scale: i32,
     shape: &Shape,
     tint: Color,
     bevel: &Bevel,
@@ -154,7 +156,19 @@ pub fn paint(
             // colour" defect as a face derived from its backdrop - and on the
             // command bar it made the rim read 66,62,61 while everything else
             // on the screen was umber at hue 21.
-            let sample = sample_backdrop(backdrop, sample_x, sample_y);
+            // The band reads the surface it is given, at that surface's own
+            // scale: the face's blurred, refracted copy when the bevel is a lip
+            // on a bend that is already there, the sharp backdrop when it is
+            // the only bend there is.
+            // A surface without a margin has nothing outside itself, and the
+            // bend reaches past it: the blurred copy is exactly the panel, so
+            // the sample is clamped into it rather than read as zero, which is
+            // a black band along every edge.
+            let widest = ((backdrop.width as i64) - 1) << 16;
+            let tallest = ((backdrop.height as i64) - 1) << 16;
+            let local_x = ((sample_x - ((origin.0 as i64) << 16)) / scale as i64).clamp(0, widest);
+            let local_y = ((sample_y - ((origin.1 as i64) << 16)) / scale as i64).clamp(0, tallest);
+            let sample = sample_backdrop(backdrop, local_x, local_y);
             let keep = 1.0 - (tint.a as f32 / 255.0) * 0.55;
             let channel = |v: u8| (v as f32 * keep).min(255.0) as u8;
             let mut color = Color::rgba(

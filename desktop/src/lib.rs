@@ -134,6 +134,8 @@ pub fn paint_window(
         glass::refraction::paint(
             surface,
             backdrop,
+            (0, 0),
+            1,
             &shape,
             tint,
             &glass::refraction::Bevel::DEFAULT,

@@ -594,7 +594,22 @@ impl Glass {
         });
 
         // 4. The bevel, from the sharp backdrop, crossfading into the interior.
-        refraction::paint(layer, &self.backdrop, shape, tint, bevel, layer.bounds());
+        // The bevel is a lip on a bend that is already in the face, not a
+        // second bend of its own: it samples the refracted, blurred copy the
+        // face was built from. Sampling the sharp backdrop here put a
+        // sharp-sampled bend on top of a refracted one and cancelled the very
+        // effect it was meant to create - measured, the whole survey shape
+        // moved the frame by one level when it landed on the face alone.
+        refraction::paint(
+            layer,
+            &self.blur,
+            (self.panel.x, self.panel.y),
+            gt::DOWNSAMPLE,
+            shape,
+            tint,
+            bevel,
+            layer.bounds(),
+        );
 
         // 5. One hairline on the outer edge, from the fill's own coverage, so
         //    it follows the corners. A glass surface is defined by its edge far
