@@ -96,6 +96,12 @@ pub struct Shadow {
     height: usize,
     origin_x: i32,
     origin_y: i32,
+    /// The mask at full resolution, one byte a pixel, filled when the shadow is
+    /// built. A panel's shadow is painted once into the backplate and leaves
+    /// this empty; a window's is painted several times a frame, once per
+    /// damaged region, and pays the bilinear sample here instead of in the
+    /// paint.
+    alpha: Option<&'static mut [u8]>,
 }
 
 impl Shadow {
@@ -106,7 +112,23 @@ impl Shadow {
             height,
             origin_x: rect.x - st::SPREAD,
             origin_y: rect.y - st::SPREAD,
+            alpha: None,
         }
+    }
+
+    /// Attaches the full-resolution expansion of the mask, which `build` fills.
+    /// A window's shadow is painted several times a frame, once per damaged
+    /// region, so the bilinear sample is paid once when the window is placed
+    /// and the paint itself is one lookup and one blend.
+    pub fn with_alpha(mut self, alpha: &'static mut [u8]) -> Self {
+        self.alpha = Some(alpha);
+        self
+    }
+
+    /// How many bytes the full-resolution expansion needs for a shadow of this
+    /// size: every pixel of the shadow's box, one byte each.
+    pub fn alpha_bytes(width: usize, height: usize) -> usize {
+        width * gt::DOWNSAMPLE as usize * height * gt::DOWNSAMPLE as usize
     }
 
     /// The box this shadow can touch: the surface's rectangle, spread by the
@@ -174,6 +196,47 @@ impl Shadow {
                 mask[row * self.width + column] = scratch[row];
             }
         }
+
+        self.expand();
+    }
+
+    /// Fills the full-resolution copy of the mask: the same bilinear sample
+    /// `paint` would do for every pixel, done once, into a byte a pixel.
+    fn expand(&mut self) {
+        let Some(alpha) = self.alpha.as_mut() else {
+            return;
+        };
+        let width = self.width as i32 * gt::DOWNSAMPLE;
+        let height = self.height as i32 * gt::DOWNSAMPLE;
+        if alpha.len() < (width * height) as usize {
+            return;
+        }
+        let mask = &self.mask[..self.width * self.height];
+        let step = gt::DOWNSAMPLE;
+        for y in 0..height {
+            let v = (y as i64) << 16;
+            let row = (v >> 2) >> 16;
+            let weight_y = ((v >> 2) >> 8) & 0xff;
+            let top = row.clamp(0, self.height as i64 - 1) as usize;
+            let bottom = (row + 1).clamp(0, self.height as i64 - 1) as usize;
+            for x in 0..width {
+                let u = (x as i64) << 16;
+                let column = (u >> 2) >> 16;
+                let weight_x = ((u >> 2) >> 8) & 0xff;
+                let left = column.clamp(0, self.width as i64 - 1) as usize;
+                let right = (column + 1).clamp(0, self.width as i64 - 1) as usize;
+                let value = bilinear_u8(
+                    mask[top * self.width + left],
+                    mask[top * self.width + right],
+                    mask[bottom * self.width + left],
+                    mask[bottom * self.width + right],
+                    weight_x as u32,
+                    weight_y as u32,
+                );
+                alpha[(y * width + x) as usize] = value as u8;
+            }
+        }
+        let _ = step;
     }
 
     /// Draws the shadow, clipped to `clip`. It sits under the surface that
@@ -190,6 +253,22 @@ impl Shadow {
         );
         let area = bounds.intersect(clip);
         if area.is_empty() {
+            return;
+        }
+        // The expansion, when there is one: one lookup and one blend a pixel.
+        if let Some(alpha) = self.alpha.as_ref() {
+            let full_width = self.width * step as usize;
+            for y in area.y..area.bottom() {
+                let row = (y - self.origin_y) as usize * full_width;
+                for x in area.x..area.right() {
+                    let mask = alpha[row + (x - self.origin_x) as usize];
+                    if mask == 0 {
+                        continue;
+                    }
+                    let level = (mask as u32 * st::ALPHA as u32 / 255) as u8;
+                    target.blend(x, y, tokens::tokens::color::SHADOW.with_alpha(level));
+                }
+            }
             return;
         }
         let width = self.width;

@@ -367,6 +367,37 @@ impl Compositor {
         self.count - 1
     }
 
+    /// Paints a window's shadow in the parts of `clip` the window itself does
+    /// not cover.
+    ///
+    /// The window's own pixels are blitted over the shadow a moment later, so
+    /// painting under it is work thrown away - and it is most of the shadow's
+    /// area. The hole is the window's rectangle deflated by its corner radius,
+    /// so the four corner notches, which the window does not cover, keep the
+    /// shadow they should have.
+    fn paint_shadow(screen: &Surface, window: &Window, shadow: &Shadow, clip: Rect) {
+        let hole = window.rect.inset(window.radius);
+        let hole = hole.intersect(clip);
+        if hole.is_empty() {
+            shadow.paint(screen, clip);
+            return;
+        }
+        // Four rectangles around the hole, never overlapping: the same
+        // decomposition the damage list uses, for the same reason - a bounding
+        // box would put the whole window back into the work.
+        let pieces = [
+            Rect::new(clip.x, clip.y, clip.w, hole.y - clip.y),
+            Rect::new(clip.x, hole.bottom(), clip.w, clip.bottom() - hole.bottom()),
+            Rect::new(clip.x, hole.y, hole.x - clip.x, hole.h),
+            Rect::new(hole.right(), hole.y, clip.right() - hole.right(), hole.h),
+        ];
+        for piece in pieces {
+            if !piece.is_empty() {
+                shadow.paint(screen, piece);
+            }
+        }
+    }
+
     /// Puts one window's pixels on the screen for `area`, inside its corners.
     ///
     /// A window with no corners and no offset is one row copy per region, which
@@ -698,7 +729,7 @@ impl Compositor {
                 // canvas: it falls outside the window, on what is under it.
                 // Then the window covers the part of it that is its own.
                 if let Some(shadow) = window.shadow.as_ref() {
-                    shadow.paint(screen, whole);
+                    Self::paint_shadow(screen, window, shadow, whole);
                 }
                 if area.is_empty() {
                     continue;
@@ -741,7 +772,7 @@ impl Compositor {
                 // from a layer is what erased the shadow under every cursor
                 // move.
                 if let Some(shadow) = window.shadow.as_ref() {
-                    shadow.paint(screen, whole);
+                    Self::paint_shadow(screen, window, shadow, whole);
                 }
                 if area.is_empty() {
                     continue;
