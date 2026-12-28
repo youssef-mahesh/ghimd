@@ -25,15 +25,28 @@ pub mod compositor;
 /// That is the whole point of a window owning a canvas: nothing in here knows
 /// or cares where the window sits on the screen, and moving it costs nothing
 /// but a different rectangle in the compositor.
-pub fn paint_window(surface: &Surface, card: Rect, radius: i32, face: Color, raised: Color) {
+pub fn paint_window(
+    surface: &Surface,
+    card: Rect,
+    radius: i32,
+    behind: &Surface,
+    at: (i32, i32),
+    lift: Color,
+) {
     let clip = surface.bounds();
     let shape = Shape::RoundedRect { rect: card, radius };
-    // The face first, then the resolver's raised fill over it. A raised fill is
-    // white at four percent, so it needs something under it to sit on: the
-    // window is a fill over the desktop rather than glass, and its face is what
-    // the scene's light will tint once the derived tint lands.
-    shape.fill(surface, face, clip);
-    shape.fill(surface, raised, clip);
+    // The face is derived from what is behind the window, the way a panel's is
+    // derived from what is behind a panel: sample the backdrop under this
+    // pixel, run it through the same face, and lift the result. A window with a
+    // fixed value is a card laid on a picture; a window whose face moves with
+    // the scene is a pane of something.
+    let face = Face::for_short_side(card.w.min(card.h));
+    shape.fill_with(clip, |x, y, coverage| {
+        let sample = behind.read(at.0 + x - card.x, at.1 + y - card.y);
+        let derived = face.apply(sample);
+        let lifted = lift.over(derived);
+        surface.blend(x, y, lifted.scaled_alpha(coverage, shape_mod::SAMPLES));
+    });
     // One hairline, on the outer edge, and nothing inside it (G1). Taken from
     // the fill's coverage rather than from a distance field of its own, so it
     // runs the straight edges and follows the arc around each corner.
@@ -69,14 +82,14 @@ use kit::component::{
 use kit::backdrop::Scene;
 use crate::compositor::Damage;
 use kit::fmt::Buf;
-use kit::glass::Glass;
+use kit::glass::{Face, Glass};
 use kit::icons::Icon;
 use kit::motion::{Animated, Curve, Spring};
 use kit::service::{
     ClockService, DisplayInfo, DisplayService, Entry, InputService, Key, Modifiers, Pointer,
     PowerService, StorageService, WallClock,
 };
-use kit::shape::Shape;
+use kit::shape::{self as shape_mod, Shape};
 use kit::surface::{Rect, Surface};
 use kit::text::{self, Style};
 use kit::theme::Theme;

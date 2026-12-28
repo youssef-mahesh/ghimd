@@ -439,6 +439,50 @@ impl Compositor {
         scene.paint(&self.backplate, screen.bounds());
     }
 
+    /// The scene's own block detail: the mean standard deviation of luminance
+    /// in every eight-by-eight block of the backplate, over its whole area.
+    ///
+    /// This is the number G19 is about. Measuring it on the screen cannot work:
+    /// the panels cover most of the scene, and the strips that are left are too
+    /// narrow for an eight-by-eight block to see a seventy-pixel cloud. The
+    /// panel's own output is expected to be two orders of magnitude lower -
+    /// Apple's glass measures 0.22 to 0.45 against 32.6 in the content behind
+    /// it - so a panel that showed this number would be a panel whose blur had
+    /// stopped working.
+    pub fn backdrop_detail(&self) -> f32 {
+        let area = self.backplate.bounds();
+        let mut total = 0.0f32;
+        let mut blocks = 0u32;
+        let mut y = area.y;
+        while y + 8 <= area.bottom() {
+            let mut x = area.x;
+            while x + 8 <= area.right() {
+                let mut sum = 0.0f32;
+                let mut sum_squares = 0.0f32;
+                for dy in 0..8 {
+                    for dx in 0..8 {
+                        let colour = self.backplate.read(x + dx, y + dy);
+                        let luma = 0.2126 * colour.r as f32
+                            + 0.7152 * colour.g as f32
+                            + 0.0722 * colour.b as f32;
+                        sum += luma;
+                        sum_squares += luma * luma;
+                    }
+                }
+                let mean = sum / 64.0;
+                let variance = (sum_squares / 64.0 - mean * mean).max(0.0);
+                total += libm_sqrt(variance);
+                blocks += 1;
+                x += 8;
+            }
+            y += 8;
+        }
+        if blocks == 0 {
+            return 0.0;
+        }
+        total / blocks as f32
+    }
+
     /// What is behind the panels: the surface the glass blurs and refracts.
     pub fn backdrop(&self) -> &Surface {
         &self.backplate
@@ -659,6 +703,21 @@ impl Compositor {
 /// Rows in the straight middle have no inset; the corner rows are pulled in by
 /// the circle's own width at that height, which is the only place a window's
 /// canvas needs arithmetic to become a shape.
+/// Square root without std: the desktop is no_std, and a block's variance is
+/// the only place it needs one.
+fn libm_sqrt(value: f32) -> f32 {
+    if value <= 0.0 {
+        return 0.0;
+    }
+    let mut guess = value;
+    let mut step = 0;
+    while step < 24 {
+        guess = 0.5 * (guess + value / guess);
+        step += 1;
+    }
+    guess
+}
+
 fn corner_inset(y: i32, height: i32, radius: i32) -> i32 {
     if radius <= 0 || y < 0 || y >= height {
         return 0;
