@@ -57,6 +57,9 @@ pub fn paint_window(
     whiten: f32,
     light: (f32, f32),
     band: Option<(&Surface, Color)>,
+    // Where this canvas sits on the screen, so the window can report its own
+    // origin truthfully instead of the canvas-local zero.
+    origin: (i32, i32),
 ) {
     let clip = surface.bounds();
     let shape = Shape::RoundedRect { rect: card, radius };
@@ -200,6 +203,50 @@ pub fn paint_window(
         secondary,
         clip,
     );
+
+    // The window's body: its own geometry, which is content that belongs in a
+    // window and is true. An empty pane reads as a card; a pane with the facts
+    // of its own existence in it reads as a window.
+    let mut size_text = Buf::new();
+    size_text.push_u64(card.w as u64).push_str(" x ").push_u64(card.h as u64);
+    let mut origin_text = Buf::new();
+    origin_text.push_u64((origin.0 + card.x) as u64).push_str(", ");
+    origin_text.push_u64((origin.1 + card.y) as u64);
+    let mut order_text = Buf::new();
+    order_text.push_str("1, above the desktop");
+    let mut y = card.y
+        + inset
+        + typography::DISPLAY.line_height()
+        + space::XS
+        + typography::CAPTION.line_height()
+        + space::XL;
+    let rows = [
+        ("size", size_text.as_str()),
+        ("origin", origin_text.as_str()),
+        ("z-order", order_text.as_str()),
+        ("canvas", "its own"),
+    ];
+    for (label, value) in rows {
+        text::draw(
+            surface,
+            card.x + inset,
+            y + typography::MICRO.ascent(),
+            label,
+            typography::MICRO,
+            color::TEXT_TERTIARY,
+            clip,
+        );
+        text::draw_right(
+            surface,
+            card.right() - inset,
+            y + typography::NUMERIC.ascent(),
+            value,
+            typography::NUMERIC,
+            secondary,
+            clip,
+        );
+        y += typography::NUMERIC.line_height() + space::SM;
+    }
 }
 
 use kit::Draw;
@@ -667,9 +714,14 @@ impl Desktop {
     pub fn rail_item_rect(&self, index: usize) -> Rect {
         let rail = self.layout.rail;
         let size = layout::RAIL_ITEM;
+        // Two groups, with a step between them larger than the step inside
+        // one: four icons evenly stacked read as a toolbar, and the eye needs
+        // to see that the first two are one kind of thing and the last two
+        // another.
+        let group_gap = if index >= 2 { space::XL } else { 0 };
         Rect::new(
             rail.x + (rail.w - size) / 2,
-            rail.y + space::MD + index as i32 * (size + space::SM),
+            rail.y + space::MD + index as i32 * (size + space::SM) + group_gap,
             size,
             size,
         )
@@ -1319,23 +1371,6 @@ impl Desktop {
             .paint(screen, rect, state, clip);
         }
 
-        // The selection indicator: a bar that springs to the selected item.
-        let selected = self.selected_index();
-        let item = self.rail_item_rect(selected);
-        let indicator = Rect::new(
-            rail.x + space::SM,
-            self.indicator.position as i32,
-            layout::RAIL_INDICATOR_WIDTH,
-            20,
-        );
-        if indicator.overlaps(clip) {
-            Shape::Pill {
-                rect: indicator,
-            }
-            .fill(screen, color::ACCENT, clip);
-        }
-        let _ = item;
-
         // The power button sits at the bottom of the rail, away from the rest.
         let power = self.power_rect();
         if power.overlaps(clip) {
@@ -1793,35 +1828,61 @@ impl Desktop {
         let mut irqs = Buf::new();
         irqs.push_u64(self.stats.interrupts);
 
-        let rows: [(&str, &str); 7] = [
+        // Named sections, each with one number that is the eye's first stop.
+        // A long column of label/value pairs has no first stop anywhere, which
+        // is what made this panel read as a dump rather than as a report.
+        let frame_rows: [(&str, &str); 4] = [
             ("interval", interval.as_str()),
             ("regions", damaged.as_str()),
             ("area", area.as_str()),
             ("frames", frames.as_str()),
+        ];
+        let scheduler_rows: [(&str, &str); 3] = [
             ("ticks", ticks.as_str()),
             ("irqs", irqs.as_str()),
             ("rate", fps.as_str()),
         ];
-        for (label, value) in rows {
+        let sections: [(&str, &[(&str, &str)]); 2] =
+            [("FRAME", &frame_rows), ("SCHEDULER", &scheduler_rows)];
+        for (section, rows) in sections {
             text::draw(
                 screen,
                 x,
                 y + typography::MICRO.ascent(),
-                label,
+                section,
                 typography::MICRO,
                 color::TEXT_TERTIARY,
                 clip,
             );
-            text::draw_right(
-                screen,
-                right,
-                y + typography::NUMERIC.ascent(),
-                value,
-                typography::NUMERIC,
-                color::TEXT_SECONDARY,
-                clip,
-            );
-            y += typography::NUMERIC.line_height() + space::SM;
+            y += typography::MICRO.line_height() + space::MD;
+            for (index, (label, value)) in rows.iter().enumerate() {
+                text::draw(
+                    screen,
+                    x,
+                    y + typography::MICRO.ascent(),
+                    label,
+                    typography::MICRO,
+                    color::TEXT_TERTIARY,
+                    clip,
+                );
+                text::draw_right(
+                    screen,
+                    right,
+                    y + typography::NUMERIC.ascent(),
+                    value,
+                    typography::NUMERIC,
+                    if index == 0 {
+                        color::TEXT_PRIMARY
+                    } else {
+                        color::TEXT_SECONDARY
+                    },
+                    clip,
+                );
+                y += typography::NUMERIC.line_height() + space::SM;
+            }
+            // A section gap is the larger step; the rows inside it are the
+            // smaller one.
+            y += space::LG;
         }
 
         // The frame-time history: one bar per frame, newest on the right.

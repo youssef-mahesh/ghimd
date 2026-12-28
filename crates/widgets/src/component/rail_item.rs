@@ -17,7 +17,12 @@ impl RailItem {
     pub fn paint(&self, target: &Surface, rect: Rect, state: State, clip: Rect) {
         // The tile is only ever a hover surface. A selected icon is filled in
         // its own silhouette instead, so nothing is drawn twice.
-        if !self.selected && (state.hover > 0.0 || state.press > 0.0) {
+        // Selection is a lightness step, like a selected row: no box, no rim,
+        // no accent. Hover is the same step a shade lighter still.
+        if self.selected {
+            target.fill_rect(rect, color::RAISED);
+        }
+        if state.hover > 0.0 || state.press > 0.0 {
             Shape::squircle(rect, radius::MD).fill(target, surface_color(state), clip);
         }
         if state.focus > 0.0 {
