@@ -1942,6 +1942,18 @@ impl Desktop {
 
     /// The place behind the desktop, from the theme. It is neutral grey, and
     /// a theme file can replace every part of it.
+    /// The direction from a panel's centre to the scene's light, in
+    /// thousandths. The rim uses it, so moving the light in the scene moves
+    /// every rim with it and nobody edits a number.
+    pub fn light_direction(&self, index: usize) -> (i32, i32) {
+        let panel = self.layout.panels()[index];
+        let scene = self.theme.scene;
+        let dx = (scene.light_x - (panel.x + panel.w / 2)) as i64;
+        let dy = (scene.light_y - (panel.y + panel.h / 2)) as i64;
+        let longest = dx.abs().max(dy.abs()).max(1);
+        ((dx * 1000 / longest) as i32, (dy * 1000 / longest) as i32)
+    }
+
     pub fn scene(&self) -> Scene {
         self.theme.scene
     }

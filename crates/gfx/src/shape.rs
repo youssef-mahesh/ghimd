@@ -349,6 +349,63 @@ impl<'a> Shape<'a> {
         }
     }
 
+    /// A one-pixel rim on the outline whose brightness follows the surface's
+    /// own normal at that point and a direction to the light.
+    ///
+    /// A stroke has one brightness and reads as a border. An edge has a
+    /// direction: it catches the light on the side that faces it and falls away
+    /// on the other. The normal comes from the same distance field that decides
+    /// inside from outside, so the rim cannot drift off the silhouette, and
+    /// because it is per point rather than per edge the corners take care of
+    /// themselves - there is no seam where two edges meet, because there are no
+    /// edges here, only one outline.
+    ///
+    /// `light` is the direction to the light, in thousandths: the scene's own
+    /// light, so the rim follows it if the scene moves.
+    pub fn rim(
+        &self,
+        target: &Surface,
+        colour: Color,
+        light: (i32, i32),
+        base: u8,
+        range: u8,
+        clip: Rect,
+    ) {
+        if colour.a == 0 {
+            return;
+        }
+        let area = self.bounds().inset(-1).intersect(clip);
+        if area.is_empty() {
+            return;
+        }
+        for y in area.y..area.bottom() {
+            for x in area.x..area.right() {
+                if self.coverage(x, y) == 0 {
+                    continue;
+                }
+                // Only the outline: a covered pixel with an uncovered
+                // neighbour.
+                if self.coverage(x + 1, y) > 0
+                    && self.coverage(x - 1, y) > 0
+                    && self.coverage(x, y + 1) > 0
+                    && self.coverage(x, y - 1) > 0
+                {
+                    continue;
+                }
+                let one = 1i64 << 16;
+                let dx = self.distance((x as i64 + 1) * one, y as i64 * one)
+                    - self.distance((x as i64 - 1) * one, y as i64 * one);
+                let dy = self.distance(x as i64 * one, (y as i64 + 1) * one)
+                    - self.distance(x as i64 * one, (y as i64 - 1) * one);
+                let scale = dx.abs().max(dy.abs()).max(1);
+                let lit = (dx * light.0 as i64 + dy * light.1 as i64) / scale;
+                let lit = lit.clamp(0, 1000);
+                let alpha = base as i64 + range as i64 * lit / 1000;
+                target.blend(x, y, colour.with_alpha(alpha.clamp(0, 255) as u8));
+            }
+        }
+    }
+
     /// A one-pixel line just inside the silhouette, taken from the fill's own
     /// coverage: a pixel is on the line when it is covered and a neighbour is
     /// not.

@@ -71,6 +71,11 @@ pub const fn layer_size(panel_width: i32, panel_height: i32) -> (usize, usize) {
 
 /// How far into a panel its face falls off, in pixels, and how deep the falloff
 /// goes in levels at the very edge.
+/// The rim's floor and its swing, in levels of a white hairline: 6 where the
+/// surface faces away from the light, 6 + 46 where it faces it.
+pub const RIM_BASE: u8 = 0x06;
+pub const RIM_RANGE: u8 = 0x2e;
+
 pub const FACE_FALLOFF: i32 = 34;
 pub const FACE_FALLOFF_DEPTH: u8 = 14;
 
@@ -314,7 +319,14 @@ impl Glass {
     /// Rebuilds the whole panel: capture the backdrop, blur it, paint the
     /// interior from the blur and the bevel from the sharp backdrop, and blur
     /// the silhouette for the shadow.
-    pub fn rebuild(&mut self, screen: &Surface, shape: &Shape, tint: Color, bevel: &Bevel) {
+    pub fn rebuild(
+        &mut self,
+        screen: &Surface,
+        shape: &Shape,
+        tint: Color,
+        bevel: &Bevel,
+        light: (i32, i32),
+    ) {
         // 1. What is behind the panel, with a margin.
         let backdrop_area = self.backdrop.bounds();
         self.backdrop.copy_rect(backdrop_area, screen, backdrop_area);
@@ -372,7 +384,19 @@ impl Glass {
         //    scene is a few levels of value and it vanishes wherever the scene
         //    behind it is bright.
 
-        shape.edge(layer, tokens::tokens::color::HAIRLINE, layer.bounds());
+        // The rim, not a border: one pixel on the outline, its brightness
+        // following the surface's own normal against the scene's light. The
+        // uniform part is 0x06, a hairline that only stops the edge from being
+        // nothing where the light does not reach; the direction carries the
+        // rest.
+        shape.rim(
+            layer,
+            tokens::tokens::color::HAIRLINE_STRONG,
+            light,
+            RIM_BASE,
+            RIM_RANGE,
+            layer.bounds(),
+        );
 
         // 6. The shadow: the silhouette, pushed down, blurred.
         self.shadow.build(shape);
