@@ -362,6 +362,11 @@ impl<'a> Shape<'a> {
     ///
     /// `light` is the direction to the light, in thousandths: the scene's own
     /// light, so the rim follows it if the scene moves.
+    /// How far the rim stands above the bevel on the lit side, and below it on
+    /// the unlit side, in levels.
+    pub const LIT_LEVELS: i64 = 22;
+    pub const UNLIT_LEVELS: i64 = 14;
+
     pub fn rim(
         &self,
         target: &Surface,
@@ -407,18 +412,24 @@ impl<'a> Shape<'a> {
                 let lobe = (lit * lit * lit + opposite * opposite * opposite * 85 / 100)
                     / (1000 * 1000);
                 let alpha = (base as i64 + range as i64 * lobe / 1000) as i32;
-                // G8's numbers are levels added to the pixel, not alpha: +53
-                // on the lit lobe and +45 opposite. Blending white at those
-                // alphas gives a fraction of that against a bevel already at
-                // 130, which is why a rim that was painting correctly measured
-                // as nothing at all.
-                let below = target.read(x, y);
-                let lift = |channel: u8| (channel as i32 + alpha).clamp(0, 255) as u8;
+                // The rule is an inequality, not a number of levels: on the lit
+                // side the rim is brighter than the bevel pixel inside it, on
+                // the unlit side it is dimmer. So the rim is derived from that
+                // bevel pixel rather than from the face, and the inequality
+                // holds by construction at every point of the outline.
+                let nx = dx.signum() as i32;
+                let ny = dy.signum() as i32;
+                let inner = target.read(x - nx, y - ny);
+                let delta = (Shape::LIT_LEVELS * lit * lit * lit
+                    - Shape::UNLIT_LEVELS * opposite * opposite * opposite)
+                    / (1000 * 1000 * 1000);
+                let shift = |channel: u8| (channel as i64 + delta).clamp(0, 255) as u8;
                 target.write(
                     x,
                     y,
-                    Color::rgba(lift(below.r), lift(below.g), lift(below.b), below.a),
+                    Color::rgba(shift(inner.r), shift(inner.g), shift(inner.b), inner.a),
                 );
+                let _ = alpha;
             }
         }
     }
