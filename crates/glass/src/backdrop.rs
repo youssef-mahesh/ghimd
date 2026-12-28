@@ -68,15 +68,75 @@ impl Backdrop for Scene {
             for y in mist_top..base {
                 let depth = base - y;
                 let fade = 255 - (depth * 255 / self.mist_height).min(255);
-                let alpha =
-                    (self.mist.a as u32 * fade as u32 / 255 * ridge.mist as u32 / 255) as u8;
+                // The mist is not a flat band: noise at `mist_cell` breaks it
+                // up, so it has structure for the blur to smear and for a panel
+                // to show through. Without this the band is a gradient, and a
+                // gradient behind glass tells you nothing.
+                let body = if self.mist_cell > 0 {
+                    let n = noise(area.x, y, self.mist_cell);
+                    (255 + n) / 2
+                } else {
+                    255
+                };
+                let alpha = (self.mist.a as u32 * fade as u32 / 255 * ridge.mist as u32 / 255
+                    * body as u32
+                    / 255) as u8;
                 if alpha == 0 {
                     continue;
                 }
                 target.fill_rect(Rect::new(area.x, y, area.w, 1), self.mist.with_alpha(alpha));
             }
         }
+
+        // The grain last, over everything: the scene is the one place film
+        // grain belongs (section 6 forbids it on a surface). It is what stops
+        // the sky being a ramp at the 2 to 30 px detail the glass needs to show
+        // anything, and it is deterministic - the same hash on every boot, so
+        // the scene is still.
+        if self.grain > 0 {
+            for y in area.y..area.bottom() {
+                for x in area.x..area.right() {
+                    let below = target.read(x, y);
+                    let jitter = (hash(x, y) & 0xff) as i32 - 128;
+                    let delta = jitter * self.grain / 128;
+                    let shift = |channel: u8| (channel as i32 + delta).clamp(0, 255) as u8;
+                    target.write(
+                        x,
+                        y,
+                        Color::rgba(shift(below.r), shift(below.g), shift(below.b), below.a),
+                    );
+                }
+            }
+        }
     }
+}
+
+/// A deterministic hash of a pixel: no state, no table, the same number on
+/// every boot. This is what makes the grain and the mist the same scene twice.
+fn hash(x: i32, y: i32) -> u32 {
+    let mut h = (x as u32)
+        .wrapping_mul(0x27d4_eb2d)
+        .wrapping_add((y as u32).wrapping_mul(0x1656_67b1));
+    h ^= h >> 15;
+    h = h.wrapping_mul(0x2545_f491);
+    h ^ (h >> 13)
+}
+
+/// Bilinear value noise in 0 to 255 on cells of `cell` pixels: the mist's
+/// structure, at the scale the guide asks the scene to carry detail at.
+fn noise(x: i32, y: i32, cell: i32) -> u32 {
+    let cell = cell.max(1);
+    let cx = x.div_euclid(cell);
+    let cy = y.div_euclid(cell);
+    let fx = (x.rem_euclid(cell) * 255 / cell) as u32;
+    let fy = (y.rem_euclid(cell) * 255 / cell) as u32;
+    let a = hash(cx, cy) & 0xff;
+    let b = hash(cx + 1, cy) & 0xff;
+    let c = hash(cx, cy + 1) & 0xff;
+    let d = hash(cx + 1, cy + 1) & 0xff;
+    let top = a * (255 - fx) + b * fx;
+    let bottom = c * (255 - fx) + d * fx;
+    (top * (255 - fy) + bottom * fy) / (255 * 255)
 }
 
 /// One radial lobe: brightest at its centre, gone by its radius, squared so

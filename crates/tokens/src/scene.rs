@@ -73,6 +73,14 @@ pub struct Scene {
     /// actually shows.
     pub light_core_radius: i32,
     pub light_core: Color,
+    /// How coarse the mist is: the cell size of the noise that breaks it up,
+    /// in pixels. Zero is a flat band, which is what a gradient looks like and
+    /// what the panels cannot show anything through.
+    pub mist_cell: i32,
+    /// The film grain, in levels. The scene is the one place grain belongs: a
+    /// surface with visible noise on it is a defect (section 6), but a sky with
+    /// none is a gradient, and a gradient behind glass tells you nothing.
+    pub grain: i32,
 }
 
 impl Scene {
@@ -82,18 +90,21 @@ impl Scene {
     /// rebuild costs 658 ms, so nothing here may animate. Movement belongs
     /// above the glass or inside a window's canvas.
     pub const DEFAULT: Scene = Scene {
-        sky_top: Color::rgb(0x07, 0x07, 0x07),
-        sky_bottom: Color::rgb(0x17, 0x17, 0x17),
-        // Far to near. Each one is a clear step darker than the one behind it,
-        // and its foot sits in its own mist, so the layers read as depth
-        // instead of one silhouette.
+        // Dusk. Deep blue-violet at the top, warm at the horizon, and the
+        // warmth is carried by the light rather than by the ramp, because the
+        // horizon is low and to the left and a vertical ramp cannot say that.
+        sky_top: Color::rgb(0x0e, 0x0d, 0x1c),
+        sky_bottom: Color::rgb(0x2a, 0x1e, 0x16),
+        // Far to near, each a clear step darker than the one behind it, and
+        // each foot in its own mist, so the layers read as depth instead of one
+        // silhouette. Their hue is the sky's, not the chrome's.
         ridges: [
             Ridge {
                 base: 600,
                 amplitude: 90,
                 period: 520,
                 phase: 40,
-                color: Color::rgb(0x3a, 0x3a, 0x3a),
+                color: Color::rgb(0x2e, 0x28, 0x38),
                 mist: 150,
             },
             Ridge {
@@ -101,7 +112,7 @@ impl Scene {
                 amplitude: 78,
                 period: 360,
                 phase: 250,
-                color: Color::rgb(0x26, 0x26, 0x26),
+                color: Color::rgb(0x23, 0x1e, 0x2b),
                 mist: 120,
             },
             Ridge {
@@ -109,22 +120,25 @@ impl Scene {
                 amplitude: 60,
                 period: 280,
                 phase: 120,
-                color: Color::rgb(0x17, 0x17, 0x17),
+                color: Color::rgb(0x16, 0x13, 0x1c),
                 mist: 70,
             },
             Ridge::NONE,
         ],
-        mist: Color::rgba(0x4a, 0x4a, 0x4a, 0x8a),
+        mist: Color::rgba(0x6a, 0x5a, 0x50, 0x70),
         mist_height: 170,
         // Low and off-centre, behind the lower left of the main panel: an edge
         // catches it on one side and falls away on the other, which is what a
         // sheet of glass over a light looks like. Centred, every edge would be
-        // lit the same and none of them would read.
+        // lit the same and none of them would read. This is also the rim's
+        // light (G11), so it does not move on its own.
         light_x: 470,
         light_y: 560,
         light_radius: 620,
-        light: Color::rgba(0xc8, 0xc8, 0xc8, 0x22),
+        light: Color::rgba(0xff, 0x96, 0x46, 0x40),
         light_core_radius: 190,
-        light_core: Color::rgba(0xe8, 0xe8, 0xe8, 0x30),
+        light_core: Color::rgba(0xff, 0xbe, 0x78, 0xc0),
+        mist_cell: 96,
+        grain: 3,
     };
 }
