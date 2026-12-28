@@ -506,8 +506,30 @@ impl Glass {
         light: (i32, i32),
     ) {
         // 1. What is behind the panel, with a margin.
+        //
+        // A panel that meets a screen edge has no backdrop on the far side of
+        // it, and the bend samples up to sixty pixels out there. Reading past
+        // the screen is not an option - the copy would walk off the source
+        // buffer - so the edge pixel is repeated, which is what a shader's
+        // clamp does and for the same reason: beyond the edge there is nothing
+        // to show, and a stale buffer there would be the previous frame's
+        // desktop bending through the rim.
         let backdrop_area = self.backdrop.bounds();
-        self.backdrop.copy_rect(backdrop_area, screen, backdrop_area);
+        let on_screen = backdrop_area.intersect(screen.bounds());
+        self.backdrop.copy_rect(on_screen, screen, on_screen);
+        if on_screen != backdrop_area {
+            let screen_area = screen.bounds();
+            for y in backdrop_area.y..backdrop_area.bottom() {
+                for x in backdrop_area.x..backdrop_area.right() {
+                    if on_screen.contains_point(x, y) {
+                        continue;
+                    }
+                    let source_x = x.max(screen_area.x).min(screen_area.right() - 1);
+                    let source_y = y.max(screen_area.y).min(screen_area.bottom() - 1);
+                    self.backdrop.write(x, y, screen.read(source_x, source_y));
+                }
+            }
+        }
 
         // 2. Reduce it and blur it, in linear light. A Gaussian over sRGB
         //    bytes is a Gaussian over a logarithm: the sigma would not be the
