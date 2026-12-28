@@ -71,10 +71,6 @@ pub const fn layer_size(panel_width: i32, panel_height: i32) -> (usize, usize) {
 
 /// How far into a panel its face falls off, in pixels, and how deep the falloff
 /// goes in levels at the very edge.
-/// The rim's floor and its swing, in levels of a white hairline: 6 where the
-/// surface faces away from the light, 6 + 46 where it faces it.
-pub const RIM_BASE: u8 = 6;
-pub const RIM_RANGE: u8 = 47;
 
 pub const FACE_FALLOFF: i32 = 34;
 pub const FACE_FALLOFF_DEPTH: u8 = 14;
@@ -392,17 +388,21 @@ impl Glass {
         //    scene is a few levels of value and it vanishes wherever the scene
         //    behind it is bright.
 
-        // The rim, not a border: one pixel on the outline, its brightness
-        // following the surface's own normal against the scene's light. The
-        // uniform part is 0x06, a hairline that only stops the edge from being
-        // nothing where the light does not reach; the direction carries the
-        // rest.
+        // The rim: a ramp over the first three pixels of the distance field,
+        // the panel's own colour brightened where its normal faces the light
+        // and below the fill where it faces away, multiplied by the shape's
+        // coverage so an arc is a ramp of partial pixels rather than a
+        // staircase. The window's rim is the same expression, so a panel's
+        // corner and a window's corner are drawn by one rule.
+        //
+        // The gain follows the surface's size, anchored at 280 pixels: a small
+        // surface has less rim to carry its edge and needs more per pixel.
+        let short_side = self.panel.w.min(self.panel.h).max(1) as f32;
+        let gain = (Shape::RIM_GAIN * 280.0 / short_side).clamp(0.5, 2.2);
         shape.rim(
             layer,
-            tokens::tokens::color::HAIRLINE_STRONG,
-            light,
-            RIM_BASE,
-            RIM_RANGE,
+            (light.0 as f32 / 1000.0, light.1 as f32 / 1000.0),
+            gain,
             layer.bounds(),
         );
 

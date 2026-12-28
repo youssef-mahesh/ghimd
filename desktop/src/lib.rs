@@ -32,13 +32,13 @@ const RIM_WIDTH: i64 = 3;
 /// edge, so it gains more per pixel; a larger one gains less. Anchored at the
 /// window this was measured on, so its own rim does not move when the size
 /// does.
-const RIM_GAIN_AT_280: f32 = 1.3;
+const RIM_GAIN_AT_280: f32 = 0.45;
 /// How far the unlit side sits below the fill at full strength. A pane in a lit
 /// room has an edge on its shadow side too - darker, and a touch more
 /// saturated, because light that passes through glass and bends leaves the
 /// shadow edge carrying the colour. Without it the boundary dissolves into
 /// whatever the surface sits on and it stops reading as an object.
-const RIM_SHADE: f32 = 0.26;
+const RIM_SHADE: f32 = 0.12;
 
 pub fn paint_window(
     surface: &Surface,
@@ -107,7 +107,12 @@ pub fn paint_window(
             let length = gfx::shape::isqrt(gx * gx + gy * gy).max(1);
             let (nx, ny) = (gx as f32 / length as f32, gy as f32 / length as f32);
             let lambert = nx * light.0 + ny * light.1;
-            let strength = ramp * lambert.max(0.0);
+            // Multiplied by the shape's own coverage, the same value the fill
+            // is multiplied by: on an arc every pixel is partial, and a rim at
+            // full strength on a partial pixel is a hard square of colour -
+            // which is the staircase a walk along the outline leaves behind.
+            let cover = coverage as f32 / shape_mod::SAMPLES as f32;
+            let strength = ramp * lambert.max(0.0) * cover;
             if strength > 0.0 {
                 let lift = 1.0 + gain * strength;
                 let channel = |v: u8| (v as f32 * lift).min(255.0) as u8;
@@ -116,7 +121,7 @@ pub fn paint_window(
                 // The shadow side: below the fill, and more so in green and
                 // blue than in red, which is what keeps the hue rather than
                 // draining it to grey.
-                let shade = ramp * (-lambert).max(0.0);
+                let shade = ramp * (-lambert).max(0.0) * cover;
                 let channel = |v: u8, weight: f32| {
                     (v as f32 * (1.0 - RIM_SHADE * weight * shade)).max(0.0) as u8
                 };

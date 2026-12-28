@@ -51,7 +51,13 @@ pub mod color {
     /// light: white at alpha 3 over sRGB 29 mixes to sRGB 43, the step a window
     /// takes over the panel band. Alpha 1 gives 34 and the window disappears
     /// into the panel; alpha 15 gives 75, a card.
-    pub const SURFACE_ABOVE: Color = Color::rgba(0xff, 0xff, 0xff, 0x03);
+    /// The lift a surface that stands above the stack carries. Not a token
+    /// number: a window that derives its face from the panel under it and then
+    /// lifts by three percent comes out the same value as the panel, and the
+    /// only thing left saying there are two planes is the rim - which is why
+    /// the rim had to shout. At 0x13 it reads as a plane standing off the panel
+    /// by about fourteen levels, which is the order of the shadow it casts.
+    pub const SURFACE_ABOVE: Color = Color::rgba(0xff, 0xff, 0xff, 0x13);
 
     /// One-pixel separators. There is one edge per surface; a line inside a
     /// panel only ever separates two different things.

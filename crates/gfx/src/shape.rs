@@ -363,73 +363,72 @@ impl<'a> Shape<'a> {
     /// `light` is the direction to the light, in thousandths: the scene's own
     /// light, so the rim follows it if the scene moves.
     /// How far the rim stands above the bevel on the lit side, and below it on
-    /// the unlit side, in levels.
-    pub const LIT_LEVELS: i64 = 22;
-    pub const UNLIT_LEVELS: i64 = 14;
+    /// How far inside the edge the rim reaches, in pixels, and how far it moves
+    /// the surface's own value at full strength on each side.
+    pub const RIM_WIDTH: i64 = 3;
+    pub const RIM_GAIN: f32 = 1.3;
+    pub const RIM_SHADE: f32 = 0.26;
 
-    pub fn rim(
-        &self,
-        target: &Surface,
-        colour: Color,
-        light: (i32, i32),
-        base: u8,
-        range: u8,
-        clip: Rect,
-    ) {
-        if colour.a == 0 {
-            return;
-        }
-        let area = self.bounds().inset(-1).intersect(clip);
+    /// The rim: a ramp over the first [`Shape::RIM_WIDTH`] pixels of the signed
+    /// distance, coloured from the surface's own pixel and the light at that
+    /// point, and multiplied by the shape's own coverage.
+    ///
+    /// It is a ramp in the distance field rather than a walk along the outline,
+    /// so the straight runs and the arcs are one expression and a corner cannot
+    /// break. It is multiplied by coverage for the same reason the fill is: on
+    /// an arc every pixel is partial, and a rim at full strength on a partial
+    /// pixel is a hard square of colour - a staircase, which is what a walk
+    /// along the outline produces at every corner.
+    ///
+    /// The colour is the surface's own: brightened where the outward normal
+    /// faces the light, below the fill where it faces away. A rim is an edge
+    /// catching light, not a line drawn on an edge, so on a warm surface it is
+    /// warm.
+    pub fn rim(&self, target: &Surface, light: (f32, f32), gain: f32, clip: Rect) {
+        let area = self.bounds().intersect(clip);
         if area.is_empty() {
             return;
         }
+        let one = 1i64 << 16;
+        let half = one / 2;
+        let center = |x: i32, y: i32| {
+            self.distance((x as i64) * one + half, (y as i64) * one + half)
+        };
         for y in area.y..area.bottom() {
             for x in area.x..area.right() {
-                if self.coverage(x, y) == 0 {
+                let coverage = self.coverage(x, y);
+                if coverage == 0 {
                     continue;
                 }
-                // Only the outline: a covered pixel with an uncovered
-                // neighbour.
-                if self.coverage(x + 1, y) > 0
-                    && self.coverage(x - 1, y) > 0
-                    && self.coverage(x, y + 1) > 0
-                    && self.coverage(x, y - 1) > 0
-                {
+                let inside = -center(x, y);
+                if inside < 0 || inside >= Shape::RIM_WIDTH * one {
                     continue;
                 }
-                let one = 1i64 << 16;
-                let dx = self.distance((x as i64 + 1) * one, y as i64 * one)
-                    - self.distance((x as i64 - 1) * one, y as i64 * one);
-                let dy = self.distance(x as i64 * one, (y as i64 + 1) * one)
-                    - self.distance(x as i64 * one, (y as i64 - 1) * one);
-                let scale = dx.abs().max(dy.abs()).max(1);
-                let facing = (dx * light.0 as i64 + dy * light.1 as i64) / scale;
-                let lit = facing.clamp(0, 1000);
-                let opposite = (-facing).clamp(0, 1000);
-                // Both lobes, G8: lit^3 + 0.85 * opp^3. A rim that lights only
-                // the side facing the light leaves every other edge invisible,
-                // and that is the loudest reason a panel reads as a rectangle.
-                let lobe = (lit * lit * lit + opposite * opposite * opposite * 85 / 100)
-                    / (1000 * 1000);
-                let alpha = (base as i64 + range as i64 * lobe / 1000) as i32;
-                // The rule is an inequality, not a number of levels: on the lit
-                // side the rim is brighter than the bevel pixel inside it, on
-                // the unlit side it is dimmer. So the rim is derived from that
-                // bevel pixel rather than from the face, and the inequality
-                // holds by construction at every point of the outline.
-                let nx = dx.signum() as i32;
-                let ny = dy.signum() as i32;
-                let inner = target.read(x - nx, y - ny);
-                let delta = (Shape::LIT_LEVELS * lit * lit * lit
-                    - Shape::UNLIT_LEVELS * opposite * opposite * opposite)
-                    / (1000 * 1000 * 1000);
-                let shift = |channel: u8| (channel as i64 + delta).clamp(0, 255) as u8;
-                target.write(
-                    x,
-                    y,
-                    Color::rgba(shift(inner.r), shift(inner.g), shift(inner.b), inner.a),
+                let depth = inside as f32 / 65536.0;
+                let ramp = (1.0 - depth / Shape::RIM_WIDTH as f32).clamp(0.0, 1.0);
+                let gx = center(x + 1, y) - center(x - 1, y);
+                let gy = center(x, y + 1) - center(x, y - 1);
+                let length = isqrt(gx * gx + gy * gy).max(1);
+                let (nx, ny) = (gx as f32 / length as f32, gy as f32 / length as f32);
+                let lambert = nx * light.0 + ny * light.1;
+                let base = target.read(x, y);
+                let scaled = |v: u8, weight: f32| {
+                    let value = if lambert > 0.0 {
+                        v as f32 * (1.0 + gain * ramp * lambert)
+                    } else {
+                        v as f32 * (1.0 - Shape::RIM_SHADE * weight * ramp * -lambert)
+                    };
+                    value.clamp(0.0, 255.0) as u8
+                };
+                let weight = if lambert > 0.0 { 0.0 } else { 1.0 };
+                let rimmed = Color::rgba(
+                    scaled(base.r, weight * 0.7),
+                    scaled(base.g, weight),
+                    scaled(base.b, weight * 1.15),
+                    base.a,
                 );
-                let _ = alpha;
+                let alpha = (coverage * 255 / SAMPLES) as u8;
+                target.blend(x, y, Color::rgba(rimmed.r, rimmed.g, rimmed.b, alpha));
             }
         }
     }
