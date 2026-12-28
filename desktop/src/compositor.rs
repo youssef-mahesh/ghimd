@@ -14,7 +14,6 @@
 //! The cursor is drawn here rather than by the shell because it is the one
 //! thing that is always on top of everything.
 
-use glass::backdrop::Backdrop;
 use gfx::blend::{Blend, Color};
 use glass::glass::{Glass, Shadow};
 use gfx::shape::{self, Shape};
