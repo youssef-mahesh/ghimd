@@ -31,9 +31,24 @@ pub struct Blob {
 }
 
 /// A list of rectangles that need redrawing.
+///
+/// There are two kinds, and the difference is real rather than a flag. Content
+/// damage means something underneath changed and the region has to be painted
+/// again. Overlay damage means the pixels underneath are exactly what they
+/// were and only the layer above moved: the sheen, the cursor, a highlight.
+/// The compositor satisfies overlay damage from the canvas and never calls the
+/// content paint, which is what makes a moving highlight affordable.
+///
+/// Content always wins: an overlay rectangle that a content rectangle touches
+/// is dropped, because the content repaint draws the overlay again anyway.
+/// Erasing is content work and drawing is overlay work - the old position of
+/// anything that moves has to be content damage, or the canvas restores what
+/// was there instead of what belongs there.
 pub struct Damage {
     rects: [Rect; Damage::CAPACITY],
     count: usize,
+    overlay: [Rect; Damage::CAPACITY],
+    overlay_count: usize,
     everything: bool,
 }
 
@@ -44,6 +59,8 @@ impl Damage {
         Self {
             rects: [Rect::NOTHING; Self::CAPACITY],
             count: 0,
+            overlay: [Rect::NOTHING; Self::CAPACITY],
+            overlay_count: 0,
             everything: true,
         }
     }
@@ -55,6 +72,12 @@ impl Damage {
         if rect.is_empty() {
             return;
         }
+        // Content does not cancel overlay. It looks like it should - the
+        // content repaint draws the overlay too - but the overlay rectangle is
+        // also how the *previous* overlay gets erased, and dropping it leaves
+        // the old highlight standing everywhere the content rectangle did not
+        // reach. That is a clean patch of panel inside a stale glow, which
+        // reads as a grey box.
         for index in 0..self.count {
             if self.rects[index].overlaps(rect) {
                 self.rects[index] = self.rects[index].union(rect);
@@ -67,6 +90,54 @@ impl Damage {
         } else {
             self.everything = true;
         }
+    }
+
+    /// Marks a region where only the layer above the cached pixels moved. The
+    /// compositor repaints it from the canvas without asking the content to
+    /// draw again. Never use this for a position something has left: erasing
+    /// means drawing what is underneath, and only the content paint knows that.
+    pub fn add_overlay(&mut self, rect: Rect) {
+        if rect.is_empty() || self.everything {
+            return;
+        }
+        for index in 0..self.count {
+            if self.rects[index].overlaps(rect) {
+                return;
+            }
+        }
+        for index in 0..self.overlay_count {
+            if self.overlay[index].overlaps(rect) {
+                self.overlay[index] = self.overlay[index].union(rect);
+                return;
+            }
+        }
+        if self.overlay_count < Self::CAPACITY {
+            self.overlay[self.overlay_count] = rect;
+            self.overlay_count += 1;
+        } else {
+            self.everything = true;
+        }
+    }
+
+    /// How many overlay regions this frame is repainting, and their area.
+    pub fn overlay_count(&self) -> usize {
+        if self.everything {
+            0
+        } else {
+            self.overlay_count
+        }
+    }
+
+    pub fn overlay_area(&self) -> i64 {
+        if self.everything {
+            return 0;
+        }
+        let mut total = 0i64;
+        for index in 0..self.overlay_count {
+            let rect = self.overlay[index];
+            total += rect.w as i64 * rect.h as i64;
+        }
+        total
     }
 
     pub fn add_all(&mut self) {
@@ -102,6 +173,7 @@ impl Damage {
 
     pub fn clear(&mut self) {
         self.count = 0;
+        self.overlay_count = 0;
         self.everything = false;
     }
 
@@ -205,13 +277,14 @@ impl Compositor {
         damage: &mut Damage,
         layers: &[&Glass],
         content: &mut dyn FnMut(&Surface, Rect),
+        overlay: &mut dyn FnMut(&Surface, Rect),
     ) {
         if damage.is_empty() {
             return;
         }
         let bounds = screen.bounds();
-        let regions = damage.regions(bounds);
-        for region in regions {
+        // Content first: it is the expensive pass, and it draws the overlay too.
+        for region in damage.regions(bounds) {
             let area = region.intersect(bounds);
             if area.is_empty() {
                 continue;
@@ -222,8 +295,24 @@ impl Compositor {
                 layer.blit(&view, area);
             }
             content(&view, area);
-            self.draw_cursor(&view, area);
             screen.copy_rect(area, &self.canvas, area);
+            // The overlay and the cursor are drawn on the screen, never into
+            // the canvas: the canvas is the frame without them, which is what
+            // makes an overlay-only repaint possible. If they went into the
+            // canvas, a region repainted from it would keep the old highlight.
+            overlay(screen, area);
+            self.draw_cursor(screen, area);
+        }
+        // Then the regions where only the layer above moved: the same cached
+        // pixels, no content paint.
+        for index in 0..damage.overlay_count {
+            let area = damage.overlay[index].intersect(bounds);
+            if area.is_empty() {
+                continue;
+            }
+            screen.copy_rect(area, &self.canvas, area);
+            overlay(screen, area);
+            self.draw_cursor(screen, area);
         }
         damage.clear();
     }

@@ -21,6 +21,7 @@ pub mod compositor;
 
 use kit::Draw;
 use kit::text::FaceOf;
+use kit::blend::Blend;
 use kit::blend::Color;
 use kit::component::{
     blend, Button, Card, Field, ListRow, RailItem, Slider, State, Toggle, WindowFrame,
@@ -280,6 +281,25 @@ impl TextInput {
     }
 }
 
+/// The sheen: a highlight that follows the pointer across the glass, plus a
+/// second, slower one that keeps the surface alive when nothing is touched.
+/// Both are drawn as an overlay, after the cached panels, so light on the glass
+/// never costs a content repaint. The radius is the whole cost: the disc is
+/// what gets repainted, and it is repainted from the canvas.
+const SHEEN_RADIUS: i32 = 160;
+/// How much of the remaining distance the sheen closes each frame. A fraction
+/// rather than a step, so it settles instead of arriving.
+const SHEEN_FOLLOW: f32 = 0.18;
+/// The slow source's period in milliseconds, and how far it wanders. It stays
+/// well inside the pointer's disc, so one damaged disc covers both.
+const SHEEN_DRIFT_MS: u64 = 24_000;
+const SHEEN_DRIFT_X: i32 = 60;
+const SHEEN_DRIFT_Y: i32 = 30;
+/// Peak alpha of each source, out of 255. Both are low: a sheen that reads as
+/// a spot of white is a spot of white, not light.
+const SHEEN_POINTER_PEAK: u8 = 0x12;
+const SHEEN_DRIFT_PEAK: u8 = 0x0a;
+
 pub struct Desktop {
     pub layout: Layout,
     /// The theme this desktop draws with. Every visual value comes from here,
@@ -309,6 +329,10 @@ pub struct Desktop {
 
     grid: bool,
     tint: u8,
+    /// Where the pointer-driven sheen is, in screen pixels. It lags the
+    /// pointer: a highlight that snaps reads as a cursor.
+    sheen_x: f32,
+    sheen_y: f32,
 
     wall: Option<WallClock>,
     clock_source: &'static str,
@@ -326,6 +350,8 @@ pub struct Desktop {
 
 impl Desktop {
     pub fn new(layout: Layout, glass: [Glass; PANEL_COUNT], started: u64) -> Self {
+        let sheen_x = layout.main.x as f32 + layout.main.w as f32 * 0.5;
+        let sheen_y = layout.main.y as f32 + layout.main.h as f32 * 0.5;
         let mut desktop = Self {
             layout,
             theme: Theme::DEFAULT,
@@ -344,6 +370,8 @@ impl Desktop {
             notice_until: 0,
             grid: false,
             tint: kit::tokens::color::PANEL_TINT.a,
+            sheen_x,
+            sheen_y,
             wall: None,
             clock_source: "none",
             display: DisplayInfo {
@@ -545,6 +573,19 @@ impl Desktop {
         let mut events = kit::service::Events::new();
         input.poll(&mut events);
         self.pointer = input.pointer();
+
+        // The sheen lags the pointer by a fraction of the gap each frame. What
+        // it leaves behind and what it arrives at are both overlay damage: the
+        // pixels underneath did not change, so the compositor repaints them
+        // from the canvas and never asks the content to draw again.
+        let step_x = (self.pointer.x as f32 - self.sheen_x) * SHEEN_FOLLOW;
+        let step_y = (self.pointer.y as f32 - self.sheen_y) * SHEEN_FOLLOW;
+        if step_x * step_x + step_y * step_y > 0.25 {
+            damage.add_overlay(self.sheen_bounds());
+            self.sheen_x += step_x;
+            self.sheen_y += step_y;
+            damage.add_overlay(self.sheen_bounds());
+        }
         self.modifiers = input.modifiers();
 
         for event in events.iter() {
@@ -808,6 +849,48 @@ impl Desktop {
         self.paint_bar(screen, region);
         if self.grid {
             self.paint_grid(screen, region);
+        }
+    }
+
+    /// The disc the pointer-driven sheen covers, which is what has to be
+    /// repainted when it moves.
+    fn sheen_bounds(&self) -> Rect {
+        let r = SHEEN_RADIUS;
+        Rect::new(self.sheen_x as i32 - r, self.sheen_y as i32 - r, r * 2, r * 2)
+    }
+
+    /// Everything drawn above the cached panels and their content: the sheen,
+    /// which follows the pointer, and the slow one under it that keeps the
+    /// glass alive when nothing is touched. Clipped to the panels, so a
+    /// highlight only ever appears where there is glass.
+    pub fn paint_overlay(&self, screen: &Surface, clip: Rect) {
+        let bounds = self.sheen_bounds();
+        if !bounds.overlaps(clip) {
+            return;
+        }
+        let phase = (self.now % SHEEN_DRIFT_MS) as i32;
+        let half = (SHEEN_DRIFT_MS / 2) as i32;
+        let span = (half / 2).max(1);
+        let drift_x = self.sheen_x as i32 + triangle(phase, half) * SHEEN_DRIFT_X / span;
+        let drift_y = self.sheen_y as i32 + triangle(phase + half / 2, half) * SHEEN_DRIFT_Y / span;
+        for panel in [self.layout.rail, self.layout.main, self.layout.right, self.layout.bar] {
+            let left = panel.x.max(bounds.x).max(clip.x);
+            let top = panel.y.max(bounds.y).max(clip.y);
+            let right = panel.right().min(bounds.right()).min(clip.right());
+            let bottom = panel.bottom().min(bounds.bottom()).min(clip.bottom());
+            if right <= left || bottom <= top {
+                continue;
+            }
+            for y in top..bottom {
+                for x in left..right {
+                    let alpha = sheen_alpha(x, y, self.sheen_x as i32, self.sheen_y as i32, SHEEN_POINTER_PEAK)
+                        .saturating_add(sheen_alpha(x, y, drift_x, drift_y, SHEEN_DRIFT_PEAK));
+                    if alpha == 0 {
+                        continue;
+                    }
+                    screen.blend(x, y, Color::rgba(0xff, 0xff, 0xff, alpha));
+                }
+            }
         }
     }
 
@@ -1690,4 +1773,30 @@ fn display_text(display: DisplayInfo) -> Buf {
         .push_u64(display.bits_per_pixel as u64)
         .push_str(" bpp");
     buffer
+}
+
+/// The sheen's alpha at a pixel: brightest at the centre of the disc and gone
+/// by its radius, squared so the edge of the disc has no seam.
+fn sheen_alpha(x: i32, y: i32, centre_x: i32, centre_y: i32, peak: u8) -> u8 {
+    let dx = x - centre_x;
+    let dy = y - centre_y;
+    let d2 = dx * dx + dy * dy;
+    let r2 = SHEEN_RADIUS * SHEEN_RADIUS;
+    if d2 >= r2 {
+        return 0;
+    }
+    let fall = 255 - (d2 * 255 / r2) as u32;
+    (peak as u32 * fall * fall / 255 / 255) as u8
+}
+
+/// A triangle wave from -1 to 1, in integers: what a sine would do here, and
+/// what the scene's ridges already use.
+fn triangle(phase: i32, half: i32) -> i32 {
+    let period = (half * 2).max(1);
+    let t = phase.rem_euclid(period);
+    if t <= half {
+        t - half / 2
+    } else {
+        half + half / 2 - t
+    }
 }
