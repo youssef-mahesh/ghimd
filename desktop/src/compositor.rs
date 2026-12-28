@@ -345,10 +345,28 @@ impl Compositor {
             if whole.is_empty() {
                 continue;
             }
-            for slot in 0..self.count {
-                // Taken out of the list before the body runs: the body calls
-                // back into `self` for the cursor, which cannot happen while a
-                // window is borrowed out of the same list.
+            // The desktop first: compose it, put it on the screen, and draw
+            // its overlay there. The overlay is the desktop's own pixels, so
+            // it cannot come after the windows - a window on top of the
+            // desktop would have the desktop's hover highlight painted across
+            // it, which is exactly what happened the first time this ran.
+            if let Some(root) = self.windows[0].as_ref() {
+                let canvas = root.canvas.view();
+                canvas.copy_rect(whole, &self.backplate, whole);
+                let view = canvas.view();
+                for layer in layers {
+                    layer.blit(&view, whole);
+                }
+                content(&view, whole);
+                screen.copy_rect(whole, &canvas, whole);
+            }
+            overlay(screen, whole);
+            // Then every window above it, in stack order. Two rectangles, said
+            // out loud: a window's canvas is read from its own (0, 0) and
+            // written where the window sits on the screen. The desktop needs
+            // no translation because its canvas and the screen share an
+            // origin, which is why this only showed up at the second window.
+            for slot in 1..self.count {
                 let (rect, canvas) = match self.windows[slot].as_ref() {
                     Some(window) => (window.rect, window.canvas.view()),
                     None => continue,
@@ -357,29 +375,11 @@ impl Compositor {
                 if area.is_empty() {
                     continue;
                 }
-                if slot == 0 {
-                    // The root composes: the backdrop, then the glass, then
-                    // whatever the desktop draws.
-                    canvas.copy_rect(area, &self.backplate, area);
-                    let view = canvas.view();
-                    for layer in layers {
-                        layer.blit(&view, area);
-                    }
-                    content(&view, area);
-                }
-                // Two rectangles, said out loud: the window's canvas is read
-                // from its own (0, 0) and written where the window sits on the
-                // screen. The desktop needs no translation because its canvas
-                // and the screen share an origin, which is exactly why this
-                // only showed up when a second window existed.
                 let source = Rect::new(area.x - rect.x, area.y - rect.y, area.w, area.h);
                 screen.copy_rect(area, &canvas, source);
             }
-            // The overlay and the cursor go on last, over every window: they
-            // are drawn on the screen and never into a canvas, which is what
-            // makes an overlay-only repaint possible, and the cursor is above
-            // the whole stack rather than above the desktop.
-            overlay(screen, whole);
+            // The cursor is above the whole stack rather than above the
+            // desktop, and it is drawn on the screen, never into a canvas.
             self.draw_cursor(screen, whole);
         }
         // Then the regions where only the layer above moved: the same cached
@@ -392,6 +392,9 @@ impl Compositor {
                 continue;
             }
             screen.copy_rect(whole, &canvas, whole);
+            // The desktop's overlay goes on before the windows, for the same
+            // reason as above.
+            overlay(screen, whole);
             // The windows above the desktop are put back over it: a region
             // whose only damage is the overlay still has to show the window
             // that covers it, or the desktop reappears underneath.
@@ -407,7 +410,6 @@ impl Compositor {
                 let source = Rect::new(area.x - rect.x, area.y - rect.y, area.w, area.h);
                 screen.copy_rect(area, &window_canvas, source);
             }
-            overlay(screen, whole);
             self.draw_cursor(screen, whole);
         }
         damage.clear();
