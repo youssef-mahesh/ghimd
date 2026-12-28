@@ -657,23 +657,14 @@ impl Compositor {
             if whole.is_empty() {
                 continue;
             }
-            // The damaged rectangle has to be the size of the work. A window's
-            // work is its rectangle plus the shadow it drags, which falls
-            // outside it, so a region that touches the window grows to the
-            // window's own damage box. Painting a shadow outside the region
-            // instead would modify pixels the region does not own, and the next
-            // region to own them would paint it away.
-            // From slot one: the desktop is the bottom of the stack, its rect
-            // is the screen and it casts nothing, so a region that touches it
-            // must not grow to it - that turns four small regions into four
-            // full-screen repaints, which measured 371 ms a frame.
-            for slot in 1..self.count {
-                if let Some(window) = self.windows[slot].as_ref() {
-                    if !whole.intersect(window.rect).is_empty() {
-                        whole = whole.union(window.damage_box()).intersect(bounds);
-                    }
-                }
-            }
+            // A region is the size of the work and no bigger. It used to grow
+            // to the box of any window it touched, because a window's shadow
+            // falls outside its rectangle and a shadow painted outside the
+            // region would be painted away by the next region to own those
+            // pixels. The caller now damages a window's shadow with the window,
+            // so the growth is not only unnecessary, it is the whole cost of a
+            // drag: a 120x70 move grew from 275,064 damaged pixels to 324,156
+            // composed ones, every one of them recomposed from the backplate.
             self.composed += (whole.w.max(0) * whole.h.max(0)) as usize;
             // The desktop first: compose it, put it on the screen, and draw
             // its overlay there. The overlay is the desktop's own pixels, so

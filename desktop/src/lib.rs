@@ -299,6 +299,43 @@ struct Drag {
     grab: (i32, i32),
 }
 
+/// The pixels a window changes by moving from `before` to `after`: the bands it
+/// left behind and the bands it entered, with the shadow that moved with them.
+/// The rectangle the two positions share does not change - a window's pixels
+/// are its own and its glass is frozen while it moves - so it is not damaged.
+///
+/// Four rectangles, never overlapping: the damage list merges overlapping ones
+/// into their bounding box, and a bounding box here is the whole window, which
+/// is what this is trying to avoid. The two side bands take the full height;
+/// the top and bottom bands take only the columns the two positions share.
+pub fn moved_strips(before: Rect, after: Rect) -> [Rect; 4] {
+    let reach = WINDOW_SHADOW_REACH;
+    let union = before.union(after);
+    let outer = union.inset(-reach);
+    let shared = before.intersect(after);
+    let mut strips = [Rect::NOTHING; 4];
+    if shared.is_empty() {
+        // No overlap at all: the whole of both positions changed.
+        strips[0] = outer;
+        return strips;
+    }
+    strips[0] = Rect::new(outer.x, outer.y, shared.x - outer.x, outer.h);
+    strips[1] = Rect::new(
+        shared.right(),
+        outer.y,
+        outer.right() - shared.right(),
+        outer.h,
+    );
+    strips[2] = Rect::new(shared.x, outer.y, shared.w, shared.y - outer.y);
+    strips[3] = Rect::new(
+        shared.x,
+        shared.bottom(),
+        shared.w,
+        outer.bottom() - shared.bottom(),
+    );
+    strips
+}
+
 /// Moves a window to the top of the stack, everything above it down one place.
 ///
 /// The stack is a list and raising is a rotation, which is the whole of the
@@ -1123,10 +1160,16 @@ impl Desktop {
         if x == rect.x && y == rect.y {
             return;
         }
-        damage.add(self.window_box(drag.window));
-        self.windows[drag.window].rect = Rect::new(x, y, rect.w, rect.h);
+        // Only what changed: the strips the window left, the strips it
+        // entered, and the shadows of both. A window's own pixels do not change
+        // while it moves - its glass is frozen - so the middle of it, the part
+        // that did not change, is not damaged at all.
+        let after = Rect::new(x, y, rect.w, rect.h);
+        for strip in moved_strips(rect, after) {
+            damage.add(strip);
+        }
+        self.windows[drag.window].rect = after;
         self.windows[drag.window].moving = true;
-        damage.add(self.window_box(drag.window));
     }
 
     fn hit_bounds(&self, hit: Hit) -> Rect {

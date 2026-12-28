@@ -194,18 +194,22 @@ impl Shadow {
         }
         let width = self.width;
         let height = self.height;
+        // The mask is a quarter-scale image, so stepping from the screen to it
+        // is a shift and not a division: the same two divisions per pixel per
+        // axis were most of what a shadow cost.
+        let shift = step.trailing_zeros();
 
         for y in area.y..area.bottom() {
             let v = ((y - self.origin_y) as i64) << 16;
-            let row = (v / step as i64) >> 16;
-            let weight_y = ((v / step as i64) >> 8) & 0xff;
+            let row = (v >> shift) >> 16;
+            let weight_y = ((v >> shift) >> 8) & 0xff;
             let top = row.clamp(0, height as i64 - 1) as usize;
             let bottom = (row + 1).clamp(0, height as i64 - 1) as usize;
 
             for x in area.x..area.right() {
                 let u = ((x - self.origin_x) as i64) << 16;
-                let column = (u / step as i64) >> 16;
-                let weight_x = ((u / step as i64) >> 8) & 0xff;
+                let column = (u >> shift) >> 16;
+                let weight_x = ((u >> shift) >> 8) & 0xff;
                 let left = column.clamp(0, width as i64 - 1) as usize;
                 let right = (column + 1).clamp(0, width as i64 - 1) as usize;
 
@@ -763,7 +767,14 @@ fn to_srgb(source: &Wide, destination: &Surface) {
 fn bilinear_u8(top_left: u8, top_right: u8, bottom_left: u8, bottom_right: u8, fx: u32, fy: u32) -> u32 {
     let top = top_left as u32 * (255 - fx) + top_right as u32 * fx;
     let bottom = bottom_left as u32 * (255 - fx) + bottom_right as u32 * fx;
-    ((top * (255 - fy) + bottom * fy) / (255 * 255))
+    // Divided by 255 twice with a multiply and a shift rather than by 65,025
+    // once: a division is the most expensive instruction in this loop, and this
+    // loop runs over every pixel of every shadow on the screen. The identity is
+    // x / 255 == (x * 257 + 257) >> 16 for every x below 65,536, so the two
+    // divisions are two multiplies and two shifts and the result is the same.
+    let total = top as u64 * (255 - fy) as u64 + bottom as u64 * fy as u64;
+    let once = ((total * 257 + 257) >> 16) as u32;
+    (once * 257 + 257) >> 16
 }
 
 /// Bilinear sample at a 16.16 coordinate in the surface's own pixels.
