@@ -70,32 +70,37 @@ fn a_panel_blurs_and_tints_what_is_behind_it() {
 }
 
 #[test]
-fn the_face_is_one_base_colour_modulated_in_luminance() {
-    // The material has one base colour. A backdrop moves how much light is in
-    // it, never what colour it is: five surfaces that each derived their hue
-    // from their own backdrop came out as five substances, and no amount of
-    // matching rims and corners makes five substances read as one material.
+fn the_face_is_the_backdrop_under_a_twelve_percent_tint() {
+    // This replaces a test that asserted the opposite, and the replacement is
+    // the point. Until tonight the face was an opaque fill of one base colour
+    // whose hue never moved with the backdrop, because the rule was "one base
+    // colour, luminance only": five surfaces that each took their hue from
+    // their own backdrop read as five substances.
+    //
+    // Apple's dark glass is a twelve percent tint over the blurred backdrop,
+    // which is a different rule. At that alpha the surface is mostly what is
+    // behind it, so its hue necessarily follows the backdrop. The two rules
+    // cannot both hold; this test pins the arithmetic of the new one so a later
+    // change cannot drift it in silence. Whether the rule itself is right is
+    // the user's call, not a test's.
     let dark = Face::DARK.apply(Color::rgb(20, 20, 20));
     let bright = Face::DARK.apply(Color::rgb(90, 90, 90));
     assert!(bright.r > dark.r, "a brighter backdrop did not brighten the face");
 
-    // The hue is the base's hue at every backdrop: red over green and red over
-    // blue do not move.
-    let ratio = |c: Color| (c.r as f32 / c.g as f32, c.r as f32 / c.b as f32);
-    let (dark_rg, dark_rb) = ratio(dark);
-    let (bright_rg, bright_rb) = ratio(bright);
+    // Twelve percent tint: a seventy level step in the backdrop moves the face
+    // by sixty-two levels, which is the other eighty-eight percent.
+    let step = bright.r as i32 - dark.r as i32;
     assert!(
-        (dark_rg - bright_rg).abs() < 0.02,
-        "the hue moved with the backdrop: {dark_rg} to {bright_rg}"
-    );
-    assert!(
-        (dark_rb - bright_rb).abs() < 0.02,
-        "the hue moved with the backdrop: {dark_rb} to {bright_rb}"
+        (step - 62).abs() <= 1,
+        "the tint is not twelve percent: a seventy level backdrop step moved the face {step}"
     );
 
-    // And the clamp holds at both ends rather than running to white or zero.
+    // The tint is still ours rather than the backdrop's: at a black backdrop
+    // the warm ordering of the base survives, and the face does not fall to
+    // zero, because twelve percent of the base is still there.
     let black = Face::DARK.apply(Color::rgb(0, 0, 0));
     let white = Face::DARK.apply(Color::rgb(255, 255, 255));
-    assert!(black.r > 0 && white.r < 255, "the gain clamp did not hold");
+    assert!(black.r >= black.g && black.g >= black.b, "the warm base left the face");
+    assert!(black.r > 0 && white.r < 255, "the face ran to zero or to white");
 }
 
