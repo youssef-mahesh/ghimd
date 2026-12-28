@@ -408,6 +408,7 @@ impl Glass {
         shape.rim(
             layer,
             (light.0 as f32 / 1000.0, light.1 as f32 / 1000.0),
+            Shape::RIM_LIFT,
             layer.bounds(),
         );
 

@@ -394,7 +394,7 @@ impl<'a> Shape<'a> {
     /// faces the light, below the fill where it faces away. A rim is an edge
     /// catching light, not a line drawn on an edge, so on a warm surface it is
     /// warm.
-    pub fn rim(&self, target: &Surface, light: (f32, f32), clip: Rect) {
+    pub fn rim(&self, target: &Surface, light: (f32, f32), lift: f32, clip: Rect) {
         let area = self.bounds().intersect(clip);
         if area.is_empty() {
             return;
@@ -446,7 +446,7 @@ impl<'a> Shape<'a> {
                 // levels, which keeps the hue and makes the edge the same
                 // strength on a dark face as on a bright one.
                 let level = if lambert > 0.0 {
-                    Shape::RIM_LIFT * ramp * lambert
+                    lift * ramp * lambert
                 } else {
                     -Shape::RIM_SHADE * ramp * -lambert
                 };

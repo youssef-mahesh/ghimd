@@ -267,6 +267,10 @@ pub struct Compositor {
     /// How much of the composed frame reaches the screen, 0 to 255.
     entry: u8,
     cursor: Cursor,
+    /// How much of the screen the last present actually composed, which is not
+    /// the damage area: a region that touches a window grows to the window's
+    /// own box, and that growth is the frame's cost.
+    composed: usize,
 }
 
 impl Window {
@@ -300,6 +304,7 @@ impl Compositor {
             count: 1,
             entry: 255,
             cursor: Cursor::HIDDEN,
+            composed: 0,
         }
     }
 
@@ -327,6 +332,39 @@ impl Compositor {
         });
         self.count += 1;
         Some(slot)
+    }
+
+    /// Moves a window and rebuilds the shadow it casts. A window is placed by
+    /// its rectangle; its canvas is untouched, because a window's content is
+    /// drawn in its own coordinates and does not care where it is.
+    pub fn place_window(&mut self, slot: usize, rect: Rect, origin: (i32, i32)) {
+        let Some(window) = self.windows[slot].as_mut() else {
+            return;
+        };
+        window.rect = rect;
+        window.origin = origin;
+        let shape = Shape::RoundedRect {
+            rect,
+            radius: window.radius,
+        };
+        if let Some(shadow) = window.shadow.as_mut() {
+            shadow.build(&shape);
+        }
+    }
+
+    /// Moves a window to the top of the stack and returns the slot it now
+    /// occupies. The ones above it come down one place, which is the whole of
+    /// what raising is when the stack is a list.
+    pub fn raise(&mut self, slot: usize) -> usize {
+        if slot == 0 || slot + 1 >= self.count {
+            return slot;
+        }
+        let moved = self.windows[slot].take();
+        for i in slot..self.count - 1 {
+            self.windows[i] = self.windows[i + 1].take();
+        }
+        self.windows[self.count - 1] = moved;
+        self.count - 1
     }
 
     /// Puts one window's pixels on the screen for `area`, inside its corners.
@@ -406,9 +444,11 @@ impl Compositor {
         }
     }
 
-    /// Window zero: the desktop. Present for the compositor's own passes, which
-    /// compose the background into the window that covers the screen.
-    fn desktop_canvas(&self) -> Surface {
+    /// Window zero: the desktop. The compositor's own passes compose the
+    /// background into it, and a window's glass samples it rather than the
+    /// screen - the screen at a window's own rectangle is the window, so a
+    /// window that samples the screen samples itself.
+    pub fn desktop_canvas(&self) -> Surface {
         match self.windows[0].as_ref() {
             Some(window) => window.canvas.view(),
             // Unreachable: `new` puts a window in slot zero and nothing removes
@@ -603,6 +643,7 @@ impl Compositor {
         content: &mut dyn FnMut(&Surface, Rect),
         overlay: &mut dyn FnMut(&Surface, Rect),
     ) {
+        self.composed = 0;
         if damage.is_empty() {
             return;
         }
@@ -633,6 +674,7 @@ impl Compositor {
                     }
                 }
             }
+            self.composed += (whole.w.max(0) * whole.h.max(0)) as usize;
             // The desktop first: compose it, put it on the screen, and draw
             // its overlay there. The overlay is the desktop's own pixels, so
             // it cannot come after the windows - a window on top of the
@@ -756,6 +798,12 @@ impl Compositor {
                 }
             }
         }
+    }
+
+    /// The pixels the last present composed, after every region grew to the
+    /// windows it touched.
+    pub fn composed_area(&self) -> usize {
+        self.composed
     }
 
     pub fn entry_level(&self) -> u8 {

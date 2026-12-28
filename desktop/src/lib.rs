@@ -43,11 +43,11 @@ pub fn paint_window(
     at: (i32, i32),
     elevation: f32,
     whiten: f32,
+    // How far this window's rim stands above its face. Focus is this number.
+    lift: f32,
     light: (f32, f32),
     band: Option<(&Surface, Color)>,
-    // Where this canvas sits on the screen, so the window can report its own
-    // origin truthfully instead of the canvas-local zero.
-    origin: (i32, i32),
+    label: &WindowLabel,
 ) {
     let clip = surface.bounds();
     let shape = Shape::RoundedRect { rect: card, radius };
@@ -140,7 +140,7 @@ pub fn paint_window(
             clip,
         );
     }
-    shape.rim(surface, light, clip);
+    shape.rim(surface, light, lift, clip);
     let inset = layout::PANEL_PADDING;
     // Secondary text is a function of the face, not a constant. A fixed grey
     // chosen against a dark face was measured at 2.19 to 1 against the lifted
@@ -180,7 +180,7 @@ pub fn paint_window(
         surface,
         card.x + inset,
         card.y + inset + typography::DISPLAY.ascent(),
-        "Ghimd",
+        label.title,
         typography::DISPLAY,
         color::TEXT_PRIMARY,
         clip,
@@ -189,7 +189,7 @@ pub fn paint_window(
         surface,
         card.x + inset,
         card.y + inset + typography::DISPLAY.line_height() + space::XS + typography::CAPTION.ascent(),
-        "a window, drawn into its own canvas",
+        label.subtitle,
         typography::CAPTION,
         secondary,
         clip,
@@ -198,31 +198,18 @@ pub fn paint_window(
     // The window's body: its own geometry, which is content that belongs in a
     // window and is true. An empty pane reads as a card; a pane with the facts
     // of its own existence in it reads as a window.
-    let mut size_text = Buf::new();
-    size_text.push_u64(card.w as u64).push_str(" x ").push_u64(card.h as u64);
-    let mut origin_text = Buf::new();
-    origin_text.push_u64((origin.0 + card.x) as u64).push_str(", ");
-    origin_text.push_u64((origin.1 + card.y) as u64);
-    let mut order_text = Buf::new();
-    order_text.push_str("1, above the desktop");
     let mut y = card.y
         + inset
         + typography::DISPLAY.line_height()
         + space::XS
         + typography::CAPTION.line_height()
         + space::XL;
-    let rows = [
-        ("size", size_text.as_str()),
-        ("origin", origin_text.as_str()),
-        ("z-order", order_text.as_str()),
-        ("canvas", "its own"),
-    ];
-    for (label, value) in rows {
+    for (name, value) in label.rows {
         text::draw(
             surface,
             card.x + inset,
             y + typography::MICRO.ascent(),
-            label,
+            name,
             typography::MICRO,
             color::TEXT_TERTIARY,
             clip,
@@ -264,6 +251,76 @@ use kit::theme::Theme;
 use kit::tokens::{
     color, layout, motion as timing, radius, space, stroke, typography,
 };
+
+/// How many windows the desktop can hold at once. Fixed, like the panel count:
+/// a window's canvas is claimed from the heap at build time, so the number of
+/// windows is a build decision until a program can ask for one.
+pub const WINDOW_COUNT: usize = 2;
+
+/// Where each window starts, and how big it is. A window's size is fixed - its
+/// canvas is - and its position is not: this is the rectangle it is born at,
+/// and the pointer is what moves it after that.
+pub const WINDOW_START: [Rect; WINDOW_COUNT] = [
+    Rect::new(430, 300, 420, 280),
+    Rect::new(560, 430, 380, 240),
+];
+
+/// How far a window's shadow reaches past its own rectangle, so damage that
+/// erases a window also erases the shadow it left behind. The shadow's surface
+/// is the window inset by the spread, and this is that spread plus the
+/// quarter-scale rounding.
+pub const WINDOW_SHADOW_REACH: i32 = 44;
+
+/// How far the focused window's rim stands above its face, and how far an
+/// unfocused one's does. Same expression, same light, a smaller amount: focus
+/// is a step in the same language, not a different treatment.
+pub const RIM_LIFT_FOCUSED: f32 = 21.0;
+pub const RIM_LIFT_UNFOCUSED: f32 = 9.0;
+
+/// One window on the desktop: where it is, and whether its glass has to be
+/// rebuilt.
+#[derive(Clone, Copy)]
+pub struct WindowState {
+    pub rect: Rect,
+    /// The backdrop under it changed, or its focus did, so the glass is stale.
+    pub repaint: bool,
+    /// It is being dragged: the glass waits until the pointer lets go, because
+    /// a window that rebuilds its refraction every frame of a drag is a window
+    /// that drags at the speed of the blur.
+    pub moving: bool,
+}
+
+/// A drag in progress: which window, and where inside it the pointer took
+/// hold, so the window keeps that grip instead of jumping its corner to the
+/// pointer.
+#[derive(Clone, Copy)]
+struct Drag {
+    window: usize,
+    grab: (i32, i32),
+}
+
+/// Moves a window to the top of the stack, everything above it down one place.
+///
+/// The stack is a list and raising is a rotation, which is the whole of the
+/// z-order in this desktop: there is no other way for a window to change place.
+pub fn raise_to_top(order: &mut [usize; WINDOW_COUNT], index: usize) {
+    let Some(position) = order.iter().position(|&w| w == index) else {
+        return;
+    };
+    for i in position..WINDOW_COUNT - 1 {
+        order[i] = order[i + 1];
+    }
+    order[WINDOW_COUNT - 1] = index;
+}
+
+/// What a window says about itself. The two windows differ only here: a title
+/// is content, and content belongs to the window rather than to the glass it
+/// is drawn on.
+pub struct WindowLabel<'a> {
+    pub title: &'a str,
+    pub subtitle: &'a str,
+    pub rows: [(&'a str, &'a str); 4],
+}
 
 pub const PANEL_COUNT: usize = 4;
 pub const RAIL_PANEL: usize = 0;
@@ -379,6 +436,9 @@ impl View {
 #[derive(Clone, Copy, PartialEq, Eq)]
 pub enum Hit {
     Rail(usize),
+    /// A window, by its own index. A window is above the desktop, so it is
+    /// tested before anything that lives on the desktop.
+    Window(usize),
     /// One of the service rows under the cards.
     Row(usize),
     Toggle,
@@ -569,6 +629,14 @@ pub struct Desktop {
     hover: Hit,
     pressed: Hit,
 
+    /// The windows on the desktop, by their own index, and the order they are
+    /// stacked in, bottom first. A window's index is its identity and never
+    /// changes; its place in the stack does, which is what raising is.
+    windows: [WindowState; WINDOW_COUNT],
+    order: [usize; WINDOW_COUNT],
+    focused: usize,
+    drag: Option<Drag>,
+
     /// The rail's selection indicator, in pixels down the rail.
     indicator: Spring,
     /// How much each rail item is hovered, eased.
@@ -636,6 +704,25 @@ impl Desktop {
             view: View::Overview,
             hover: Hit::None,
             pressed: Hit::None,
+            windows: [
+                WindowState {
+                    rect: WINDOW_START[0],
+                    // Built at boot, from the frame the desktop is composited
+                    // into before the windows go on it.
+                    repaint: false,
+                    moving: false,
+                },
+                WindowState {
+                    rect: WINDOW_START[1],
+                    repaint: false,
+                    moving: false,
+                },
+            ],
+            // The first window starts on top and focused, so the desktop comes
+            // up with something to look at rather than two equal panes.
+            order: [1, 0],
+            focused: 0,
+            drag: None,
             indicator: Spring::new(0.0, 0.0),
             hover_amounts: [Animated::new(0.0); 4],
             row_hover: [Animated::new(0.0); 4],
@@ -822,6 +909,15 @@ impl Desktop {
     }
 
     pub fn hit_test(&self, x: i32, y: i32) -> Hit {
+        // The windows are above the desktop, so they are tested first, and
+        // from the top of the stack down: the window on top is the one the
+        // pointer lands on.
+        for position in (0..WINDOW_COUNT).rev() {
+            let index = self.order[position];
+            if self.windows[index].rect.contains_point(x, y) {
+                return Hit::Window(index);
+            }
+        }
         for index in 0..View::ALL.len() {
             if self.rail_item_rect(index).contains_point(x, y) {
                 return Hit::Rail(index);
@@ -947,6 +1043,7 @@ impl Desktop {
                 }
             }
             match self.pressed {
+                Hit::Window(index) => self.take_window(index, damage),
                 Hit::Rail(index) => self.select(index, damage),
                 Hit::Toggle => {
                     self.grid = !self.grid;
@@ -961,6 +1058,8 @@ impl Desktop {
             damage.add(self.hit_bounds(released));
         }
 
+        self.drag_windows(left_down, damage);
+
         if left_down && self.pressed == Hit::Slider {
             let slider = self.settings_slider_rect();
             let value = Slider::value_at(slider, self.pointer.x);
@@ -973,9 +1072,67 @@ impl Desktop {
         self.animate(damage);
     }
 
+    /// Everything a window's presence can change: its rectangle, and the
+    /// shadow it drags with it.
+    fn window_box(&self, index: usize) -> Rect {
+        self.windows[index].rect.inset(-WINDOW_SHADOW_REACH)
+    }
+
+    /// Takes a window: it comes to the front, it takes the focus, and the
+    /// pointer holds it where it was grabbed.
+    fn take_window(&mut self, index: usize, damage: &mut Damage) {
+        let was = self.focused;
+        let rect = self.windows[index].rect;
+        // The window's own box, before and after the raise: the stack order
+        // decides which of two overlapping windows is visible, and the rim's
+        // amount changes with the focus.
+        damage.add(self.window_box(index));
+        if was != index {
+            self.focused = index;
+            self.windows[index].repaint = true;
+            self.windows[was].repaint = true;
+            damage.add(self.window_box(was));
+        }
+        raise_to_top(&mut self.order, index);
+        self.drag = Some(Drag {
+            window: index,
+            grab: (self.pointer.x - rect.x, self.pointer.y - rect.y),
+        });
+    }
+
+    /// The drag, if there is one: the window follows the pointer by the grip
+    /// it was taken with, kept inside the screen so its edges stay reachable.
+    fn drag_windows(&mut self, left_down: bool, damage: &mut Damage) {
+        let Some(drag) = self.drag else {
+            return;
+        };
+        if !left_down {
+            self.drag = None;
+            if self.windows[drag.window].moving {
+                self.windows[drag.window].moving = false;
+                // The glass was left alone while it moved; now it settles onto
+                // the backdrop it has arrived at.
+                self.windows[drag.window].repaint = true;
+            }
+            return;
+        }
+        let rect = self.windows[drag.window].rect;
+        let screen = self.layout.screen;
+        let x = (self.pointer.x - drag.grab.0).clamp(screen.x, screen.right() - rect.w);
+        let y = (self.pointer.y - drag.grab.1).clamp(screen.y, screen.bottom() - rect.h);
+        if x == rect.x && y == rect.y {
+            return;
+        }
+        damage.add(self.window_box(drag.window));
+        self.windows[drag.window].rect = Rect::new(x, y, rect.w, rect.h);
+        self.windows[drag.window].moving = true;
+        damage.add(self.window_box(drag.window));
+    }
+
     fn hit_bounds(&self, hit: Hit) -> Rect {
         match hit {
             Hit::Rail(index) => self.rail_item_rect(index).inset(-space::XS),
+            Hit::Window(index) => self.window_box(index),
             Hit::Row(index) => self.row_rect(index).inset(-space::XS),
             Hit::Toggle => self.settings_toggle_rect().inset(-space::XS),
             Hit::Slider => self.settings_slider_rect().inset(-space::SM),
@@ -2202,6 +2359,42 @@ impl Desktop {
             &self.glass[RIGHT_PANEL],
             &self.glass[BAR_PANEL],
         ]
+    }
+
+    /// Where a window is, right now.
+    pub fn window_rect(&self, index: usize) -> Rect {
+        self.windows[index].rect
+    }
+
+    /// The stack, bottom first: what the compositor paints in this order.
+    pub fn window_order(&self) -> [usize; WINDOW_COUNT] {
+        self.order
+    }
+
+    pub fn window_focused(&self, index: usize) -> bool {
+        self.focused == index
+    }
+
+    /// How far this window's rim stands above its face: the focused window
+    /// carries the full lift, an unfocused one a smaller step of the same
+    /// expression.
+    pub fn window_lift(&self, index: usize) -> f32 {
+        if self.focused == index {
+            RIM_LIFT_FOCUSED
+        } else {
+            RIM_LIFT_UNFOCUSED
+        }
+    }
+
+    /// Whether this window's glass has to be built again: it moved and came to
+    /// rest, or its focus changed, so what it refracts or how bright its edge
+    /// is has moved on.
+    pub fn window_repaint_due(&self, index: usize) -> bool {
+        self.windows[index].repaint
+    }
+
+    pub fn window_repainted(&mut self, index: usize) {
+        self.windows[index].repaint = false;
     }
 
     pub fn now(&self) -> u64 {
