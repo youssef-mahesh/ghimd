@@ -56,6 +56,7 @@ pub fn paint_window(
     elevation: f32,
     whiten: f32,
     light: (f32, f32),
+    band: Option<(&Surface, Color)>,
 ) {
     let clip = surface.bounds();
     let shape = Shape::RoundedRect { rect: card, radius };
@@ -131,6 +132,20 @@ pub fn paint_window(
     // in elevation and size and in nothing else.
     let short_side = card.w.min(card.h).max(1) as f32;
     let gain = (RIM_GAIN_AT_280 * 280.0 / short_side).clamp(0.5, 2.2);
+    // The bevel band, from the sharp backdrop at full resolution with its
+    // margin: the same call, the same width, the same outward displacement and
+    // the same falloff the panels use. A window and a panel are the same object
+    // at different heights, and this was the last thing that made them not.
+    if let Some((backdrop, tint)) = band {
+        glass::refraction::paint(
+            surface,
+            backdrop,
+            &shape,
+            tint,
+            &glass::refraction::Bevel::DEFAULT,
+            clip,
+        );
+    }
     shape.rim(surface, light, gain, clip);
     let inset = layout::PANEL_PADDING;
     // Secondary text is a function of the face, not a constant. A fixed grey
@@ -230,6 +245,16 @@ pub struct Layout {
     pub bar: Rect,
 }
 
+/// The four zones at the design size, with the bleed that makes a surface meet
+/// a screen edge flush. One source: `for_screen` offsets these and the kernel
+/// sizes its buffers from them, so the two cannot drift - they disagreed once
+/// and the panel buffers overran, which is a panic at boot rather than a visual
+/// defect.
+pub const DESIGN_RAIL: Rect = Rect::new(-26, -26, 98, 754);
+pub const DESIGN_MAIN: Rect = Rect::new(88, -26, 876, 754);
+pub const DESIGN_RIGHT: Rect = Rect::new(980, -26, 326, 754);
+pub const DESIGN_BAR: Rect = Rect::new(88, 744, 1218, 82);
+
 impl Layout {
     pub const DESIGN_WIDTH: i32 = 1280;
     pub const DESIGN_HEIGHT: i32 = 800;
@@ -245,38 +270,18 @@ impl Layout {
         // screen cuts off are the ones that would have been rounded and the
         // surface reads as flush rather than as a panel someone cropped. What
         // is left visible is square at the edge and rounded toward the inside.
-        let bleed = WINDOW_CORNER;
-        let left = offset_x;
-        let top = offset_y;
-        let right_edge = offset_x + design_width;
-        let column_height = design_height - layout::BAR_HEIGHT - layout::GUTTER;
-
-        let rail = Rect::new(
-            left - bleed,
-            top - bleed,
-            layout::RAIL_WIDTH + bleed,
-            column_height + bleed,
-        );
-        // The bar starts to the right of the rail: two surfaces that meet get a
-        // gutter and no overlap. Only the screen's own edges are flush.
-        let bar = Rect::new(
-            rail.right() + layout::GUTTER,
-            offset_y + design_height - layout::BAR_HEIGHT,
-            right_edge - (rail.right() + layout::GUTTER) + bleed,
-            layout::BAR_HEIGHT + bleed,
-        );
-        let right = Rect::new(
-            right_edge - layout::RIGHT_WIDTH,
-            top - bleed,
-            layout::RIGHT_WIDTH + bleed,
-            column_height + bleed,
-        );
-        let main = Rect::new(
-            rail.right() + layout::GUTTER,
-            top - bleed,
-            right.x - layout::GUTTER - (rail.right() + layout::GUTTER),
-            column_height + bleed,
-        );
+        let place = |design: Rect| {
+            Rect::new(
+                offset_x + design.x,
+                offset_y + design.y,
+                design.w,
+                design.h,
+            )
+        };
+        let rail = place(DESIGN_RAIL);
+        let main = place(DESIGN_MAIN);
+        let right = place(DESIGN_RIGHT);
+        let bar = place(DESIGN_BAR);
 
         Self {
             screen: Rect::new(offset_x, offset_y, design_width, design_height),
