@@ -342,6 +342,23 @@ pub fn moved_strips(before: Rect, after: Rect) -> [Rect; 4] {
     ]
 }
 
+/// The slot every window occupies after one of them was raised from `old` to
+/// `now`: everything that stood between the two comes down one place, and the
+/// one that was raised takes the top.
+///
+/// The slots are the caller's map from a window's own index to its place in the
+/// compositor's stack. A stale map is not cosmetic: two windows claiming one
+/// slot means one of them is painted at the other's rectangle, in the other's
+/// canvas, and a canvas is the size of the window it was built for.
+pub fn follow_raise(slots: &mut [usize], index: usize, old: usize, now: usize) {
+    for (other, slot) in slots.iter_mut().enumerate() {
+        if other != index && *slot > old && *slot <= now {
+            *slot -= 1;
+        }
+    }
+    slots[index] = now;
+}
+
 /// Moves a window to the top of the stack, everything above it down one place.
 ///
 /// The stack is a list and raising is a rotation, which is the whole of the
