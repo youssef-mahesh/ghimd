@@ -15,7 +15,7 @@
 //! thing that is always on top of everything.
 
 use glass::backdrop::Backdrop;
-use gfx::blend::Color;
+use gfx::blend::{Blend, Color};
 use glass::glass::{Glass, Shadow};
 use gfx::shape::{self, Shape};
 use abi::surface::{Rect, Surface};
@@ -331,6 +331,21 @@ impl Compositor {
             screen.copy_rect(area, &window.canvas, source);
             return;
         }
+        // A blit may crop a rectangle. A rounded shape is not a rectangle, and
+        // cropping it produces a straight edge wherever the shape curves: the
+        // corner pixels of the canvas - its own antialiased fill, and anything
+        // drawn on top of it - were cut off and never reached the screen, so
+        // every rounded surface in the system had corners made of row ends.
+        //
+        // So the straight part of the row is still a copy, and the corners are
+        // composited by the shape's own coverage. It is a bounded set of
+        // pixels - radius squared per corner, about 2,700 for a window at 26 -
+        // it happens only on damage, and the canvas stays opaque, which is what
+        // keeps the interior path a plain row copy.
+        let silhouette = Shape::RoundedRect {
+            rect: window.rect,
+            radius: window.radius,
+        };
         for row in 0..area.h {
             let local_y = area.y + row - window.rect.y;
             let inset = corner_inset(local_y, window.rect.h, window.radius);
@@ -340,17 +355,38 @@ impl Compositor {
             // does not start at the window's edge gets a notch cut out of it.
             let left = area.x.max(window.rect.x + inset);
             let right = area.right().min(window.rect.right() - inset);
-            if right <= left {
+            if right > left {
+                let span = Rect::new(left, area.y + row, right - left, 1);
+                let source = Rect::new(
+                    span.x - window.origin.0,
+                    span.y - window.origin.1,
+                    span.w,
+                    1,
+                );
+                screen.copy_rect(span, &window.canvas, source);
+            }
+            if inset == 0 {
                 continue;
             }
-            let span = Rect::new(left, area.y + row, right - left, 1);
-            let source = Rect::new(
-                span.x - window.origin.0,
-                span.y - window.origin.1,
-                span.w,
-                1,
-            );
-            screen.copy_rect(span, &window.canvas, source);
+            // The two corner blocks of this row, blended by coverage.
+            let y = area.y + row;
+            for corner in [window.rect.x, window.rect.right() - inset] {
+                let from = corner.max(area.x);
+                let to = (corner + inset).min(area.right());
+                for column in from..to {
+                    let coverage = silhouette.coverage(column, y);
+                    if coverage == 0 {
+                        continue;
+                    }
+                    let below = screen.read(column, y);
+                    let above = window
+                        .canvas
+                        .read(column - window.origin.0, y - window.origin.1);
+                    let alpha = (coverage * 255 / shape::SAMPLES) as u32;
+                    let alpha = above.a as u32 * alpha / 255;
+                    screen.write(column, y, above.with_alpha(alpha as u8).over(below));
+                }
+            }
         }
     }
 
