@@ -837,12 +837,40 @@ pub const BASE: Color = Color::rgb(0x3a, 0x2c, 0x24);
 /// it the surface brightens, below it darkens, and the hue does not move.
 pub const REFERENCE_LUMA: f32 = 45.0;
 
-/// How far the backdrop may move the face, either way. A clamp, not a curve:
-/// outside this range the surface stops responding, which is what stops a
-/// bright backdrop blowing the material out to white and a black one taking it
-/// to zero.
+/// What the face's response used to be: a multiply clamped to this range. Kept
+/// because the comparison in `FACE_BLACK` is against these numbers.
 pub const GAIN_MIN: f32 = 0.50;
 pub const GAIN_MAX: f32 = 1.35;
+
+/// The reference law's shape, taken relative to the luminance our base was
+/// tuned against.
+///
+/// The survey's law is a display-referred remap written for a bright
+/// photographic wallpaper: it sets the face's luminance into
+/// `[faceBlack, faceWhite]`. Applied as absolute luminances to a dark scene and
+/// a warm base it imports their scene along with their curve - the rail went 36
+/// to 72 and the panel top 29 to 56, and the five surfaces collapsed into one
+/// warm haze. What transfers is the shape: how fast the face brightens as the
+/// backdrop brightens, and where it saturates. So the curve is evaluated twice,
+/// at the backdrop and at `REFERENCE_LUMA`, and the face takes the ratio. At the
+/// reference luminance the gain is exactly 1.0 by construction, so the base
+/// keeps the tone it was tuned to and only its response to the scene is new.
+///
+/// Over this scene, whose backdrop runs from sRGB 10 to 90, that is a gain of
+/// 0.58 to 1.41 against the old clamp's 0.50 to 1.35: a little wider at both
+/// ends and centred on the base instead of on an arbitrary midpoint.
+pub const FACE_BLACK: f32 = 0.125;
+pub const FACE_WHITE: f32 = 1.125;
+/// The ceiling, as a fraction of the range, for a surface this large. The
+/// reference pulls it down for large surfaces and lets a small control keep
+/// more: `max(0.35, 0.6 * (1 - large))`.
+pub const FACE_MAX_LUMA_LARGE: f32 = 0.35;
+
+/// The reference law at one backdrop level, 0 to 1.
+fn face_target(level: f32) -> f32 {
+    let taper = 1.0 + (FACE_MAX_LUMA_LARGE - 1.0) * level;
+    FACE_BLACK + (FACE_WHITE - FACE_BLACK) * level * taper
+}
 
 /// The face: what a surface does to the light that comes through it.
 ///
@@ -862,7 +890,9 @@ impl Face {
         let luma = 0.2126 * sample.r as f32
             + 0.7152 * sample.g as f32
             + 0.0722 * sample.b as f32;
-        let gain = (luma / REFERENCE_LUMA).clamp(GAIN_MIN, GAIN_MAX);
+        let level = (luma / 255.0).clamp(0.0, 1.0);
+        let reference = face_target((REFERENCE_LUMA / 255.0).clamp(0.0, 1.0));
+        let gain = face_target(level) / reference;
         let channel = |v: u8| (v as f32 * gain).min(255.0) as u8;
         Color::rgba(
             channel(self.base.r),
