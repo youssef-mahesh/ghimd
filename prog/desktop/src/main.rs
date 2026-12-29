@@ -64,6 +64,40 @@ pub extern "C" fn _start() -> ! {
             sum += (*byte as u64) ^ (index as u64 & 0xff);
         }
     }
+    // The surface: written at its first byte, its last byte, and its middle,
+    // to show the region is there and that the size is what it says.
+    const SURFACE: usize = 0x0000_0000_5800_0000;
+    const SURFACE_BYTES: usize = 1280 * 800 * 4;
+    let mut surface_sum = 0u64;
+    for at in [0usize, SURFACE_BYTES / 2, SURFACE_BYTES - 4] {
+        // SAFETY: inside the region the loader mapped for this program.
+        let word = (SURFACE + at) as *mut u32;
+        unsafe { core::ptr::write_volatile(word, 0x11223344) };
+        surface_sum += unsafe { core::ptr::read_volatile(word) } as u64;
+    }
+    // The desktop's own backdrop, drawn by the desktop's own code, into a
+    // surface this program was granted. The format is the order the fast path
+    // is written for; get it wrong and every pixel takes the generic route.
+    let format = abi::surface::PixelFormat {
+        red: abi::surface::Channel::new(0, 8),
+        green: abi::surface::Channel::new(8, 8),
+        blue: abi::surface::Channel::new(16, 8),
+        bytes_per_pixel: 4,
+    };
+    let canvas = unsafe { abi::Surface::new(SURFACE as *mut u8, 1280, 800, 1280 * 4, format) };
+    debug_write(b"desktop: painting the backdrop\n");
+    glass::backdrop::paint_scene(&canvas, abi::Rect::new(0, 0, 1280, 800));
+    debug_write(b"desktop: painted\n");
+    let mut lit = 0u64;
+    let mut checksum = 0u64;
+    // SAFETY: the surface is this program's own memory, 1280 x 800 words.
+    let words = unsafe { core::slice::from_raw_parts(SURFACE as *const u32, 1280 * 800) };
+    for (index, word) in words.iter().enumerate() {
+        checksum = checksum.wrapping_add((*word as u64) ^ (index as u64 & 0xffff));
+        if *word != 0 {
+            lit += 1;
+        }
+    }
     let mut line = gfx::fmt::Buf::new();
     line.push_str("desktop: ")
         .push_u64(windows as u64)
@@ -71,6 +105,12 @@ pub extern "C" fn _start() -> ! {
         .push_u64(rim as u64)
         .push_str(", top ")
         .push_u64(order[0] as u64)
+        .push_str(", backdrop ")
+        .push_u64(lit)
+        .push_str(" px, checksum ")
+        .push_u64(checksum & 0xffff_ffff)
+        .push_str(", surface sum ")
+        .push_u64(surface_sum)
         .push_str(", arena sum ")
         .push_u64(sum)
         .push_str("\n");
