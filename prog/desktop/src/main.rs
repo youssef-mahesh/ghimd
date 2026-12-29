@@ -449,6 +449,7 @@ pub extern "C" fn _start() -> ! {
     // The desktop's own buffers, built by the same code the kernel uses, from
     // the memory this program was granted rather than from the kernel's heap.
     let arena = Bump::new(arena_base + 8, ARENA_BYTES - 8);
+    let mut touch_ticks = 0u64;
     // First touch, measured. The arena is mapped, but nothing in it has been
     // written: the first write to each page takes a fault, and on this machine
     // a fault is not cheap. The machine page publishes interrupt counters and
@@ -468,7 +469,8 @@ pub extern "C" fn _start() -> ! {
             touched += 1;
             at += 4096;
         }
-        let touch_ms = (rdtsc().wrapping_sub(touch_start) as f64 / per_millisecond as f64) as f32;
+        touch_ticks = rdtsc().wrapping_sub(touch_start);
+        let touch_ms = (touch_ticks as f64 / per_millisecond as f64) as f32;
         let mut line = Line::new();
         line.push_str("program: arena first touch, ")
             .push_u64(touched)
@@ -477,6 +479,7 @@ pub extern "C" fn _start() -> ! {
             .push_str(" ms. The machine page publishes no page-fault count, so this is what the faults cost, not how many there were.\n");
         line.write();
     }
+    let buffers_started = rdtsc();
     let buffers = match scene::buffers(&arena) {
         Ok(buffers) => buffers,
         Err(error) => {
@@ -486,6 +489,7 @@ pub extern "C" fn _start() -> ! {
             exit()
         }
     };
+    let buffers_ms = rdtsc().wrapping_sub(buffers_started);
     debug_write(b"desktop: buffers built\n");
     crumb(2);
     let layout = desktop::Layout::for_screen(1280, 800);
@@ -498,6 +502,7 @@ pub extern "C" fn _start() -> ! {
         right_panel,
         bar,
     } = buffers;
+    let glass_started = rdtsc();
     let glass = [
         {
             let mut glass = scene::make_glass(
@@ -524,6 +529,7 @@ pub extern "C" fn _start() -> ! {
             format,
         ),
     ];
+    let glass_ms = rdtsc().wrapping_sub(glass_started);
     crumb(3);
     {
         let mut line = gfx::fmt::Buf::new();
@@ -580,14 +586,18 @@ pub extern "C" fn _start() -> ! {
             .push_str("\n");
         debug_write(line.as_str().as_bytes());
     }
+    let desktop_started = rdtsc();
     let mut desktop = desktop::Desktop::new(layout, glass, 0);
+    let desktop_ms = rdtsc().wrapping_sub(desktop_started);
     let backplate = unsafe {
         abi::Surface::from_buffer(backplate.as_mut_ptr(), scene::SCREEN_WIDTH, scene::SCREEN_HEIGHT, format)
     };
     crumb(4);
     let mut compositor = desktop::compositor::Compositor::new(backplate, screen.view());
     crumb(5);
+    let background_started = rdtsc();
     compositor.build_background(&screen, &desktop.scene());
+    let background_ms = rdtsc().wrapping_sub(background_started);
     crumb(6);
     for index in 0..4 {
         crumb(10 + index as u64);
@@ -617,10 +627,12 @@ pub extern "C" fn _start() -> ! {
             .push_str("\n");
         debug_write(line.as_str().as_bytes());
     }
+    let shadows_started = rdtsc();
     {
         let layers = desktop.layers();
         compositor.paint_shadows(&layers);
     }
+    let shadows_ms = rdtsc().wrapping_sub(shadows_started);
     crumb(41);
     debug_write(b"desktop: painting the screen\n");
     // The desktop goes to the screen the way the kernel puts it there: each
@@ -628,17 +640,20 @@ pub extern "C" fn _start() -> ! {
     // composite - with no window attached the desktop's canvas is the
     // backplate, and painting the panels into it would destroy the scene
     // underneath them.
+    let blit_started = rdtsc();
     {
         let bounds = screen.bounds();
         for layer in desktop.layers() {
             layer.blit(&screen, bounds);
         }
     }
+    let blit_ms = rdtsc().wrapping_sub(blit_started);
     crumb(42);
     debug_write(b"desktop: the screen was painted\n");
     // The windows, bottom of the stack first, each built from the frame the
     // desktop has just been blitted into: a window is not in its own backdrop,
     // which is the whole of what a window's glass needs.
+    let windows_started = rdtsc();
     let mut slots: [usize; 2] = [0; 2];
     {
         let order = desktop.window_order();
@@ -663,11 +678,13 @@ pub extern "C" fn _start() -> ! {
             }
         }
     }
+    let windows_ms = rdtsc().wrapping_sub(windows_started);
     crumb(43);
     debug_write(b"program: the windows are built\n");
     // One frame, composed where it is scanned out: the desktop, its panels,
     // their shadows, and the two windows on top of them. This is the call the
     // kernel makes every frame; the program makes it once.
+    let present_started = rdtsc();
     {
         let mut damage = desktop::compositor::Damage::new();
         for index in 0..2 {
@@ -689,6 +706,7 @@ pub extern "C" fn _start() -> ! {
             },
         );
     }
+    let present_ms = rdtsc().wrapping_sub(present_started);
     crumb(44);
     debug_write(b"program: the frame is up\n");
     // The four stages of the panel build, from the four panels, and the sum
@@ -736,6 +754,34 @@ pub extern "C" fn _start() -> ! {
             .push_str(" ms; of ")
             .push_fixed2(to_ms(here))
             .push_str(" ms in this program to here; the rest is the arena touch, the interior fill, the rim, the shadow paint, the window builds, the blit and the screen readback.\n");
+        line.write();
+    }
+    // Everything else the program does to get to the frame, named: the four
+    // stages above are 404 ms of it, and a breakdown that stops there explains
+    // a seventh of the time.
+    {
+        let per_millisecond = machine.read(abi::machine::TICKS_PER_MILLISECOND).max(1);
+        let to_ms = |ticks: u64| (ticks as f64 / per_millisecond as f64) as f32;
+        let mut line = Line::new();
+        line.push_str("program: the rest, measured the same way: arena touch ")
+            .push_fixed2(to_ms(touch_ticks))
+            .push_str(" ms, buffers ")
+            .push_fixed2(to_ms(buffers_ms))
+            .push_str(" ms, make_glass ")
+            .push_fixed2(to_ms(glass_ms))
+            .push_str(" ms, Desktop::new ")
+            .push_fixed2(to_ms(desktop_ms))
+            .push_str(" ms, background ")
+            .push_fixed2(to_ms(background_ms))
+            .push_str(" ms, shadow paint ")
+            .push_fixed2(to_ms(shadows_ms))
+            .push_str(" ms, blit ")
+            .push_fixed2(to_ms(blit_ms))
+            .push_str(" ms, window builds ")
+            .push_fixed2(to_ms(windows_ms))
+            .push_str(" ms, present ")
+            .push_fixed2(to_ms(present_ms))
+            .push_str(" ms.\n");
         line.write();
     }
     // The number this project is measured by: power-on to a frame on the
