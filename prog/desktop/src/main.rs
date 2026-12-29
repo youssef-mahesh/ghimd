@@ -201,6 +201,10 @@ fn rdtsc() -> u64 {
 
 #[no_mangle]
 pub extern "C" fn _start() -> ! {
+    // The tick this program began at: the first frame's distance from power-on
+    // is the machine's boot time plus this program's own time to a frame, and
+    // both halves are measured rather than assumed.
+    let program_start = rdtsc();
     // Named so that a link failure is a link failure and not a mystery: if the
     // desktop's own code is not in the image, this does not compile. These are
     // the desktop's own pieces - its window count, its rim geometry, its
@@ -493,6 +497,24 @@ pub extern "C" fn _start() -> ! {
     }
     crumb(44);
     debug_write(b"program: the frame is up\n");
+    // The number this project is measured by: power-on to a frame on the
+    // screen. The frame is this program's, so the measurement is too - the
+    // kernel hands over the tick the machine started at and the program
+    // subtracts its own reading from it.
+    {
+        let per_millisecond = machine.read(abi::machine::TICKS_PER_MILLISECOND).max(1);
+        let boot = machine.read(abi::machine::BOOT_MILLIS);
+        let here = rdtsc().wrapping_sub(program_start) / per_millisecond;
+        let mut line = gfx::fmt::Buf::new();
+        line.push_str("program: first frame ")
+            .push_u64(boot.saturating_add(here))
+            .push_str(" ms after power-on (")
+            .push_u64(boot)
+            .push_str(" ms to load this program, ")
+            .push_u64(here)
+            .push_str(" ms in it)\n");
+        debug_write(line.as_str().as_bytes());
+    }
     // The three rectangles the row band depends on, printed once so a frame can
     // be checked against arithmetic instead of against an impression. The band
     // is row_band(), which is the row's hit rectangle; it must sit inside the
