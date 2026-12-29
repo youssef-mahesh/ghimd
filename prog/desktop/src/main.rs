@@ -169,10 +169,32 @@ impl abi::service::ClockService for PageClock {
 /// desktop gets is where the pointer is, which is what a cursor needs.
 struct PageInput {
     page: Page,
+    /// How many key events this program has read. The kernel's count only goes
+    /// up, so this is the reader's position in the same stream.
+    seen: u64,
 }
 
 impl abi::service::InputService for PageInput {
-    fn poll(&mut self, _events: &mut abi::service::Events) {}
+    /// The keys, from the ring in the machine page.
+    ///
+    /// The page is read-only here, so there is no tail to write: this keeps
+    /// how far it has read in its own memory and reads forward from there.
+    /// The kernel raises the count after the event is in its slot, so a count
+    /// that has moved means the events before it are readable.
+    fn poll(&mut self, events: &mut abi::service::Events) {
+        let head = self.page.read(abi::machine::KEY_COUNT);
+        if head < self.seen {
+            // A count that went backwards is a page that was refilled, not a
+            // reader that is ahead: start again from the count.
+            self.seen = head;
+        }
+        while self.seen < head {
+            let slot =
+                abi::machine::KEY_RING + (self.seen as usize % abi::machine::KEY_RING_SLOTS);
+            events.push(abi::machine::decode_key(self.page.read(slot)));
+            self.seen += 1;
+        }
+    }
 
     fn pointer(&self) -> abi::service::Pointer {
         abi::service::Pointer {
@@ -1056,7 +1078,11 @@ pub extern "C" fn _start() -> ! {
     // run: a program that spun here would keep the machine's work from
     // happening.
     let clock = PageClock { page: machine };
-    let mut input = PageInput { page: machine };
+    let mut input = PageInput {
+        page: machine,
+        // Whatever was queued before this program started is not for it.
+        seen: machine.read(abi::machine::KEY_COUNT),
+    };
     let storage = abi::service::mock::Mock::new();
     let display = abi::service::mock::Mock::new();
     let mut power = abi::service::mock::Mock::new();
