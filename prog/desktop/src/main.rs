@@ -14,6 +14,8 @@
 
 use core::arch::asm;
 
+use abi::service::{ClockService, InputService};
+
 /// DEBUG_WRITE, number 60: pointer in rdi, length in rsi.
 fn debug_write(text: &[u8]) {
     unsafe {
@@ -101,6 +103,102 @@ fn hex(value: u64) {
     debug_write(&out);
 }
 
+/// The machine page, read the only way a page that changes underneath you can
+/// be read: a volatile load per slot.
+///
+/// A `&[u64]` over this memory would be a promise that nobody else writes it.
+/// The kernel writes it from the timer interrupt, through its own mapping, and
+/// a shared reference to memory that changes asynchronously is exactly the
+/// assumption the optimizer is entitled to make and then act on - it may read
+/// a slot once and keep it in a register for the length of a loop. What that
+/// looks like when it goes wrong is a panic in a place that moves when
+/// unrelated code moves, which is what this program was doing.
+#[derive(Clone, Copy)]
+struct Page {
+    at: *const u64,
+}
+
+impl Page {
+    fn at(address: usize) -> Self {
+        Page {
+            at: address as *const u64,
+        }
+    }
+
+    fn read(&self, slot: usize) -> u64 {
+        // SAFETY: the loader mapped the page read-only at this address before
+        // it entered this image, and a volatile load is how a value another
+        // agent writes is read.
+        unsafe { core::ptr::read_volatile(self.at.add(slot)) }
+    }
+}
+
+/// The clock the desktop asks for the time: the machine page's uptime, and the
+/// time of day the kernel reads out of the CMOS.
+struct PageClock {
+    page: Page,
+}
+
+impl abi::service::ClockService for PageClock {
+    fn millis(&self) -> u64 {
+        self.page.read(abi::machine::UPTIME_MILLIS)
+    }
+
+    fn wall(&self) -> Option<abi::service::WallClock> {
+        let packed = self.page.read(abi::machine::WALL);
+        if packed == 0 {
+            return None;
+        }
+        Some(abi::service::WallClock {
+            hours: ((packed >> 16) & 0xff) as u8,
+            minutes: ((packed >> 8) & 0xff) as u8,
+            seconds: (packed & 0xff) as u8,
+            label: "UTC",
+        })
+    }
+
+    fn source(&self) -> &'static str {
+        "TSC + CMOS RTC, through the machine page"
+    }
+}
+
+/// The pointer, from the machine page. There is no event queue yet: what the
+/// desktop gets is where the pointer is, which is what a cursor needs.
+struct PageInput {
+    page: Page,
+}
+
+impl abi::service::InputService for PageInput {
+    fn poll(&mut self, _events: &mut abi::service::Events) {}
+
+    fn pointer(&self) -> abi::service::Pointer {
+        abi::service::Pointer {
+            x: self.page.read(abi::machine::POINTER_X) as i32,
+            y: self.page.read(abi::machine::POINTER_Y) as i32,
+            buttons: self.page.read(abi::machine::POINTER_BUTTONS) as u8,
+        }
+    }
+
+    fn modifiers(&self) -> abi::service::Modifiers {
+        abi::service::Modifiers::NONE
+    }
+
+    fn describe(&self) -> &'static str {
+        "PS/2 mouse, through the machine page"
+    }
+}
+
+/// The time stamp counter, which a program may read: how long a frame took.
+fn rdtsc() -> u64 {
+    let low: u32;
+    let high: u32;
+    // SAFETY: reading the counter has no side effects and needs no privilege.
+    unsafe {
+        asm!("rdtsc", out("eax") low, out("edx") high, options(nomem, nostack, preserves_flags));
+    }
+    ((high as u64) << 32) | low as u64
+}
+
 #[no_mangle]
 pub extern "C" fn _start() -> ! {
     // Named so that a link failure is a link failure and not a mystery: if the
@@ -117,11 +215,8 @@ pub extern "C" fn _start() -> ! {
     // publishes the address in the counters page. Spelled as a constant here
     // it was folded into every use, and the fourth panel's buffers came back
     // with a null pointer - see docs/desktop-port.md.
-    const COUNTERS_PAGE: usize = 0x0000_0000_7000_0000;
-    // SAFETY: the loader mapped sixteen counters there, read-only.
-    let machine_counters =
-        unsafe { core::slice::from_raw_parts(COUNTERS_PAGE as *const u64, 16) };
-    let arena_base = machine_counters[15] as usize;
+    let machine = Page::at(0x0000_0000_7000_0000);
+    let arena_base = machine.read(abi::machine::ARENA) as usize;
     const ARENA_BYTES: usize = 8192 * 4096;
     let mut bump = 0usize;
     let mut sum = 0u64;
@@ -162,12 +257,8 @@ pub extern "C" fn _start() -> ! {
     // counters page carries the display's width, height, stride and its three
     // channels, and this machine's order is red at sixteen, blue at nothing.
     // Assuming the other way round draws every red as blue.
-    const COUNTERS: usize = 0x0000_0000_7000_0000;
-    // SAFETY: the loader mapped fifteen counters there, read-only, before it
-    // entered this image.
-    let counters = unsafe { core::slice::from_raw_parts(COUNTERS as *const u64, 16) };
     let channel = |slot: usize| {
-        let packed = counters[slot];
+        let packed = machine.read(slot);
         abi::surface::Channel {
             shift: (packed & 0xff) as u8,
             max: ((packed >> 8) & 0xffff_ffff) as u32,
@@ -177,7 +268,7 @@ pub extern "C" fn _start() -> ! {
         red: channel(11),
         green: channel(12),
         blue: channel(13),
-        bytes_per_pixel: counters[14] as usize,
+        bytes_per_pixel: machine.read(abi::machine::BYTES_PER_PIXEL) as usize,
     };
     let canvas = unsafe { abi::Surface::new(SURFACE as *mut u8, 1280, 800, 1280 * 4, format) };
     // The screen itself, mapped as device memory by the loader: the same
@@ -422,36 +513,131 @@ pub extern "C" fn _start() -> ! {
         .push_u64(arena.used() as u64)
         .push_str("\n");
     debug_write(line.as_str().as_bytes());
-    // The frame loop is the program's now. Nothing has changed since the frame
-    // that is up - there is no input and no clock in here yet - so each turn
-    // gives the machine back rather than spinning on it: YIELD hands the rest
-    // of this thread's turn to the scheduler, the kernel's own threads run,
-    // and this one is picked again. Every so often it says so, with the
-    // machine's interrupt count read out of the counters page, which is the
-    // proof that the kernel is still alive while the desktop owns the screen.
-    let mut turns = 0u64;
+    // The frame loop is the program's. Every turn it asks the machine what has
+    // changed - the clock, the counters and the pointer, all read out of the
+    // page the kernel keeps current - lets the desktop decide what that
+    // damages, composes those regions and puts them on the screen. Then it
+    // gives the rest of its turn back with YIELD, so the kernel's own threads
+    // run: a program that spun here would keep the machine's work from
+    // happening.
+    let clock = PageClock { page: machine };
+    let mut input = PageInput { page: machine };
+    let storage = abi::service::mock::Mock::new();
+    let display = abi::service::mock::Mock::new();
+    let mut power = abi::service::mock::Mock::new();
+    let mut damage = desktop::compositor::Damage::new();
+    let mut frames = 0u64;
+    // The numbers the right panel prints are the frame loop's own: it measures
+    // what it costs, how much it damaged and how often it runs, and takes the
+    // machine's counters from the page.
+    let per_millisecond = machine.read(abi::machine::TICKS_PER_MILLISECOND).max(1);
+    let boot_millis = machine.read(abi::machine::BOOT_MILLIS);
+    if boot_millis > 0 {
+        desktop.stats.boot_ms = Some(boot_millis);
+    }
+    let mut last = rdtsc();
+    let mut last_millis = clock.millis();
     loop {
-        turns += 1;
-        if turns % 200_000 == 0 {
+        crumb(50);
+        // The numbers first: the panel prints what the desktop holds, and the
+        // desktop only repaints a panel when a line of it changed. Setting the
+        // figures after the paint is how every one of them stayed at zero.
+        let now = rdtsc();
+        let now_millis = clock.millis();
+        let frame_millis = (now.wrapping_sub(last) as f64 / per_millisecond as f64) as f32;
+        desktop.stats.frame_ms = frame_millis;
+        desktop.stats.interval_ms = now_millis.wrapping_sub(last_millis) as f32;
+        desktop.stats.frames = frames;
+        desktop.stats.ticks = machine.read(abi::machine::TIMER_LINE);
+        desktop.stats.interrupts = machine.read(abi::machine::INTERRUPTS);
+        desktop.stats.memory_free = machine.read(abi::machine::MEMORY_FREE);
+        desktop.stats.memory_used = machine.read(abi::machine::MEMORY_USED);
+        desktop.stats.memory_reserved = machine.read(abi::machine::MEMORY_RESERVED);
+        desktop.stats.push(frame_millis);
+        last = now;
+        last_millis = now_millis;
+        desktop.update(
+            &mut input,
+            &clock,
+            &storage,
+            &display,
+            &mut power,
+            &mut damage,
+        );
+        crumb(51);
+        let pointer = input.pointer();
+        let previous = compositor.cursor();
+        let cursor = desktop::compositor::Cursor {
+            x: pointer.x,
+            y: pointer.y,
+            visible: true,
+        };
+        if previous.x != cursor.x || previous.y != cursor.y {
+            damage.add(previous.bounds().inset(-2));
+            damage.add_overlay(cursor.bounds().inset(-2));
+        }
+        compositor.set_cursor(cursor);
+        crumb(52);
+        desktop.stats.damaged = damage.count();
+        desktop.stats.damage_area = damage.area();
+        {
+            let layers = desktop.layers();
+            compositor.present(
+                &screen,
+                &mut damage,
+                &layers,
+                &mut |surface, region| {
+                    desktop.paint(surface, region);
+                },
+                &mut |surface, region| {
+                    desktop.paint_overlay(surface, region);
+                },
+            );
+        }
+        crumb(53);
+        frames += 1;
+        if frames % 10_000 == 0 {
             let mut line = gfx::fmt::Buf::new();
-            line.push_str("program: frame loop alive, turns ")
-                .push_u64(turns)
-                .push_str(", interrupts ")
-                .push_u64(machine_counters[0])
+            line.push_str("program: frames ")
+                .push_u64(frames)
+                .push_str(", uptime ")
+                .push_u64(clock.millis())
+                .push_str(" ms, frame ")
+                .push_fixed2(frame_millis)
+                .push_str(" ms, interrupts ")
+                .push_u64(machine.read(abi::machine::INTERRUPTS))
+                .push_str(", pointer ")
+                .push_u64(pointer.x as u64)
+                .push_str(",")
+                .push_u64(pointer.y as u64)
                 .push_str("\n");
             debug_write(line.as_str().as_bytes());
         }
-        // SAFETY: YIELD is number 1, the call a thread with no handles makes to
-        // give up its turn; it clobbers rcx and r11 as every syscall does.
-        unsafe {
-            asm!("syscall", in("rax") 1u64, out("rcx") _, out("r11") _);
+        // Pace the frame and give the machine back between frames: a desktop
+        // that redraws as fast as the processor allows burns a laptop for
+        // nothing. Sixteen milliseconds is the interval the kernel's own loop
+        // held, and each turn here is a YIELD, so the kernel's threads run
+        // while this waits rather than being starved by it.
+        while clock.millis().wrapping_sub(now_millis) < 16 {
+            // SAFETY: YIELD is number 1, the call a thread with no handles
+            // makes to give up its turn; it clobbers rcx and r11.
+            unsafe {
+                asm!("syscall", in("rax") 1u64, out("rcx") _, out("r11") _);
+            }
         }
     }
 }
 
 #[panic_handler]
 fn panicked(_: &core::panic::PanicInfo) -> ! {
-    debug_write(b"desktop: panicked\n");
+    // Which step, not just that: the breadcrumb is the only thing that survives
+    // a panic in a program with no debugger.
+    let step = unsafe { core::ptr::read_volatile(BREADCRUMB as *const u64) };
+    let mut line = gfx::fmt::Buf::new();
+    line.push_str("desktop: panicked at crumb ")
+        .push_u64(step)
+        .push_str("\n");
+    debug_write(line.as_str().as_bytes());
     unsafe {
         asm!("syscall", in("rax") 0u64, in("rdi") 1u64, out("rcx") _, out("r11") _);
         asm!("ud2", options(noreturn));
