@@ -474,6 +474,8 @@ fn desktop() {
         .find_map(|a| a.strip_prefix("--material=").map(str::to_owned))
         .unwrap_or_else(|| "current".to_string());
     match material.as_str() {
+        "mid3" => glass::set_material(glass::Material::Mid3),
+        "mid4" => glass::set_material(glass::Material::Mid4),
         "tight" => glass::set_material(glass::Material::Tight),
         _ => glass::set_material(glass::Material::Current),
     }

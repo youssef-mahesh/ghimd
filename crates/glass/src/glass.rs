@@ -44,6 +44,10 @@ const fn binomial_kernel(order: usize) -> [i64; 33] {
 
 const KERNEL: [i64; 33] = binomial_kernel(gt::BLUR_ORDER);
 const TAPS: usize = gt::BLUR_ORDER + 1;
+/// The two middles' kernels: row 2 and row 4 of Pascal's triangle, which at a
+/// downsample of four are Gaussians of sigma 2.83 and 4.00 screen pixels.
+const KERNEL_MID3: [i64; 33] = binomial_kernel(2);
+const KERNEL_MID4: [i64; 33] = binomial_kernel(4);
 /// The frost cloud: a second, wider blur of the already-blurred backdrop,
 /// blended over it at half strength with a directional rule rather than with
 /// alpha.
@@ -104,6 +108,13 @@ const SHADOW_TAPS: usize = SHADOW_KERNEL.len();
 #[derive(Clone, Copy, PartialEq, Eq)]
 pub enum Material {
     Current,
+    /// The two middles: the same material with a narrower Gaussian and no
+    /// cloud, picked so they bracket the zone where letterforms die and line
+    /// structure survives. Order 2 is a Gaussian of sigma 2.83 px at the
+    /// screen (2.83^2 + the 4x4 box's 1.12^2 = 3.04); order 4 is 4.0 px
+    /// (4.15 with the box).
+    Mid3,
+    Mid4,
     Tight,
 }
 
@@ -111,7 +122,9 @@ static MATERIAL: AtomicU8 = AtomicU8::new(Material::Current as u8);
 
 pub fn material() -> Material {
     match MATERIAL.load(Ordering::Relaxed) {
-        1 => Material::Tight,
+        1 => Material::Mid3,
+        2 => Material::Mid4,
+        3 => Material::Tight,
         _ => Material::Current,
     }
 }
@@ -121,10 +134,24 @@ pub fn set_material(material: Material) {
 }
 
 impl Material {
-    /// Whether the Gaussian and the frost cloud run. `Tight` keeps only the
-    /// downsample's own 4x4 box, which is a Gaussian of sigma 1.12 screen
-    /// pixels and therefore the closest a 1x framebuffer gets to 0.69.
-    pub fn frost(self) -> bool {
+    /// The Gaussian the face runs at the downsampled scale, as taps and
+    /// kernel. `Tight` runs none at all, which leaves the downsample's own 4x4
+    /// box: a Gaussian of sigma 1.12 screen pixels and therefore the closest a
+    /// 1x framebuffer gets to the 0.69 the capture measured.
+    pub fn blur(self) -> Option<(usize, &'static [i64; 33])> {
+        match self {
+            Material::Current => Some((TAPS, &KERNEL)),
+            Material::Mid3 => Some((3, &KERNEL_MID3)),
+            Material::Mid4 => Some((5, &KERNEL_MID4)),
+            Material::Tight => None,
+        }
+    }
+
+    /// Whether the frost cloud follows the base blur. It is a second, wider
+    /// blur at half strength, and it is what makes the shipped material read
+    /// as frosted rather than as clear; the middles and the tight material
+    /// drop it so the only variable between them is the base Gaussian.
+    pub fn cloud(self) -> bool {
         self == Material::Current
     }
 
@@ -132,16 +159,16 @@ impl Material {
     /// the element's own size clamps it further.
     pub fn push(self) -> i32 {
         match self {
-            Material::Current => gt::BEVEL_SHIFT,
             Material::Tight => 18,
+            _ => gt::BEVEL_SHIFT,
         }
     }
 
     /// The rim's ramp in pixels: four, or the one pixel the capture measured.
     pub fn ramp(self) -> i64 {
         match self {
-            Material::Current => 4,
             Material::Tight => 1,
+            _ => 4,
         }
     }
 }
@@ -618,13 +645,16 @@ impl Glass {
         // Gaussian of sigma 1.12 screen pixels, which is the nearest a 1x
         // framebuffer has to the 0.69 the capture measured, and adding a
         // kernel to it could only make the frost wider than the number says.
-        if material().frost() {
-            convolve_horizontal(&self.wide_a, &mut self.wide_b, TAPS, &KERNEL);
-            convolve_vertical(&self.wide_b, &mut self.wide_a, TAPS, &KERNEL);
-            // The frost cloud, over the base: a wider blur of what is already
-            // blurred, folded in as it is written, so it needs no third buffer.
-            convolve_horizontal(&self.wide_a, &mut self.wide_b, CLOUD_TAPS, &CLOUD_KERNEL);
-            convolve_vertical_frost(&self.wide_b, &mut self.wide_a, CLOUD_TAPS, &CLOUD_KERNEL);
+        if let Some((taps, kernel)) = material().blur() {
+            convolve_horizontal(&self.wide_a, &mut self.wide_b, taps, kernel);
+            convolve_vertical(&self.wide_b, &mut self.wide_a, taps, kernel);
+            if material().cloud() {
+                // The frost cloud, over the base: a wider blur of what is
+                // already blurred, folded in as it is written, so it needs no
+                // third buffer.
+                convolve_horizontal(&self.wide_a, &mut self.wide_b, CLOUD_TAPS, &CLOUD_KERNEL);
+                convolve_vertical_frost(&self.wide_b, &mut self.wide_a, CLOUD_TAPS, &CLOUD_KERNEL);
+            }
         }
         to_srgb(&self.wide_a, &self.blur);
 
