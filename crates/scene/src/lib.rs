@@ -33,10 +33,10 @@ use glass::refraction::Bevel;
 /// showing up as a wrong number, which is what undefined behaviour looks like.
 /// With `&self` and a cursor behind a `Cell`, the only live paths into the run
 /// are the slices themselves, and those never overlap.
-pub trait Arena {
-    fn words(&self, len: usize) -> Option<&'static mut [u32]>;
-    fn bytes(&self, len: usize, align: usize) -> Option<&'static mut [u8]>;
-}
+// The trait itself is in the ABI now: the kernel's heap and the program's bump
+// allocator both implement it, and the kernel implementing a trait defined by
+// the desktop is the dependency pointing the wrong way.
+pub use abi::arena::Arena;
 
 // The buffers a desktop draws into: the backplate, the canvas, a canvas and a
 // frame per window, and a surface per panel. Moved here from the kernel's copy

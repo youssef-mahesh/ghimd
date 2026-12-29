@@ -9,7 +9,12 @@
 
 pub mod blend;
 pub mod draw;
-pub mod fmt;
+// The number formatting a kernel needs is in the ABI: a kernel has no `format!`
+// and no heap, and it should not have to link the rasteriser to print a number.
+// Re-exported here so every path above still resolves.
+pub mod fmt {
+    pub use abi::fmt::*;
+}
 pub mod shape;
 // The surface is the ABI's: gfx draws on it rather than owning it.
 pub mod surface {

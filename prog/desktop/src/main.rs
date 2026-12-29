@@ -58,7 +58,7 @@ impl Bump {
     }
 }
 
-impl scene::Arena for Bump {
+impl abi::arena::Arena for Bump {
     fn bytes(&self, len: usize, align: usize) -> Option<&'static mut [u8]> {
         let used = self.used.get();
         let start = (used + align - 1) & !(align - 1);
