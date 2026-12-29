@@ -2024,9 +2024,13 @@ impl Desktop {
         } else {
             mean.push_str("-- fps");
         }
+        // The same mean the FRAME section prints, from the same field: this
+        // row used to be 1000 over the last interval, which is a sample, and
+        // two rows a few lines apart saying 56.6 and 62.5 is a panel that
+        // argues with itself.
         let mut fps = Buf::new();
-        if self.stats.interval_ms > 0.0 {
-            fps.push_fixed2(1000.0 / self.stats.interval_ms).push_str(" fps");
+        if self.stats.mean_frame_ms > 0.0 {
+            fps.push_fixed2(1000.0 / self.stats.mean_frame_ms).push_str(" fps");
         } else {
             fps.push_str("-- fps");
         }
