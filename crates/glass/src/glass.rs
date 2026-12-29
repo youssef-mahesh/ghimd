@@ -523,6 +523,45 @@ pub struct GlassBuffers {
     pub shadow: &'static mut [u8],
 }
 
+/// Ticks each stage of one rebuild took, read from the time stamp counter.
+///
+/// The counters are x86's. On any other architecture a stamp reads zero and the
+/// numbers say nothing, which is better than a number that is wrong: a caller
+/// that prints them prints zeroes, and zeroes are visibly not a measurement.
+#[derive(Clone, Copy, Default)]
+pub struct StageTicks {
+    /// Capturing what is behind the panel, with the bevel's margin.
+    pub backdrop: u64,
+    /// Reducing it and blurring it in linear light.
+    pub blur: u64,
+    /// The bevel: the refracted bend, crossfading into the face.
+    pub bevel: u64,
+    /// The silhouette, blurred, that the panel casts on what is under it.
+    pub shadow: u64,
+    /// The interior: the blurred backdrop, tinted, under the panel's coverage.
+    /// Not one of the four, and the largest of the six.
+    pub interior: u64,
+    /// The hairline on the outer edge, which follows the corners.
+    pub rim: u64,
+}
+
+#[cfg(target_arch = "x86_64")]
+fn stamp() -> u64 {
+    let low: u32;
+    let high: u32;
+    // SAFETY: reading the counter has no side effects and needs no privilege.
+    unsafe {
+        core::arch::asm!("rdtsc", out("eax") low, out("edx") high,
+            options(nomem, nostack, preserves_flags));
+    }
+    ((high as u64) << 32) | low as u64
+}
+
+#[cfg(not(target_arch = "x86_64"))]
+fn stamp() -> u64 {
+    0
+}
+
 pub struct Glass {
     format: PixelFormat,
     /// The downsampled, blurred copy of what is behind the panel.
@@ -547,6 +586,9 @@ pub struct Glass {
     radius: i32,
     exponent: i32,
     valid: bool,
+    /// What each stage of the last rebuild cost. Measurement, not state: the
+    /// caller that wants the breakdown reads it after the build.
+    pub stages: StageTicks,
 }
 
 impl Glass {
@@ -589,6 +631,7 @@ impl Glass {
             radius: 0,
             exponent: 0,
             valid: false,
+            stages: StageTicks::default(),
         }
     }
 
@@ -641,6 +684,7 @@ impl Glass {
         // clamp does and for the same reason: beyond the edge there is nothing
         // to show, and a stale buffer there would be the previous frame's
         // desktop bending through the rim.
+        let started = stamp();
         let backdrop_area = self.backdrop.bounds();
         let on_screen = backdrop_area.intersect(screen.bounds());
         self.backdrop.copy_rect(on_screen, screen, on_screen);
@@ -657,6 +701,8 @@ impl Glass {
                 }
             }
         }
+
+        let backdrop_done = stamp();
 
         // 2. Reduce it and blur it, in linear light. A Gaussian over sRGB
         //    bytes is a Gaussian over a logarithm: the sigma would not be the
@@ -685,6 +731,7 @@ impl Glass {
             }
         }
         to_srgb(&self.wide_a, &self.blur);
+        let blur_done = stamp();
 
         // 3. The interior: the blurred backdrop, tinted, under the panel's
         //    coverage.
@@ -730,6 +777,8 @@ impl Glass {
             layer.blend(x, y, color.scaled_alpha(coverage, gfx::shape::SAMPLES));
         });
 
+        let bevel_started = stamp();
+
         // 4. The bevel, from the sharp backdrop, crossfading into the interior.
         // The bevel is a lip on a bend that is already in the face, not a
         // second bend of its own: it samples the refracted, blurred copy the
@@ -747,6 +796,8 @@ impl Glass {
             bevel,
             layer.bounds(),
         );
+
+        let bevel_done = stamp();
 
         // 5. One hairline on the outer edge, from the fill's own coverage, so
         //    it follows the corners. A glass surface is defined by its edge far
@@ -775,8 +826,23 @@ impl Glass {
             layer.bounds(),
         );
 
+        let rim_done = stamp();
+
         // 6. The shadow: the silhouette, pushed down, blurred.
         self.shadow.build(shape);
+        let shadow_done = stamp();
+
+        // The four stages the caller asked for, and the two between them that
+        // are neither: the interior fill and the rim are part of the panel and
+        // are counted in the whole, not in any of the four.
+        self.stages = StageTicks {
+            backdrop: backdrop_done.wrapping_sub(started),
+            blur: blur_done.wrapping_sub(backdrop_done),
+            bevel: bevel_done.wrapping_sub(bevel_started),
+            shadow: shadow_done.wrapping_sub(rim_done),
+            interior: bevel_started.wrapping_sub(blur_done),
+            rim: rim_done.wrapping_sub(bevel_done),
+        };
         match *shape {
             Shape::Squircle { radius, exponent, .. } => {
                 self.radius = radius;

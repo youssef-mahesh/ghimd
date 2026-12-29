@@ -449,6 +449,34 @@ pub extern "C" fn _start() -> ! {
     // The desktop's own buffers, built by the same code the kernel uses, from
     // the memory this program was granted rather than from the kernel's heap.
     let arena = Bump::new(arena_base + 8, ARENA_BYTES - 8);
+    // First touch, measured. The arena is mapped, but nothing in it has been
+    // written: the first write to each page takes a fault, and on this machine
+    // a fault is not cheap. The machine page publishes interrupt counters and
+    // no exception ones, so the cost of the faults is measured rather than
+    // their number: one volatile read of one word in every page of the arena,
+    // before anything else has used it.
+    {
+        let per_millisecond = machine.read(abi::machine::TICKS_PER_MILLISECOND).max(1);
+        let touch_start = rdtsc();
+        let mut touched = 0u64;
+        let mut at = arena_base;
+        while at < arena_base + ARENA_BYTES {
+            // SAFETY: inside the region the loader mapped writable for this
+            // program, one word a page, read so the page is brought in.
+            let word = unsafe { core::ptr::read_volatile(at as *const u64) };
+            core::hint::black_box(word);
+            touched += 1;
+            at += 4096;
+        }
+        let touch_ms = (rdtsc().wrapping_sub(touch_start) as f64 / per_millisecond as f64) as f32;
+        let mut line = Line::new();
+        line.push_str("program: arena first touch, ")
+            .push_u64(touched)
+            .push_str(" pages of 4096 bytes, one word read from each, ")
+            .push_fixed2(touch_ms)
+            .push_str(" ms. The machine page publishes no page-fault count, so this is what the faults cost, not how many there were.\n");
+        line.write();
+    }
     let buffers = match scene::buffers(&arena) {
         Ok(buffers) => buffers,
         Err(error) => {
@@ -663,6 +691,53 @@ pub extern "C" fn _start() -> ! {
     }
     crumb(44);
     debug_write(b"program: the frame is up\n");
+    // The four stages of the panel build, from the four panels, and the sum
+    // they add up to. The whole the sum is part of is the program's own time,
+    // so what the four do not cover is the difference and not a mystery.
+    {
+        let mut backdrop = 0u64;
+        let mut blur = 0u64;
+        let mut bevel = 0u64;
+        let mut shadow = 0u64;
+        let mut interior = 0u64;
+        let mut rim = 0u64;
+        for panel_glass in desktop.glass.iter() {
+            let stages = panel_glass.stages;
+            backdrop += stages.backdrop;
+            blur += stages.blur;
+            bevel += stages.bevel;
+            shadow += stages.shadow;
+            interior += stages.interior;
+            rim += stages.rim;
+        }
+        let sum = backdrop + blur + bevel + shadow;
+        let per_millisecond = machine.read(abi::machine::TICKS_PER_MILLISECOND).max(1);
+        let to_ms = |ticks: u64| (ticks as f64 / per_millisecond as f64) as f32;
+        let here = rdtsc().wrapping_sub(program_start);
+        let mut line = Line::new();
+        line.push_str("program: panel stages, four panels, rdtsc at ")
+            .push_u64(per_millisecond)
+            .push_str(" ticks a millisecond: backdrop ")
+            .push_fixed2(to_ms(backdrop))
+            .push_str(" ms, blur ")
+            .push_fixed2(to_ms(blur))
+            .push_str(" ms, bevel ")
+            .push_fixed2(to_ms(bevel))
+            .push_str(" ms, shadow ")
+            .push_fixed2(to_ms(shadow))
+            .push_str(" ms, sum ")
+            .push_fixed2(to_ms(sum))
+            .push_str(" ms; the two in the rebuild that are not among the four: interior ")
+            .push_fixed2(to_ms(interior))
+            .push_str(" ms, rim ")
+            .push_fixed2(to_ms(rim))
+            .push_str(" ms, so the four rebuilds are ")
+            .push_fixed2(to_ms(sum + interior + rim))
+            .push_str(" ms; of ")
+            .push_fixed2(to_ms(here))
+            .push_str(" ms in this program to here; the rest is the arena touch, the interior fill, the rim, the shadow paint, the window builds, the blit and the screen readback.\n");
+        line.write();
+    }
     // The number this project is measured by: power-on to a frame on the
     // screen. The frame is this program's, so the measurement is too - the
     // kernel hands over the tick the machine started at and the program
