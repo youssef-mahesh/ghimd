@@ -121,9 +121,11 @@ pub enum Material {
 static MATERIAL: AtomicU8 = AtomicU8::new(Material::Mid4 as u8);
 
 /// The rim's width in pixels, as a value rather than a constant, so the same
-/// frame can be rendered with a different rim and the two compared. Three is
-/// what the shipped material uses and what it starts as.
-static RIM_WIDTH: AtomicU8 = AtomicU8::new(3);
+/// frame can be rendered with a different rim and the two compared. One is what
+/// the desktop ships: he looked at the 1 px frame and said the look pleases him.
+/// Two and three are reachable through the gallery's `--rim=` and are kept for
+/// comparison; two was never rendered.
+static RIM_WIDTH: AtomicU8 = AtomicU8::new(1);
 
 pub fn rim_width() -> i64 {
     RIM_WIDTH.load(Ordering::Relaxed) as i64
