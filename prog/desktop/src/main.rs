@@ -440,12 +440,46 @@ pub extern "C" fn _start() -> ! {
         blue: channel(13),
         bytes_per_pixel: machine.read(abi::machine::BYTES_PER_PIXEL) as usize,
     };
+    // The screen this machine actually has, not the one the emulator has. The
+    // layout is drawn at 1280x800 and stays that size; on a larger screen it
+    // goes at the top left with the real row pitch, and on a screen that
+    // cannot hold it there is nothing honest to draw, so the program says what
+    // it found and stops rather than writing past the framebuffer.
+    let screen_width = machine.read(abi::machine::WIDTH) as usize;
+    let screen_height = machine.read(abi::machine::HEIGHT) as usize;
+    let screen_stride = machine.read(abi::machine::STRIDE) as usize;
+    {
+        let mut line = Line::new();
+        line.push_str("program: the screen is ")
+            .push_u64(screen_width as u64)
+            .push_str("x")
+            .push_u64(screen_height as u64)
+            .push_str(", stride ")
+            .push_u64(screen_stride as u64)
+            .push_str(", ")
+            .push_u64(format.bytes_per_pixel as u64)
+            .push_str(" bytes a pixel; this desktop draws 1280x800 at the top left of it\n");
+        line.write();
+    }
+    if screen_width < 1280 || screen_height < 800 || screen_stride < 1280 * 4 {
+        let mut line = Line::new();
+        line.push_str("program: DEFECT, this screen cannot hold the desktop. It needs at least 1280x800, four bytes a pixel and a stride of at least 5120; this one has ")
+            .push_u64(screen_width as u64)
+            .push_str("x")
+            .push_u64(screen_height as u64)
+            .push_str(" at stride ")
+            .push_u64(screen_stride as u64)
+            .push_str(".\n");
+        line.write();
+        exit();
+    }
     let canvas = unsafe { abi::Surface::new(SURFACE as *mut u8, 1280, 800, 1280 * 4, format) };
     // The screen itself, mapped as device memory by the loader: the same
     // buffer the display scans out. What is painted here is on the display
     // until something paints over it.
     const SCREEN: usize = 0x0000_0000_5400_0000;
-    let screen = unsafe { abi::Surface::new(SCREEN as *mut u8, 1280, 800, 1280 * 4, format) };
+    let screen =
+        unsafe { abi::Surface::new(SCREEN as *mut u8, 1280, 800, screen_stride, format) };
     // The desktop's own buffers, built by the same code the kernel uses, from
     // the memory this program was granted rather than from the kernel's heap.
     let arena = Bump::new(arena_base + 8, ARENA_BYTES - 8);
@@ -848,14 +882,20 @@ pub extern "C" fn _start() -> ! {
     // the compositor's canvas is this same memory. That is the shape that cost
     // an afternoon in `desktop.update`; there is no reason to keep a second
     // copy of it here.
-    for index in 0..1280 * 800 {
-        // SAFETY: the loader mapped the screen for this program, 1280 x 800
-        // words, and a volatile load is how memory another writer has touched
-        // is read.
-        let word = unsafe { core::ptr::read_volatile((SCREEN as *const u32).add(index)) };
-        screen_sum = screen_sum.wrapping_add((word as u64) ^ (index as u64 & 0xffff));
-        if word != 0 {
-            on_screen += 1;
+    let stride_words = screen_stride / 4;
+    for y in 0..800usize {
+        for x in 0..1280usize {
+            // SAFETY: the loader mapped the screen for this program with its
+            // real pitch, and a volatile load is how memory another writer has
+            // touched is read. Row by row, because a row of a real screen is
+            // usually wider than the 1280 this desktop draws.
+            let word =
+                unsafe { core::ptr::read_volatile((SCREEN as *const u32).add(y * stride_words + x)) };
+            screen_sum =
+                screen_sum.wrapping_add((word as u64) ^ ((y * 1280 + x) as u64 & 0xffff));
+            if word != 0 {
+                on_screen += 1;
+            }
         }
     }
     let mut line = gfx::fmt::Buf::new();
