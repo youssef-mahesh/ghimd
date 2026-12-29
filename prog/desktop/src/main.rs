@@ -232,6 +232,69 @@ fn bucket_of(millis: f32) -> usize {
     BUCKET_EDGES.len()
 }
 
+/// Puts one rectangle of the 1280x800 canvas on a screen that cannot hold it
+/// at its own size.
+///
+/// Nearest neighbour: a destination pixel takes the colour of the source pixel
+/// its corner falls in. A box filter would look better at a 0.8 scale and it is
+/// not what is here - the machine this is measured on charges about a tenth of
+/// a microsecond a pixel, so four samples would quadruple a cost that was
+/// already the frame's largest.
+///
+/// Two things make it affordable, and both were measured rather than assumed.
+/// It copies a damaged rectangle, not the screen: a frame that changes a
+/// hundred pixels must not rescale six hundred thousand. And it copies words
+/// through raw pointers rather than through the surface's own accessors, which
+/// do origin arithmetic and a bounds check a pixel.
+fn scale_rect(
+    source: &abi::Surface,
+    target: &abi::Surface,
+    dest: abi::surface::Rect,
+    region: abi::surface::Rect,
+) {
+    if dest.w <= 0 || dest.h <= 0 || region.w <= 0 || region.h <= 0 {
+        return;
+    }
+    // Which part of the drawn box this rectangle owns. Rounded outward, so a
+    // rectangle covers every destination pixel its source touches.
+    let dx0 = dest.x + (region.x * dest.w) / 1280;
+    let dx1 = dest.x + ((region.right() * dest.w + 1279) / 1280).min(dest.w);
+    let dy0 = dest.y + (region.y * dest.h) / 800;
+    let dy1 = dest.y + ((region.bottom() * dest.h + 799) / 800).min(dest.h);
+    if dx1 <= dx0 || dy1 <= dy0 {
+        return;
+    }
+    // (1280 << 16) / dest.w and (800 << 16) / dest.h: the mapping is a multiply
+    // and a shift a pixel instead of a division a pixel, because an integer
+    // division is a helper call on this machine.
+    let step_x = ((1280i64) << 16) / dest.w as i64;
+    let step_y = ((800i64) << 16) / dest.h as i64;
+    let source_base = source.base() as *const u8;
+    let target_base = target.base() as *mut u8;
+    let source_stride = source.stride();
+    let target_stride = target.stride();
+    for dy in dy0..dy1 {
+        let source_y = (((dy - dest.y) as i64 * step_y) >> 16) as usize;
+        let mut x_fixed = (dx0 - dest.x) as i64 * step_x;
+        let row = unsafe { source_base.add(source_y * source_stride) } as *const u32;
+        let out = unsafe { target_base.add(dy as usize * target_stride) } as *mut u32;
+        for dx in dx0..dx1 {
+            let source_x = (x_fixed >> 16) as usize;
+            // SAFETY: both surfaces are the screen's format and the screen's
+            // own memory, the source index is inside 1280x800, and the
+            // destination index is inside the rectangle the caller asked for.
+            let colour = unsafe { core::ptr::read_volatile(row.add(source_x)) };
+            unsafe { core::ptr::write_volatile(out.add(dx as usize), colour) };
+            x_fixed += step_x;
+        }
+    }
+}
+
+/// The whole canvas, for the first frame.
+fn scale_into(source: &abi::Surface, target: &abi::Surface, dest: abi::surface::Rect) {
+    scale_rect(source, target, dest, abi::surface::Rect::new(0, 0, 1280, 800));
+}
+
 /// A serial line longer than the 128-byte `Buf` the screen's text is built in.
 ///
 /// The kernel prefixes every write from a program with the tick it was made at,
@@ -458,12 +521,30 @@ pub extern "C" fn _start() -> ! {
             .push_u64(screen_stride as u64)
             .push_str(", ")
             .push_u64(format.bytes_per_pixel as u64)
-            .push_str(" bytes a pixel; this desktop draws 1280x800 at the top left of it\n");
+            .push_str(" bytes a pixel\n");
         line.write();
     }
-    if screen_width < 1280 || screen_height < 800 || screen_stride < 1280 * 4 {
+    // Three ways a screen can be, and each gets an honest answer:
+    //
+    // - big enough for 1280x800: draw at 1:1, at the top left, as it always
+    //   did. A real monitor is usually bigger than the design and this is the
+    //   path every frame of this project so far has taken.
+    // - at least 800x600: the whole composition scaled down to fit, aspect
+    //   kept, centred. This is the virtual machine case - a VM's firmware
+    //   commonly offers 1024x768 or 800x600, and a refusal line there is a
+    //   worse answer than a smaller desktop.
+    // - smaller than 800x600: nothing honest to draw at that size, so it says
+    //   what it needs and stops.
+    const MIN_SCREEN_W: usize = 800;
+    const MIN_SCREEN_H: usize = 600;
+    let one_to_one = screen_width >= 1280 && screen_height >= 800;
+    if !one_to_one && (screen_width < MIN_SCREEN_W || screen_height < MIN_SCREEN_H) {
         let mut line = Line::new();
-        line.push_str("program: DEFECT, this screen cannot hold the desktop. It needs at least 1280x800, four bytes a pixel and a stride of at least 5120; this one has ")
+        line.push_str("program: DEFECT, this screen cannot hold the desktop. It needs at least ")
+            .push_u64(MIN_SCREEN_W as u64)
+            .push_str("x")
+            .push_u64(MIN_SCREEN_H as u64)
+            .push_str(" (and 1280x800 to be drawn at full size); this one has ")
             .push_u64(screen_width as u64)
             .push_str("x")
             .push_u64(screen_height as u64)
@@ -473,13 +554,56 @@ pub extern "C" fn _start() -> ! {
         line.write();
         exit();
     }
+    // Where the composition lands on the screen. 1:1 at the origin when it
+    // fits, otherwise the largest 8:5 box that fits, centred.
+    let dest = if one_to_one {
+        abi::surface::Rect::new(0, 0, 1280, 800)
+    } else {
+        let by_width = screen_width as f32 / 1280.0;
+        let by_height = screen_height as f32 / 800.0;
+        let scale = if by_width < by_height { by_width } else { by_height };
+        let width = (1280.0 * scale) as i32;
+        let height = (800.0 * scale) as i32;
+        abi::surface::Rect::new(
+            (screen_width as i32 - width) / 2,
+            (screen_height as i32 - height) / 2,
+            width,
+            height,
+        )
+    };
+    {
+        let mut line = Line::new();
+        line.push_str("program: drawing ")
+            .push_u64(dest.w as u64)
+            .push_str("x")
+            .push_u64(dest.h as u64)
+            .push_str(" at ")
+            .push_u64(dest.x as u64)
+            .push_str(",")
+            .push_u64(dest.y as u64)
+            .push_str(if one_to_one {
+                " on the screen, at its own size\n"
+            } else {
+                " on the screen, scaled to fit and centred\n"
+            });
+        line.write();
+    }
     let canvas = unsafe { abi::Surface::new(SURFACE as *mut u8, 1280, 800, 1280 * 4, format) };
     // The screen itself, mapped as device memory by the loader: the same
     // buffer the display scans out. What is painted here is on the display
     // until something paints over it.
     const SCREEN: usize = 0x0000_0000_5400_0000;
-    let screen =
-        unsafe { abi::Surface::new(SCREEN as *mut u8, 1280, 800, screen_stride, format) };
+    // The screen is created at the size it really is when the composition is
+    // being scaled into it, so that a write to the last row of the scaled box
+    // is a write inside the surface. At 1:1 it stays the design size, which is
+    // what every measurement so far was taken on.
+    let screen = unsafe {
+        if one_to_one {
+            abi::Surface::new(SCREEN as *mut u8, 1280, 800, screen_stride, format)
+        } else {
+            abi::Surface::new(SCREEN as *mut u8, screen_width, screen_height, screen_stride, format)
+        }
+    };
     // The desktop's own buffers, built by the same code the kernel uses, from
     // the memory this program was granted rather than from the kernel's heap.
     let arena = Bump::new(arena_base + 8, ARENA_BYTES - 8);
@@ -627,10 +751,17 @@ pub extern "C" fn _start() -> ! {
         abi::Surface::from_buffer(backplate.as_mut_ptr(), scene::SCREEN_WIDTH, scene::SCREEN_HEIGHT, format)
     };
     crumb(4);
-    let mut compositor = desktop::compositor::Compositor::new(backplate, screen.view());
+    // When the composition is scaled, the desktop composes into its own
+    // 1280x800 canvas and the scaled copy is what reaches the screen. At 1:1
+    // it composes into the screen itself, which is what it has always done.
+    let mut compositor = desktop::compositor::Compositor::new(
+        backplate,
+        if one_to_one { screen.view() } else { canvas.view() },
+    );
+    let target = if one_to_one { &screen } else { &canvas };
     crumb(5);
     let background_started = rdtsc();
-    compositor.build_background(&screen, &desktop.scene());
+    compositor.build_background(target, &desktop.scene());
     let background_ms = rdtsc().wrapping_sub(background_started);
     crumb(6);
     for index in 0..4 {
@@ -676,9 +807,9 @@ pub extern "C" fn _start() -> ! {
     // underneath them.
     let blit_started = rdtsc();
     {
-        let bounds = screen.bounds();
+        let bounds = target.bounds();
         for layer in desktop.layers() {
-            layer.blit(&screen, bounds);
+            layer.blit(target, bounds);
         }
     }
     let blit_ms = rdtsc().wrapping_sub(blit_started);
@@ -729,7 +860,7 @@ pub extern "C" fn _start() -> ! {
         // backplate into every pixel, and the backplate is not the scene.
         let layers = desktop.layers();
         compositor.present(
-            &screen,
+            target,
             &mut damage,
             &layers,
             &mut |surface, region| {
@@ -739,6 +870,9 @@ pub extern "C" fn _start() -> ! {
                 desktop.paint_overlay(surface, region);
             },
         );
+    }
+    if !one_to_one {
+        scale_into(&canvas, &screen, dest);
     }
     let present_ms = rdtsc().wrapping_sub(present_started);
     crumb(44);
@@ -883,16 +1017,17 @@ pub extern "C" fn _start() -> ! {
     // an afternoon in `desktop.update`; there is no reason to keep a second
     // copy of it here.
     let stride_words = screen_stride / 4;
-    for y in 0..800usize {
-        for x in 0..1280usize {
+    for y in dest.y as usize..(dest.y + dest.h) as usize {
+        for x in dest.x as usize..(dest.x + dest.w) as usize {
             // SAFETY: the loader mapped the screen for this program with its
             // real pitch, and a volatile load is how memory another writer has
             // touched is read. Row by row, because a row of a real screen is
             // usually wider than the 1280 this desktop draws.
             let word =
                 unsafe { core::ptr::read_volatile((SCREEN as *const u32).add(y * stride_words + x)) };
-            screen_sum =
-                screen_sum.wrapping_add((word as u64) ^ ((y * 1280 + x) as u64 & 0xffff));
+            screen_sum = screen_sum.wrapping_add(
+                (word as u64) ^ (((y as i32 - dest.y) * 1280 + (x as i32 - dest.x)) as u64 & 0xffff),
+            );
             if word != 0 {
                 on_screen += 1;
             }
@@ -1013,10 +1148,24 @@ pub extern "C" fn _start() -> ! {
         // to the count, and a count with no area beside it was the one number
         // on that panel still reading zero.
         desktop.stats.damage_area = damage.area();
+        // The regions, read before the present: the present consumes them, and
+        // a scaled screen has to copy the rectangles the frame just damaged,
+        // not all 1,024,000 pixels. A quiet frame rescales nothing and a busy
+        // one rescales only what moved.
+        let mut regions = [abi::surface::Rect::new(0, 0, 0, 0); 32];
+        let mut region_count = 0usize;
+        if !one_to_one {
+            for region in damage.regions(canvas.bounds()) {
+                if region_count < regions.len() {
+                    regions[region_count] = region;
+                    region_count += 1;
+                }
+            }
+        }
         {
             let layers = desktop.layers();
             compositor.present(
-                &screen,
+                target,
                 &mut damage,
                 &layers,
                 &mut |surface, region| {
@@ -1026,6 +1175,14 @@ pub extern "C" fn _start() -> ! {
                     desktop.paint_overlay(surface, region);
                 },
             );
+        }
+        // The scaled copy, on every frame that changed anything: the desktop
+        // composes into its own canvas, and this is what puts it on a screen
+        // that is not 1280x800.
+        if !one_to_one {
+            for region in regions.iter().take(region_count) {
+                scale_rect(&canvas, &screen, dest, *region);
+            }
         }
         crumb(53);
         // The histogram, once, when there are enough frames behind it to be a
