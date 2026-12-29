@@ -29,6 +29,16 @@ fn debug_write(text: &[u8]) {
     }
 }
 
+/// Sixteen hex digits, for a number the kernel can read off the log.
+fn hex(value: u64) {
+    let digits = b"0123456789ABCDEF";
+    let mut out = [0u8; 16];
+    for (index, slot) in out.iter_mut().enumerate() {
+        *slot = digits[((value >> ((15 - index) * 4)) & 0xf) as usize];
+    }
+    debug_write(&out);
+}
+
 #[no_mangle]
 pub extern "C" fn _start() -> ! {
     // Named so that a link failure is a link failure and not a mystery: if the
