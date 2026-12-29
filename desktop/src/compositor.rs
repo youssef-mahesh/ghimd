@@ -766,8 +766,13 @@ impl Compositor {
                 }
                 content(&view, whole);
             }
+            // When the desktop's canvas is the screen, the pixels are already
+            // where they are scanned out and this copy would be a buffer onto
+            // itself. The compose above did the work in place.
             if let Some(root) = self.windows[0].as_ref() {
-                Self::blit(screen, root, whole);
+                if !screen.shares_memory_with(&root.canvas) {
+                    Self::blit(screen, root, whole);
+                }
             }
             overlay(screen, whole);
             // Then every window above it, in stack order. Two rectangles, said
