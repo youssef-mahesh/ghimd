@@ -506,13 +506,16 @@ pub extern "C" fn _start() -> ! {
         let boot = machine.read(abi::machine::BOOT_MILLIS);
         let here = rdtsc().wrapping_sub(program_start) / per_millisecond;
         let mut line = gfx::fmt::Buf::new();
+        // The panel shows power-on to this frame; the log says what it is made
+        // of, because a single number nobody can take apart is a number nobody
+        // can check.
         line.push_str("program: first frame ")
             .push_u64(boot.saturating_add(here))
             .push_str(" ms after power-on (")
             .push_u64(boot)
-            .push_str(" ms to load this program, ")
+            .push_str(" ms of firmware, bootloader and kernel, ")
             .push_u64(here)
-            .push_str(" ms in it)\n");
+            .push_str(" ms in this program)\n");
         debug_write(line.as_str().as_bytes());
     }
     // The three rectangles the row band depends on, printed once so a frame can
@@ -603,7 +606,12 @@ pub extern "C" fn _start() -> ! {
     let per_millisecond = machine.read(abi::machine::TICKS_PER_MILLISECOND).max(1);
     let boot_millis = machine.read(abi::machine::BOOT_MILLIS);
     if boot_millis > 0 {
-        desktop.stats.boot_ms = Some(boot_millis);
+        // The panel says power-on to this frame, so it gets the whole number:
+        // the machine's boot plus this program own time to a frame.
+        desktop.stats.boot_ms = Some(boot_millis.saturating_add(
+            rdtsc().wrapping_sub(program_start)
+                / machine.read(abi::machine::TICKS_PER_MILLISECOND).max(1),
+        ));
     }
     let mut last = rdtsc();
     let mut last_millis = clock.millis();
