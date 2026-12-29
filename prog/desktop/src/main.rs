@@ -138,11 +138,26 @@ pub extern "C" fn _start() -> ! {
     // The desktop's own backdrop, drawn by the desktop's own code, into a
     // surface this program was granted. The format is the order the fast path
     // is written for; get it wrong and every pixel takes the generic route.
+    // The screen's format, asked of the machine rather than assumed: the
+    // counters page carries the display's width, height, stride and its three
+    // channels, and this machine's order is red at sixteen, blue at nothing.
+    // Assuming the other way round draws every red as blue.
+    const COUNTERS: usize = 0x0000_0000_7000_0000;
+    // SAFETY: the loader mapped fifteen counters there, read-only, before it
+    // entered this image.
+    let counters = unsafe { core::slice::from_raw_parts(COUNTERS as *const u64, 15) };
+    let channel = |slot: usize| {
+        let packed = counters[slot];
+        abi::surface::Channel {
+            shift: (packed & 0xff) as u8,
+            max: ((packed >> 8) & 0xffff_ffff) as u32,
+        }
+    };
     let format = abi::surface::PixelFormat {
-        red: abi::surface::Channel::new(0, 8),
-        green: abi::surface::Channel::new(8, 8),
-        blue: abi::surface::Channel::new(16, 8),
-        bytes_per_pixel: 4,
+        red: channel(11),
+        green: channel(12),
+        blue: channel(13),
+        bytes_per_pixel: counters[14] as usize,
     };
     let canvas = unsafe { abi::Surface::new(SURFACE as *mut u8, 1280, 800, 1280 * 4, format) };
     // The screen itself, mapped as device memory by the loader: the same
