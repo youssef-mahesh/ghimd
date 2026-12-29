@@ -14,7 +14,7 @@
 
 use core::arch::asm;
 
-use abi::service::{ClockService, InputService};
+use abi::service::{ClockService, Entry, InputService, StorageService};
 
 /// DEBUG_WRITE, number 60: pointer in rdi, length in rsi.
 fn debug_write(text: &[u8]) {
@@ -138,6 +138,72 @@ impl Page {
 
 /// The clock the desktop asks for the time: the machine page's uptime, and the
 /// time of day the kernel reads out of the CMOS.
+/// Where the panel's Storage row gets its words: the volume the disk answered
+/// with and the kernel file's own size, both read out of the machine page. The
+/// kernel publishes them once storage comes up, so this is what the disk said
+/// rather than a mock, and a machine with no disk says so.
+struct PageStorage {
+    label: &'static str,
+    entries: &'static [Entry],
+}
+
+/// One label, built once at startup, held for as long as the program runs: the
+/// panel takes a `&'static str` and there is no allocator here to build one.
+const STORAGE_LABEL_LEN: usize = 96;
+static mut STORAGE_LABEL: [u8; STORAGE_LABEL_LEN] = [0; STORAGE_LABEL_LEN];
+
+impl PageStorage {
+    fn new(page: Page) -> Self {
+        let bytes = page.read(abi::machine::STORAGE_BYTES);
+        let kernel = page.read(abi::machine::STORAGE_KERNEL_BYTES);
+        if bytes == 0 {
+            return Self {
+                label: "no volume answered",
+                entries: &[],
+            };
+        }
+        // Tenths of a mebibyte, rounded, so the row reads 61.0 MiB rather than
+        // 63994880 bytes.
+        let tenths = |value: u64| (value.saturating_mul(10) + 524_288) / 1_048_576;
+        let mut text = abi::fmt::Buf::new();
+        text.push_str("fat32, ")
+            .push_u64(tenths(bytes) / 10)
+            .push_str(".")
+            .push_u64(tenths(bytes) % 10)
+            .push_str(" MiB, kernel ")
+            .push_u64(tenths(kernel) / 10)
+            .push_str(".")
+            .push_u64(tenths(kernel) % 10)
+            .push_str(" MiB");
+        let words = text.as_str().as_bytes();
+        // SAFETY: one write, at startup, before the desktop exists to read it,
+        // and the slice handed out lives as long as the program does.
+        let label = unsafe {
+            let buffer = core::ptr::addr_of_mut!(STORAGE_LABEL) as *mut u8;
+            let length = words.len().min(STORAGE_LABEL_LEN);
+            core::ptr::copy_nonoverlapping(words.as_ptr(), buffer, length);
+            core::str::from_utf8_unchecked(core::slice::from_raw_parts(
+                buffer as *const u8,
+                length,
+            ))
+        };
+        Self {
+            label,
+            entries: &[],
+        }
+    }
+}
+
+impl StorageService for PageStorage {
+    fn entries(&self) -> &'static [Entry] {
+        self.entries
+    }
+
+    fn label(&self) -> &'static str {
+        self.label
+    }
+}
+
 struct PageClock {
     page: Page,
 }
@@ -1097,7 +1163,12 @@ pub extern "C" fn _start() -> ! {
         // Whatever was queued before this program started is not for it.
         seen: machine.read(abi::machine::KEY_COUNT),
     };
-    let storage = abi::service::mock::Mock::new();
+    let storage = PageStorage::new(machine);
+    // The row's words, printed once so the number on the screen has a raw
+    // source to be compared against.
+    let mut said = abi::fmt::Buf::new();
+    said.push_str("storage: ").push_str(storage.label()).push_str("\n");
+    debug_write(said.as_str().as_bytes());
     let display = abi::service::mock::Mock::new();
     let mut power = abi::service::mock::Mock::new();
     let mut damage = desktop::compositor::Damage::new();
@@ -1280,6 +1351,8 @@ pub extern "C" fn _start() -> ! {
                 .push_fixed2(frame_millis)
                 .push_str(" ms, interrupts ")
                 .push_u64(machine.read(abi::machine::INTERRUPTS))
+                .push_str(", keys ")
+                .push_u64(machine.read(abi::machine::KEY_COUNT))
                 .push_str(", pointer ")
                 .push_u64(pointer.x as u64)
                 .push_str(",")
