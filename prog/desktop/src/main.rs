@@ -402,6 +402,56 @@ pub extern "C" fn _start() -> ! {
     }
     crumb(42);
     debug_write(b"desktop: the screen was painted\n");
+    // The windows, bottom of the stack first, each built from the frame the
+    // desktop has just been blitted into: a window is not in its own backdrop,
+    // which is the whole of what a window's glass needs.
+    let mut slots: [usize; 2] = [0; 2];
+    {
+        let order = desktop.window_order();
+        for position in 0..2 {
+            let index = order[position];
+            match scene::build_window(
+                index,
+                &mut windows[index],
+                &desktop,
+                &screen,
+                format,
+                &mut compositor,
+                0,
+                true,
+            ) {
+                Some(_) => {
+                    slots[index] = position + 1;
+                }
+                None => {
+                    debug_write(b"program: DEFECT, no room for the window\n");
+                }
+            }
+        }
+    }
+    crumb(43);
+    debug_write(b"program: the windows are built\n");
+    // One frame, composed where it is scanned out: the desktop, its panels,
+    // their shadows, and the two windows on top of them. This is the call the
+    // kernel makes every frame; the program makes it once.
+    {
+        let mut damage = desktop::compositor::Damage::new();
+        damage.add_all();
+        let layers = desktop.layers();
+        compositor.present(
+            &screen,
+            &mut damage,
+            &layers,
+            &mut |surface, region| {
+                desktop.paint(surface, region);
+            },
+            &mut |surface, region| {
+                desktop.paint_overlay(surface, region);
+            },
+        );
+    }
+    crumb(44);
+    debug_write(b"program: the frame is up\n");
     let mut on_screen = 0u64;
     let mut screen_sum = 0u64;
     // SAFETY: the loader mapped the screen for this program, 1280 x 800 words.
