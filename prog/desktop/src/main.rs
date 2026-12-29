@@ -472,7 +472,12 @@ pub extern "C" fn _start() -> ! {
     // kernel makes every frame; the program makes it once.
     {
         let mut damage = desktop::compositor::Damage::new();
-        damage.add_all();
+        for index in 0..2 {
+            damage.add(desktop.window_rect(index).inset(-24));
+        }
+        // Only the windows: the desktop itself is already on the screen, put
+        // there by the blit above. A whole-screen compose here reads the
+        // backplate into every pixel, and the backplate is not the scene.
         let layers = desktop.layers();
         compositor.present(
             &screen,
@@ -547,6 +552,7 @@ pub extern "C" fn _start() -> ! {
         let frame_millis = (now.wrapping_sub(last) as f64 / per_millisecond as f64) as f32;
         desktop.stats.frame_ms = frame_millis;
         desktop.stats.interval_ms = now_millis.wrapping_sub(last_millis) as f32;
+        frames += 1;
         desktop.stats.frames = frames;
         desktop.stats.ticks = machine.read(abi::machine::TIMER_LINE);
         desktop.stats.interrupts = machine.read(abi::machine::INTERRUPTS);
@@ -595,8 +601,7 @@ pub extern "C" fn _start() -> ! {
             );
         }
         crumb(53);
-        frames += 1;
-        if frames % 10_000 == 0 {
+        if frames % 600 == 0 {
             let mut line = gfx::fmt::Buf::new();
             line.push_str("program: frames ")
                 .push_u64(frames)
