@@ -51,6 +51,11 @@ pub struct Bevel {
     pub max_shift: i32,
     pub index_of_refraction: i32,
     pub highlight: Color,
+    /// The rim's ramp in pixels. Four on the shipped material, which is the
+    /// curve a person can see; one on the tight material, which is the width
+    /// the Apple capture measured on a 48 pt control and the floor at a
+    /// framebuffer of one pixel per point.
+    pub ramp: i64,
 }
 
 impl Bevel {
@@ -59,7 +64,18 @@ impl Bevel {
         max_shift: glass_tokens::BEVEL_SHIFT,
         index_of_refraction: glass_tokens::IOR,
         highlight: glass_tokens::RIM,
+        ramp: BEVEL_RAMP,
     };
+
+    /// The bevel the chosen material asks for. This is the one call a caller
+    /// makes, so the material's rim width reaches every surface through one
+    /// place rather than being passed down by hand.
+    pub fn current() -> Bevel {
+        Bevel {
+            ramp: crate::glass::material().ramp(),
+            ..Bevel::DEFAULT
+        }
+    }
 }
 
 /// Bilinear sample of a backdrop at a 16.16 screen coordinate. The surface's
@@ -207,7 +223,7 @@ pub fn paint(
             // 142 and the next pixel in read 31 - so the profile here is
             // squared over a four-pixel ramp, which is the curve a person can
             // see and the guide asks for.
-            let ramp = BEVEL_RAMP * ONE;
+            let ramp = bevel.ramp * ONE;
             let t = (ramp - depth).clamp(0, ramp);
             let falloff = t * t / (ramp * ramp / ONE);
 

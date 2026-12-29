@@ -16,6 +16,8 @@
 //! out of the cache rather than a recomputation. `invalidate` is the hook for
 //! the day something does change behind one.
 
+use core::sync::atomic::{AtomicU8, Ordering};
+
 use gfx::Draw;
 use gfx::blend::Blend;
 use gfx::blend::Color;
@@ -73,6 +75,76 @@ const SHADOW_KERNEL: [i64; 29] = [
     2615933, 2017019, 1494245, 1063559, 727327, 477888, 301683, 182980, 106631,
 ];
 const SHADOW_TAPS: usize = SHADOW_KERNEL.len();
+
+// ---------------------------------------------------------------------------
+// The material.
+// ---------------------------------------------------------------------------
+
+/// The numbers that decide how a panel behaves at its edge and through its face.
+///
+/// Two of them. `Current` is the material the desktop ships. `Tight` is the
+/// nearest representable version of what the Apple capture measured on a 48 pt
+/// control (docs/measurements/apple-glass-edge.md): a rim one point wide, a
+/// frost of 0.69 pt, and a displacement inside an 18.7 pt bound.
+///
+/// At a framebuffer of one pixel per point, two of those three are below a
+/// pixel and cannot be drawn at all, so `Tight` is the nearest thing that
+/// exists rather than the number itself:
+///
+/// | | Apple, in points | nearest at 1x | how |
+/// | --- | --- | --- | --- |
+/// | rim | 1.0 | 1 px | the bevel's ramp, 4 px, becomes 1 |
+/// | frost | 0.69 | 1.12 px | no Gaussian at all: the 4x4 downsample's own box |
+/// | displacement at the rim | under 18.7 | 18 px | the push clamps at 18 |
+///
+/// The unfrosted band Apple measures at 0.7 pt has no counterpart here: a
+/// panel's bevel samples the frosted copy, so the band is frosted by
+/// construction and making it unfrosted is a second sample path, not a number.
+/// That is stated rather than approximated.
+#[derive(Clone, Copy, PartialEq, Eq)]
+pub enum Material {
+    Current,
+    Tight,
+}
+
+static MATERIAL: AtomicU8 = AtomicU8::new(Material::Current as u8);
+
+pub fn material() -> Material {
+    match MATERIAL.load(Ordering::Relaxed) {
+        1 => Material::Tight,
+        _ => Material::Current,
+    }
+}
+
+pub fn set_material(material: Material) {
+    MATERIAL.store(material as u8, Ordering::Relaxed);
+}
+
+impl Material {
+    /// Whether the Gaussian and the frost cloud run. `Tight` keeps only the
+    /// downsample's own 4x4 box, which is a Gaussian of sigma 1.12 screen
+    /// pixels and therefore the closest a 1x framebuffer gets to 0.69.
+    pub fn frost(self) -> bool {
+        self == Material::Current
+    }
+
+    /// How far the bevel's displacement reaches at the rim, in pixels, before
+    /// the element's own size clamps it further.
+    pub fn push(self) -> i32 {
+        match self {
+            Material::Current => gt::BEVEL_SHIFT,
+            Material::Tight => 18,
+        }
+    }
+
+    /// The rim's ramp in pixels: four, or the one pixel the capture measured.
+    pub fn ramp(self) -> i64 {
+        match self {
+            Material::Current => 4,
+            Material::Tight => 1,
+        }
+    }
+}
 
 // ---------------------------------------------------------------------------
 // Sizes. A caller sizes its buffers with these, so the arithmetic that lays
@@ -541,12 +613,19 @@ impl Glass {
             gt::DOWNSAMPLE,
             shape,
         );
-        convolve_horizontal(&self.wide_a, &mut self.wide_b, TAPS, &KERNEL);
-        convolve_vertical(&self.wide_b, &mut self.wide_a, TAPS, &KERNEL);
-        // The frost cloud, over the base: a wider blur of what is already
-        // blurred, folded in as it is written, so it needs no third buffer.
-        convolve_horizontal(&self.wide_a, &mut self.wide_b, CLOUD_TAPS, &CLOUD_KERNEL);
-        convolve_vertical_frost(&self.wide_b, &mut self.wide_a, CLOUD_TAPS, &CLOUD_KERNEL);
+        //
+        // The tight material stops here: the 4x4 box above is already a
+        // Gaussian of sigma 1.12 screen pixels, which is the nearest a 1x
+        // framebuffer has to the 0.69 the capture measured, and adding a
+        // kernel to it could only make the frost wider than the number says.
+        if material().frost() {
+            convolve_horizontal(&self.wide_a, &mut self.wide_b, TAPS, &KERNEL);
+            convolve_vertical(&self.wide_b, &mut self.wide_a, TAPS, &KERNEL);
+            // The frost cloud, over the base: a wider blur of what is already
+            // blurred, folded in as it is written, so it needs no third buffer.
+            convolve_horizontal(&self.wide_a, &mut self.wide_b, CLOUD_TAPS, &CLOUD_KERNEL);
+            convolve_vertical_frost(&self.wide_b, &mut self.wide_a, CLOUD_TAPS, &CLOUD_KERNEL);
+        }
         to_srgb(&self.wide_a, &self.blur);
 
         // 3. The interior: the blurred backdrop, tinted, under the panel's
@@ -850,7 +929,7 @@ fn downsample_linear_refracted(
     // capture we have - and it replaces a quadratic over half the surface that
     // was ten times too weak at the rim and seventeen times too wide.
     let band = (bounds.h / 4).min(20).max(1);
-    let push = (bounds.h / 2).min(60);
+    let push = (bounds.h / 2).min(material().push());
 
     for y in 0..height {
         for x in 0..width {

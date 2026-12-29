@@ -19,7 +19,7 @@ use kit::blend::Color;
 use kit::component::{
     Button, Card, Field, ListRow, RailItem, Slider, State, Titlebar, Toggle, WindowFrame,
 };
-use kit::compositor::{Compositor, Damage};
+use desktop::compositor::{Compositor, Cursor, Damage};
 use desktop::{Desktop, Layout, PANEL_COUNT};
 use kit::glass::{self, Glass, GlassBuffers};
 use kit::icons::Icon;
@@ -415,7 +415,8 @@ fn desktop_timing() {
             format(),
             GlassBuffers {
                 blur: buffer(lw * lh),
-                scratch: buffer(lw * lh),
+                wide_a: buffer(lw * lh * 2),
+                wide_b: buffer(lw * lh * 2),
                 backdrop: buffer(bw * bh),
                 layer: buffer(yw * yh),
                 shadow: Box::leak(vec![0u8; sw * sh].into_boxed_slice()),
@@ -452,6 +453,32 @@ fn desktop() {
     }
     let width = Layout::DESIGN_WIDTH as usize;
     let height = Layout::DESIGN_HEIGHT as usize;
+
+    // The backdrop and the material are values rather than build-time
+    // constants, so one binary can render the desktop more than one way and the
+    // frames can be put side by side:
+    //
+    //     cargo gallery -- --backdrop=horizon --material=tight
+    //
+    // The dunes and the current material stay the defaults, and nothing
+    // switches either at boot.
+    let name = std::env::args()
+        .find_map(|a| a.strip_prefix("--backdrop=").map(str::to_owned))
+        .unwrap_or_else(|| "dunes".to_string());
+    match name.as_str() {
+        "detail" => kit::backdrop::set_backdrop(kit::backdrop::Backdrop::Detail),
+        "horizon" => kit::backdrop::set_backdrop(kit::backdrop::Backdrop::Horizon),
+        _ => kit::backdrop::set_backdrop(kit::backdrop::Backdrop::Dunes),
+    }
+    let material = std::env::args()
+        .find_map(|a| a.strip_prefix("--material=").map(str::to_owned))
+        .unwrap_or_else(|| "current".to_string());
+    match material.as_str() {
+        "tight" => glass::set_material(glass::Material::Tight),
+        _ => glass::set_material(glass::Material::Current),
+    }
+    let stem = format!("{}-{}", name, material);
+
     let screen = surface(width, height);
     let layout = Layout::for_screen(width as i32, height as i32);
 
@@ -467,7 +494,8 @@ fn desktop() {
             format(),
             GlassBuffers {
                 blur: buffer(blur_width * blur_height),
-                scratch: buffer(blur_width * blur_height),
+                wide_a: buffer(blur_width * blur_height * 2),
+                wide_b: buffer(blur_width * blur_height * 2),
                 backdrop: buffer(backdrop_width * backdrop_height),
                 layer: buffer(layer_width * layer_height),
                 shadow: Box::leak(vec![0u8; shadow_width * shadow_height].into_boxed_slice()),
@@ -512,7 +540,8 @@ fn desktop() {
             backdrop,
             &desktop.panel_shape(index),
             desktop.panel_tint(index),
-            &Bevel::DEFAULT,
+            &Bevel::current(),
+            desktop.light_direction(index),
         );
     }
     {
@@ -540,7 +569,7 @@ fn desktop() {
         now += 16;
     }
     input.pointer.buttons = 0;
-    compositor.set_cursor(kit::compositor::Cursor {
+    compositor.set_cursor(Cursor {
         x: input.pointer.x,
         y: input.pointer.y,
         visible: true,
@@ -550,11 +579,14 @@ fn desktop() {
         let layers = desktop.layers();
         compositor.present(&screen, &mut damage, &layers, &mut |surface, region| {
             desktop.paint(surface, region)
+        }, &mut |surface, region| {
+            desktop.paint_overlay(surface, region)
         });
     }
 
     image_from(&screen)
-        .save("gallery/desktop.png")
-        .expect("write desktop.png");
+        .save(&format!("gallery/desktop-{}.png", stem))
+        .expect("write desktop png");
+    println!("desktop: gallery/desktop-{}.png", stem);
     let _ = Color::BLACK;
 }
