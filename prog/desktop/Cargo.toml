@@ -1,0 +1,23 @@
+[package]
+name = "lubb-prog-desktop"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+description = "The desktop as a program: its own image, loaded into its own space."
+
+[[bin]]
+name = "desktop-program"
+path = "src/main.rs"
+test = false
+bench = false
+
+[dependencies]
+abi = { package = "lubb-abi", path = "../../crates/abi" }
+tokens = { package = "lubb-tokens", path = "../../crates/tokens" }
+gfx = { package = "lubb-gfx", path = "../../crates/gfx" }
+glass = { package = "lubb-glass", path = "../../crates/glass" }
+motion = { package = "lubb-motion", path = "../../crates/motion" }
+ty = { package = "lubb-type", path = "../../crates/type" }
+widgets = { package = "lubb-widgets", path = "../../crates/widgets" }
+kit = { package = "lubb-kit", path = "../../kit" }
+desktop = { package = "lubb-desktop", path = "../../desktop" }
