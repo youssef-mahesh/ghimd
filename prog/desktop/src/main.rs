@@ -850,9 +850,12 @@ pub extern "C" fn _start() -> ! {
     debug_write(b"desktop: the screen was painted\n");
     // The windows, bottom of the stack first, each built from the frame the
     // desktop has just been blitted into: a window is not in its own backdrop,
-    // which is the whole of what a window's glass needs.
-    let windows_started = rdtsc();
+    // which is the whole of what a window's glass needs. The slots and the
+    // rectangles outlive this block: every frame after it asks the compositor
+    // where the windows are now, not where they were born.
     let mut slots: [usize; 2] = [0; 2];
+    let mut last_rects: [kit::surface::Rect; 2] = [desktop.window_rect(0), desktop.window_rect(1)];
+    let windows_started = rdtsc();
     {
         let order = desktop.window_order();
         for position in 0..2 {
@@ -1099,6 +1102,7 @@ pub extern "C" fn _start() -> ! {
     let mut power = abi::service::mock::Mock::new();
     let mut damage = desktop::compositor::Damage::new();
     let mut frames = 0u64;
+    let mut buttons: u8 = 0;
     // The numbers the right panel prints are the frame loop's own: it measures
     // what it costs, how much it damaged and how often it runs, and takes the
     // machine's counters from the page.
@@ -1166,8 +1170,39 @@ pub extern "C" fn _start() -> ! {
             &mut power,
             &mut damage,
         );
+        // The windows, every frame: the compositor's stack and the windows'
+        // places follow the desktop's. Without this the model moves and the
+        // screen does not - a drag updated the rectangle the panel printed and
+        // left the pixels where they were born, which is a claim on screen
+        // rather than a window.
+        scene::window_frame(
+            &mut windows,
+            &mut desktop,
+            &mut compositor,
+            &mut slots,
+            &mut last_rects,
+            &mut damage,
+            format,
+        );
         crumb(51);
         let pointer = input.pointer();
+        // The buttons, when they change: a pointer that moves but never
+        // presses is the difference between a cursor and an input device, and
+        // one line at the moment of the press says which of the two this is.
+        if pointer.buttons != buttons {
+            buttons = pointer.buttons;
+            let mut line = gfx::fmt::Buf::new();
+            line.push_str("program: buttons ")
+                .push_u64(buttons as u64)
+                .push_str(" at frame ")
+                .push_u64(frames)
+                .push_str(", pointer ")
+                .push_u64(pointer.x as u64)
+                .push_str(",")
+                .push_u64(pointer.y as u64)
+                .push_str("\n");
+            debug_write(line.as_str().as_bytes());
+        }
         let previous = compositor.cursor();
         let cursor = desktop::compositor::Cursor {
             x: pointer.x,
@@ -1253,6 +1288,14 @@ pub extern "C" fn _start() -> ! {
                 // locals: the panel prints what the desktop holds, so if these
                 // two numbers differ from the pair above, the assignment is
                 // not reaching the struct the paint reads.
+                .push_str(", window ")
+                .push_u64(desktop.window_rect(0).x as u64)
+                .push_str(",")
+                .push_u64(desktop.window_rect(0).y as u64)
+                .push_str(" and ")
+                .push_u64(desktop.window_rect(1).x as u64)
+                .push_str(",")
+                .push_u64(desktop.window_rect(1).y as u64)
                 .push_str(", in the desktop ")
                 .push_u64(desktop.stats.frames)
                 .push_str(" frames, ")
