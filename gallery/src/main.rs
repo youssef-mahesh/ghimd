@@ -477,7 +477,16 @@ fn desktop() {
         "tight" => glass::set_material(glass::Material::Tight),
         _ => glass::set_material(glass::Material::Current),
     }
-    let stem = format!("{}-{}", name, material);
+    let stem = format!(
+        "{}-{}{}",
+        name,
+        material,
+        if std::env::args().any(|a| a == "--text") {
+            "-text"
+        } else {
+            ""
+        }
+    );
 
     let screen = surface(width, height);
     let layout = Layout::for_screen(width as i32, height as i32);
@@ -532,6 +541,48 @@ fn desktop() {
     let backplate = surface(width, height);
     let mut compositor = Compositor::new(backplate, surface(width, height));
     compositor.build_background(&screen, &desktop.scene());
+
+    // A body of text behind the panels, for the material comparison:
+    //
+    //     cargo gallery -- --text --material=tight
+    //
+    // The scene has almost no detail at the scale a frost keeps - its own
+    // nine-pixel detail is 10.8 levels and it spans 72 levels of red minus
+    // blue - so a change in the frost is absorbed by it. Text is the opposite,
+    // a stroke every few pixels, and it is what the glass will actually sit
+    // over on a real desktop. It starts at x=40, outside the main panel's left
+    // edge at x=112, so the same words are sharp on one side of the edge and
+    // seen through the glass on the other.
+    if std::env::args().any(|a| a == "--text") {
+        let lines = [
+            "the quick brown fox jumps over the lazy dog 0123456789",
+            "sphinx of black quartz judge my vow 0123456789 abcdefgh",
+            "pack my box with five dozen liquor jugs 0123456789",
+            "how vexingly quick daft zebras jump 0123456789 abcdef",
+            "the five boxing wizards jump quickly 0123456789 abcdef",
+            "jackdaws love my big sphinx of quartz 0123456789 abcd",
+            "bright vixens jump dozy fowl quack 0123456789 abcdefg",
+            "waltz bad nymph for quick jigs vex 0123456789 abcdefgh",
+            "the quick brown fox jumps over the lazy dog 0123456789",
+        ];
+        let mut y = 548;
+        for line in lines {
+            // Through the compositor's own handle: the backplate was moved
+            // into it, and drawing through a second Surface over the same
+            // pointer would be two handles on one buffer for no gain.
+            text::draw(
+                compositor.backdrop(),
+                40,
+                y,
+                line,
+                Style::Mono13,
+                color::TEXT_PRIMARY,
+                compositor.backdrop().bounds(),
+            );
+            y += 17;
+        }
+    }
+
     // The glass is built from the background, not from the screen: the panels
     // blur what is behind them, and what is behind them is the backplate.
     for index in 0..PANEL_COUNT {
