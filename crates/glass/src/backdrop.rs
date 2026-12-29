@@ -438,11 +438,24 @@ fn paint_with(target: &Surface, area: Rect, detail: bool) {
 /// same order, computed twice per cell instead of four times per pixel. The
 /// interpolation is untouched, which is why the output is identical rather than
 /// nearly identical.
+/// How many rows a cell can be, for the fraction table below. A cell is the
+/// width divided by two hundred to five hundred and twenty, so six rows at
+/// 1280; the table is sized well past that and the division kept for any scene
+/// wider than it.
+const MAX_CELL: usize = 64;
+
 struct NoiseColumn {
     cell: i32,
     cx: i32,
     fx: u32,
     cy: i32,
+    /// How far into the current cell the row being asked for is: the row minus
+    /// the cell's first row. Carried forward a row at a time, because the rows
+    /// only ever move forward.
+    into: i32,
+    /// `into * 255 / cell` for every `into` a cell can have, computed once per
+    /// column instead of divided out of every pixel.
+    fractions: [u32; MAX_CELL],
     a: u32,
     b: u32,
     c: u32,
@@ -455,11 +468,21 @@ impl NoiseColumn {
         let cx = x.div_euclid(cell);
         let fx = (x.rem_euclid(cell) * 255 / cell) as u32;
         let cy = first_y.div_euclid(cell);
+        let into = first_y.rem_euclid(cell);
+        let mut fractions = [0u32; MAX_CELL];
+        let mut index = 0;
+        let limit = if cell as usize > MAX_CELL { 0 } else { cell as usize };
+        while index < limit {
+            fractions[index] = (index as i32 * 255 / cell) as u32;
+            index += 1;
+        }
         Self {
             cell,
             cx,
             fx,
             cy,
+            into,
+            fractions,
             a: hash(cx, cy) & 0xff,
             b: hash(cx + 1, cy) & 0xff,
             c: hash(cx, cy + 1) & 0xff,
@@ -468,15 +491,27 @@ impl NoiseColumn {
     }
 
     fn value(&mut self, y: i32) -> u32 {
-        let cy = y.div_euclid(self.cell);
-        while self.cy < cy {
+        // Where this row sits inside its cell, without asking the row number
+        // and dividing it twice. `div_euclid` and `rem_euclid` were six integer
+        // divisions a pixel across the three octaves, and an integer division
+        // is not one instruction here: it is a helper call the emulator
+        // interprets. The rows only move forward, so this is a subtraction, a
+        // compare, and a table read.
+        let mut into = y - self.cy * self.cell;
+        while into >= self.cell {
+            into -= self.cell;
             self.cy += 1;
             self.a = self.c;
             self.b = self.d;
             self.c = hash(self.cx, self.cy + 1) & 0xff;
             self.d = hash(self.cx + 1, self.cy + 1) & 0xff;
         }
-        let fy = (y.rem_euclid(self.cell) * 255 / self.cell) as u32;
+        self.into = into;
+        let fy = if (self.cell as usize) < MAX_CELL {
+            self.fractions[into as usize]
+        } else {
+            (into * 255 / self.cell) as u32
+        };
         let top = self.a * (255 - self.fx) + self.b * self.fx;
         let bottom = self.c * (255 - self.fx) + self.d * self.fx;
         (top * (255 - fy) + bottom * fy) / (255 * 255)
