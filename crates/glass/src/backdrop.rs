@@ -265,10 +265,22 @@ fn paint_with(target: &Surface, area: Rect, detail: bool) {
     // logarithm and an exponential, and there are 1,024,000 pixels.
     const MAX_ROWS: usize = 1024;
     let mut ramp_rows = [0.0f32; MAX_ROWS];
+    // Everything about a row that does not depend on the column: the row's own
+    // height fraction, the sun's distance from it, and the vignette's. Each was
+    // a division inside the pixel loop - `(y - area.y) / height`,
+    // `(ny - 0.74) / 0.18`, `(ny - 0.5) / 0.82` - and each of them is the same
+    // number for all 1280 pixels of its row. Computed here and read there, from
+    // the same expression, so they are the same numbers.
+    let mut ny_rows = [0.0f32; MAX_ROWS];
+    let mut sun_rows = [0.0f32; MAX_ROWS];
+    let mut radius_rows = [0.0f32; MAX_ROWS];
     let rows = area.h.max(0) as usize;
     let mut index = 0;
     while index < rows && index < MAX_ROWS {
         let ny = index as f32 / height;
+        ny_rows[index] = ny;
+        sun_rows[index] = sq((ny - 0.74) / 0.18);
+        radius_rows[index] = sq((ny - 0.5) / 0.82);
         ramp_rows[index] = f_pow(clamp(ny / 0.95, 0.0, 1.0), 1.6);
         index += 1;
     }
@@ -302,11 +314,26 @@ fn paint_with(target: &Surface, area: Rect, detail: bool) {
 
         for y in area.y..area.bottom() {
             let row = (y - area.y) as usize;
-            let ny = (y - area.y) as f32 / height;
-            let ramp = if row < MAX_ROWS {
+            let cached = row < MAX_ROWS;
+            let ny = if cached {
+                ny_rows[row]
+            } else {
+                (y - area.y) as f32 / height
+            };
+            let ramp = if cached {
                 ramp_rows[row]
             } else {
                 f_pow(clamp(ny / 0.95, 0.0, 1.0), 1.6)
+            };
+            let sun_row = if cached {
+                sun_rows[row]
+            } else {
+                sq((ny - 0.74) / 0.18)
+            };
+            let radius_row = if cached {
+                radius_rows[row]
+            } else {
+                sq((ny - 0.5) / 0.82)
             };
             let mut r = 14.0 + 64.0 * ramp;
             let mut g = 12.0 + 32.0 * ramp;
@@ -315,7 +342,7 @@ fn paint_with(target: &Surface, area: Rect, detail: bool) {
             // The sun, low and left of centre. Past four sigmas the lobe is
             // below a thousandth of a level, so the exponential is skipped
             // rather than evaluated and found to be nothing.
-            let offset = sun_x + sq((ny - 0.74) / 0.18);
+            let offset = sun_x + sun_row;
             if offset < 16.0 {
                 let sun = f_exp(-offset);
                 r += sun * 140.0;
@@ -396,7 +423,7 @@ fn paint_with(target: &Surface, area: Rect, detail: bool) {
             // the frame. Testing the squared radius first skips a square root
             // that is twenty-four Newton steps and a power on top of it: the
             // same answer, because inside the radius the answer is one.
-            let radius_squared = radius_x + sq((ny - 0.5) / 0.82);
+            let radius_squared = radius_x + radius_row;
             let fall = if radius_squared <= 0.36 * 0.36 {
                 1.0
             } else {
