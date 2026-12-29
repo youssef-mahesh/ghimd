@@ -21,12 +21,15 @@ fn debug_write(text: &[u8]) {
     unsafe {
         asm!(
             "syscall",
-            in("rax") 60u64,
-            in("rdi") text.as_ptr() as u64,
-            in("rsi") text.len() as u64,
-            in("rdx") 0u64,
+            inout("rax") 60u64 => _,
+            inout("rdi") text.as_ptr() as u64 => _,
+            inout("rsi") text.len() as u64 => _,
+            inout("rdx") 0u64 => _,
             out("rcx") _,
             out("r11") _,
+            out("r8") _,
+            out("r9") _,
+            out("r10") _,
         );
     }
 }
@@ -713,7 +716,18 @@ pub extern "C" fn _start() -> ! {
             // SAFETY: YIELD is number 1, the call a thread with no handles
             // makes to give up its turn; it clobbers rcx and r11.
             unsafe {
-                asm!("syscall", in("rax") 1u64, out("rcx") _, out("r11") _);
+                asm!(
+                    "syscall",
+                    inout("rax") 1u64 => _,
+                    out("rcx") _,
+                    out("r11") _,
+                    out("rdi") _,
+                    out("rsi") _,
+                    out("rdx") _,
+                    out("r8") _,
+                    out("r9") _,
+                    out("r10") _,
+                );
             }
         }
     }
