@@ -202,6 +202,169 @@ fn rdtsc() -> u64 {
     ((high as u64) << 32) | low as u64
 }
 
+/// The frame-interval histogram's bucket edges, in milliseconds.
+///
+/// Twelve one-millisecond buckets cover 0 to 12: that is where a frame lands
+/// when the pacing is not what holds it back. The tail is coarse - 16, 20, 24,
+/// 32 - because what a slow frame is worth knowing is that it happened, not
+/// how far past the edge it went. One bucket past the last edge holds the rest.
+const BUCKET_EDGES: [f32; 16] = [
+    1.0, 2.0, 3.0, 4.0, 5.0, 6.0, 7.0, 8.0, 9.0, 10.0, 11.0, 12.0, 16.0, 20.0, 24.0, 32.0,
+];
+
+/// The edges, and the overflow bucket above them.
+const BUCKETS: usize = BUCKET_EDGES.len() + 1;
+
+/// One label per bucket: the range it covers, so a count reads without the
+/// reader holding the edge table in their head.
+const BUCKET_LABELS: [&str; BUCKETS] = [
+    "0-1", "1-2", "2-3", "3-4", "4-5", "5-6", "6-7", "7-8", "8-9", "9-10", "10-11", "11-12",
+    "12-16", "16-20", "20-24", "24-32", "32+",
+];
+
+/// Which bucket a frame interval falls in.
+fn bucket_of(millis: f32) -> usize {
+    for (index, edge) in BUCKET_EDGES.iter().enumerate() {
+        if millis < *edge {
+            return index;
+        }
+    }
+    BUCKET_EDGES.len()
+}
+
+/// A serial line longer than the 128-byte `Buf` the screen's text is built in.
+///
+/// The kernel prefixes every write from a program with the tick it was made at,
+/// so a line sent in pieces comes back as several lines with several prefixes.
+/// One line means one write, which means a buffer that holds the whole thing.
+struct Line {
+    bytes: [u8; 768],
+    len: usize,
+}
+
+impl Line {
+    const fn new() -> Self {
+        Self {
+            bytes: [0; 768],
+            len: 0,
+        }
+    }
+
+    fn push_str(&mut self, text: &str) -> &mut Self {
+        for byte in text.bytes() {
+            self.push_byte(byte);
+        }
+        self
+    }
+
+    fn push_u64(&mut self, value: u64) -> &mut Self {
+        let mut digits = [0u8; 20];
+        let mut count = 0;
+        let mut remaining = value;
+        loop {
+            digits[count] = b'0' + (remaining % 10) as u8;
+            remaining /= 10;
+            count += 1;
+            if remaining == 0 || count == 20 {
+                break;
+            }
+        }
+        while count > 0 {
+            count -= 1;
+            self.push_byte(digits[count]);
+        }
+        self
+    }
+
+    /// Two decimal places, rounded the way `Buf::push_fixed2` rounds.
+    fn push_fixed2(&mut self, value: f32) -> &mut Self {
+        if !(value.is_finite()) || value < 0.0 {
+            return self.push_str("--");
+        }
+        let hundredths = (value * 100.0 + 0.5) as u64;
+        self.push_u64(hundredths / 100);
+        self.push_byte(b'.');
+        let rest = hundredths % 100;
+        if rest < 10 {
+            self.push_byte(b'0');
+        }
+        self.push_u64(rest)
+    }
+
+    fn push_byte(&mut self, byte: u8) {
+        if self.len < self.bytes.len() {
+            self.bytes[self.len] = byte;
+            self.len += 1;
+        }
+    }
+
+    fn write(&self) {
+        debug_write(&self.bytes[..self.len]);
+    }
+}
+
+/// The histogram, once, as one line on the serial console.
+///
+/// `samples` counts frame periods: the loop's first turn is the distance from
+/// setting up to arriving, not a period, and is left out of the count.
+fn print_histogram(
+    samples: u64,
+    buckets: &[u64; BUCKETS],
+    min: f32,
+    max: f32,
+    mean: f32,
+    span_ms: f32,
+) {
+    // The bucket the middle sample is in, and the one the ninety-fifth
+    // percentile is in, found by walking the cumulative count: a bucket array
+    // is already in order and there is nothing to sort.
+    let mut median = BUCKETS - 1;
+    let mut p95 = BUCKETS - 1;
+    let mut cumulative = 0u64;
+    for index in 0..BUCKETS {
+        cumulative += buckets[index];
+        if cumulative * 2 >= samples {
+            median = index;
+            break;
+        }
+    }
+    cumulative = 0;
+    for index in 0..BUCKETS {
+        cumulative += buckets[index];
+        if cumulative * 100 >= samples * 95 {
+            p95 = index;
+            break;
+        }
+    }
+
+    let mut line = Line::new();
+    line.push_str("program: frame interval histogram over ")
+        .push_u64(samples)
+        .push_str(" frames (frame time from rdtsc, one sample a frame): min ")
+        .push_fixed2(min)
+        .push_str(" ms, median in bucket ")
+        .push_str(BUCKET_LABELS[median])
+        .push_str(" ms, p95 in bucket ")
+        .push_str(BUCKET_LABELS[p95])
+        .push_str(" ms, max ")
+        .push_fixed2(max)
+        .push_str(" ms; counts (ms) ");
+    for index in 0..BUCKETS {
+        line.push_str(BUCKET_LABELS[index])
+            .push_str(":")
+            .push_u64(buckets[index])
+            .push_str(if index + 1 == BUCKETS { "; " } else { ", " });
+    }
+    line.push_str("mean ")
+        .push_fixed2(mean)
+        .push_str(" ms, ")
+        .push_fixed2(if mean > 0.0 { 1000.0 / mean } else { 0.0 })
+        .push_str(" fps over ")
+        .push_fixed2(span_ms / 1000.0)
+        .push_str(" s. Median and p95 are the bucket that contains them, not an interpolated value.\n");
+    line.write();
+}
+
 #[no_mangle]
 pub extern "C" fn _start() -> ! {
     // The tick this program began at: the first frame's distance from power-on
@@ -618,6 +781,13 @@ pub extern "C" fn _start() -> ! {
     }
     let mut last = rdtsc();
     let mut last_millis = clock.millis();
+    // The distribution the panel's one sample stands in for: every frame
+    // counted into a bucket, so the rate can be read off the whole run.
+    let mut buckets = [0u64; BUCKETS];
+    let mut samples = 0u64;
+    let mut frame_min = f32::MAX;
+    let mut frame_max = 0.0f32;
+    let loop_start = rdtsc();
     loop {
         crumb(50);
         // The numbers first: the panel prints what the desktop holds, and the
@@ -629,7 +799,24 @@ pub extern "C" fn _start() -> ! {
         desktop.stats.frame_ms = frame_millis;
         desktop.stats.interval_ms = now_millis.wrapping_sub(last_millis) as f32;
         frames += 1;
+        // The first turn is the distance from setting up to arriving, not a
+        // frame period; a 0.01 ms sample at the bottom of the histogram would
+        // be that artefact rather than a fast frame.
+        if frames > 1 {
+            buckets[bucket_of(frame_millis)] += 1;
+            samples += 1;
+            if frame_millis < frame_min {
+                frame_min = frame_millis;
+            }
+            if frame_millis > frame_max {
+                frame_max = frame_millis;
+            }
+        }
         desktop.stats.frames = frames;
+        // The mean over every frame since the loop started, not the last one:
+        // the panel has a row for the rate, and this is what it is 1000 over.
+        desktop.stats.mean_frame_ms =
+            (now.wrapping_sub(loop_start) as f64 / per_millisecond as f64 / frames as f64) as f32;
         desktop.stats.ticks = machine.read(abi::machine::TIMER_LINE);
         desktop.stats.interrupts = machine.read(abi::machine::INTERRUPTS);
         desktop.stats.memory_free = machine.read(abi::machine::MEMORY_FREE);
@@ -680,6 +867,19 @@ pub extern "C" fn _start() -> ! {
             );
         }
         crumb(53);
+        // The histogram, once, when there are enough frames behind it to be a
+        // rate rather than an anecdote.
+        if frames == 1800 {
+            print_histogram(
+                samples,
+                &buckets,
+                frame_min,
+                frame_max,
+                (now.wrapping_sub(loop_start) as f64 / per_millisecond as f64 / samples as f64)
+                    as f32,
+                (now.wrapping_sub(loop_start) as f64 / per_millisecond as f64) as f32,
+            );
+        }
         if frames % 600 == 0 {
             let mut line = gfx::fmt::Buf::new();
             line.push_str("program: frames ")

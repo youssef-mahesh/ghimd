@@ -540,6 +540,10 @@ pub enum Hit {
 #[derive(Clone, Copy)]
 pub struct FrameStats {
     pub frame_ms: f32,
+    /// The mean frame period over every frame since the loop started, in
+    /// milliseconds. `frame_ms` is the last frame and `interval_ms` the last
+    /// turn of the clock; this is the only one of the three that is a rate.
+    pub mean_frame_ms: f32,
     /// What the last glass rebuild cost, in milliseconds. A rebuild happens
     /// when the backdrop or the layout changes, not every frame, so this is
     /// usually the last one rather than the current one - and once the scene
@@ -572,6 +576,7 @@ impl FrameStats {
     pub const fn new() -> Self {
         Self {
             frame_ms: 0.0,
+            mean_frame_ms: 0.0,
             glass_ms: 0.0,
             interval_ms: 0.0,
             damaged: 0,
@@ -2010,6 +2015,15 @@ impl Desktop {
         area.push_u64(self.stats.damage_area.max(0) as u64).push_str(" px");
         let mut frames = Buf::new();
         frames.push_u64(self.stats.frames);
+        // The rate, from the mean over the whole run. The interval above is
+        // the last frame, and 1000 over it is what a sample calls the rate;
+        // this is what the frames actually came out at.
+        let mut mean = Buf::new();
+        if self.stats.mean_frame_ms > 0.0 {
+            mean.push_fixed2(1000.0 / self.stats.mean_frame_ms).push_str(" fps");
+        } else {
+            mean.push_str("-- fps");
+        }
         let mut fps = Buf::new();
         if self.stats.interval_ms > 0.0 {
             fps.push_fixed2(1000.0 / self.stats.interval_ms).push_str(" fps");
@@ -2026,11 +2040,12 @@ impl Desktop {
         // Named sections, each with one number that is the eye's first stop.
         // A long column of label/value pairs has no first stop anywhere, which
         // is what made this panel read as a dump rather than as a report.
-        let frame_rows: [(&str, &str); 4] = [
+        let frame_rows: [(&str, &str); 5] = [
             ("interval", interval.as_str()),
             ("regions", damaged.as_str()),
             ("area", area.as_str()),
             ("frames", frames.as_str()),
+            ("mean", mean.as_str()),
         ];
         let scheduler_rows: [(&str, &str); 3] = [
             ("ticks", ticks.as_str()),
