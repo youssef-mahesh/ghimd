@@ -405,7 +405,8 @@ fn paint_with(target: &Surface, area: Rect, detail: bool) {
                 if over <= 0.0 {
                     1.0
                 } else {
-                    clamp(1.0 - 0.50 * f_pow(clamp(over, 0.0, 2.0), 1.5), 0.42, 1.0)
+                    let over = clamp(over, 0.0, 2.0);
+                    clamp(1.0 - 0.50 * (over * f_sqrt(over)), 0.42, 1.0)
                 }
             };
             r *= fall;
@@ -577,13 +578,26 @@ fn f_sqrt(value: f32) -> f32 {
     if value <= 0.0 {
         return 0.0;
     }
-    let mut guess = value;
-    let mut step = 0;
-    while step < 24 {
-        guess = 0.5 * (guess + value / guess);
-        step += 1;
+    #[cfg(target_arch = "x86_64")]
+    {
+        // One instruction, correctly rounded. The Newton loop this replaces
+        // was twenty-four steps with a division in each, and the vignette
+        // calls it once per pixel: it was two thirds of the whole bake.
+        unsafe {
+            let root = core::arch::x86_64::_mm_sqrt_ss(core::arch::x86_64::_mm_set_ss(value));
+            return core::arch::x86_64::_mm_cvtss_f32(root);
+        }
     }
-    guess
+    #[cfg(not(target_arch = "x86_64"))]
+    {
+        let mut guess = value;
+        let mut step = 0;
+        while step < 24 {
+            guess = 0.5 * (guess + value / guess);
+            step += 1;
+        }
+        guess
+    }
 }
 
 /// `e` to the power `value`, without std: `e^x = 2^k * e^r` with `r` small
