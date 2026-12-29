@@ -39,6 +39,31 @@ pub extern "C" fn _start() -> ! {
     let rim = desktop::RIM_LIFT_FOCUSED;
     let mut order: [usize; desktop::WINDOW_COUNT] = [0; desktop::WINDOW_COUNT];
     desktop::raise_to_top(&mut order, 1);
+    // The region the machine granted this program, and an allocator over it.
+    // The desktop's buffers come out of a region exactly like this one.
+    const ARENA: usize = 0x0000_0000_6000_0000;
+    const ARENA_BYTES: usize = 64 * 4096;
+    let mut bump = 0usize;
+    let mut sum = 0u64;
+    for round in 0..3u8 {
+        let start = bump;
+        if start + 4096 > ARENA_BYTES {
+            debug_write(b"desktop: DEFECT, the arena refused an allocation\n");
+            break;
+        }
+        bump = start + 4096;
+        // SAFETY: inside the region the loader mapped writable for this
+        // program, and the bump only moves up.
+        let slice = unsafe {
+            core::slice::from_raw_parts_mut((ARENA + start) as *mut u8, 4096)
+        };
+        for (index, byte) in slice.iter_mut().enumerate() {
+            *byte = (index as u8).wrapping_add(round).wrapping_mul(7);
+        }
+        for (index, byte) in slice.iter().enumerate() {
+            sum += (*byte as u64) ^ (index as u64 & 0xff);
+        }
+    }
     let mut line = gfx::fmt::Buf::new();
     line.push_str("desktop: ")
         .push_u64(windows as u64)
@@ -46,6 +71,8 @@ pub extern "C" fn _start() -> ! {
         .push_u64(rim as u64)
         .push_str(", top ")
         .push_u64(order[0] as u64)
+        .push_str(", arena sum ")
+        .push_u64(sum)
         .push_str("\n");
     debug_write(line.as_str().as_bytes());
     unsafe {
