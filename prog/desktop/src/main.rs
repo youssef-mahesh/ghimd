@@ -208,8 +208,19 @@ impl abi::service::InputService for PageInput {
         abi::service::Modifiers::NONE
     }
 
+    /// What the platform layer found, said in the panel's own words: a machine
+    /// with a 8042 has a keyboard and a mouse, and a machine with only USB
+    /// controllers has neither until there is a HID driver. The panel used to
+    /// claim the PS/2 pair whatever the machine was.
     fn describe(&self) -> &'static str {
-        "PS/2 mouse, through the machine page"
+        let bits = self.page.read(abi::machine::PLATFORM);
+        if bits & abi::machine::PLATFORM_PS2 != 0 {
+            "PS/2 keyboard and mouse, through the machine page"
+        } else if bits & abi::machine::PLATFORM_XHCI != 0 {
+            "USB only: an xHCI controller, and no driver for it yet"
+        } else {
+            "no keyboard or mouse found"
+        }
     }
 }
 
