@@ -694,6 +694,9 @@ pub struct Desktop {
     /// Which row of the service list is the current one. A row is selected by
     /// being the thing the panel is about, not by the pointer.
     selected_row: usize,
+    /// The tenth of a second the panel numbers were last painted for. They are
+    /// live, and nothing else damages the panels they sit in.
+    numbers_tenth: u64,
     /// What each of those was last painted at. A fade that has finished still
     /// has one frame left to paint, and a fade that settles between two frames
     /// damages nothing: without this the row keeps the value from the last
@@ -768,6 +771,7 @@ impl Desktop {
             hover_amounts: [Animated::new(0.0); 4],
             row_hover: [Animated::new(0.0); 4],
             selected_row: 3,
+            numbers_tenth: u64::MAX,
             hover_painted: [0.0; 8],
             focus_painted: 0.0,
             arrival_painted: 1.0,
@@ -1027,6 +1031,24 @@ impl Desktop {
             damage.add(self.layout.right);
         }
 
+        // The numbers on the panels are live, so the panels have to be told when
+        // they change. Nothing else damages them: with the pointer still and no
+        // animation running, a screen kept the numbers from whenever it was
+        // last touched - the frame counter stayed at 1 and the uptime at the
+        // moment of the last click, while the loop behind them ran at sixty
+        // frames a second. Five times a second is enough for a counter to read
+        // as live, and it is the cheapest rate that does: one refresh costs a
+        // whole panel recompose, which is two frames' worth.
+        let fifth = self.now / 200;
+        if fifth != self.numbers_tenth {
+            self.numbers_tenth = fifth;
+            for index in 0..3 {
+                damage.add(self.card_rect(index));
+            }
+            damage.add(self.layout.right);
+            damage.add(self.layout.bar);
+        }
+
         let mut events = kit::service::Events::new();
         input.poll(&mut events);
         self.pointer = input.pointer();
@@ -1146,6 +1168,20 @@ impl Desktop {
         }
         self.windows[drag.window].rect = after;
         self.windows[drag.window].moving = true;
+    }
+
+    /// The rectangle a row's band fills: the row's own hit rectangle. Public
+    /// because it is the thing a frame can be measured against - the band, the
+    /// hit test and the damage are one rectangle, and this is where that is
+    /// said.
+    pub fn row_band(&self, index: usize) -> Rect {
+        self.hit_bounds(Hit::Row(index))
+    }
+
+    /// Where the main panel's content starts, which is the box the rows are
+    /// laid out in. Public for the same reason as `row_band`.
+    pub fn content_box(&self) -> Rect {
+        self.window_frame().content_rect(self.layout.main)
     }
 
     fn hit_bounds(&self, hit: Hit) -> Rect {
@@ -1636,7 +1672,14 @@ impl Desktop {
             // under the pointer one row away reads as a two-row selection.
             let amount = if index == self.selected_row { 1.0 } else { 0.0 };
             if amount > 0.0 {
-                let band = Rect::new(self.layout.main.x, rect.y, self.layout.main.w, rect.h);
+                // The band is the row's hit rectangle - the very one the hit
+                // test matches and the damage adds, not a second derivation of
+                // it. It used to take its x and width from the window
+                // (`self.layout.main`) and only its y from the row, which made
+                // it 14 px wider than the row on each side: it ran under the
+                // panel's margin and its rounded corner, and showed through the
+                // glass of any window over it.
+                let band = self.row_band(index);
                 if band.overlaps(clip) {
                     screen.fill_rect(
                         band,

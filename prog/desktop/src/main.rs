@@ -493,6 +493,41 @@ pub extern "C" fn _start() -> ! {
     }
     crumb(44);
     debug_write(b"program: the frame is up\n");
+    // The three rectangles the row band depends on, printed once so a frame can
+    // be checked against arithmetic instead of against an impression. The band
+    // is row_band(), which is the row's hit rectangle; it must sit inside the
+    // content box and inside the window it belongs to.
+    {
+        let mut line = gfx::fmt::Buf::new();
+        let main = desktop.content_box();
+        let band = desktop.row_band(0);
+        line.push_str("program: content box ")
+            .push_u64(main.x as u64)
+            .push_str(",")
+            .push_u64(main.y as u64)
+            .push_str(" ")
+            .push_u64(main.w as u64)
+            .push_str("x")
+            .push_u64(main.h as u64)
+            .push_str(", row 0 band ")
+            .push_u64(band.x as u64)
+            .push_str(",")
+            .push_u64(band.y as u64)
+            .push_str(" ")
+            .push_u64(band.w as u64)
+            .push_str("x")
+            .push_u64(band.h as u64)
+            .push_str(", row 2 band ")
+            .push_u64(desktop.row_band(2).x as u64)
+            .push_str(",")
+            .push_u64(desktop.row_band(2).y as u64)
+            .push_str(" ")
+            .push_u64(desktop.row_band(2).w as u64)
+            .push_str("x")
+            .push_u64(desktop.row_band(2).h as u64)
+            .push_str("\n");
+        debug_write(line.as_str().as_bytes());
+    }
     let mut on_screen = 0u64;
     let mut screen_sum = 0u64;
     // The screen is read the same way the machine page is: a volatile load a
@@ -593,6 +628,10 @@ pub extern "C" fn _start() -> ! {
         compositor.set_cursor(cursor);
         crumb(52);
         desktop.stats.damaged = damage.count();
+        // The area the regions add up to, in pixels: the panel prints it next
+        // to the count, and a count with no area beside it was the one number
+        // on that panel still reading zero.
+        desktop.stats.damage_area = damage.area();
         {
             let layers = desktop.layers();
             compositor.present(
@@ -622,7 +661,17 @@ pub extern "C" fn _start() -> ! {
                 .push_u64(pointer.x as u64)
                 .push_str(",")
                 .push_u64(pointer.y as u64)
-                .push_str("\n");
+                // Read back out of the desktop, not out of the loop's own
+                // locals: the panel prints what the desktop holds, so if these
+                // two numbers differ from the pair above, the assignment is
+                // not reaching the struct the paint reads.
+                .push_str(", in the desktop ")
+                .push_u64(desktop.stats.frames)
+                .push_str(" frames, ")
+                .push_fixed2(desktop.stats.frame_ms)
+                .push_str(" ms, interval ")
+                .push_fixed2(desktop.stats.interval_ms)
+                .push_str(" ms\n");
             debug_write(line.as_str().as_bytes());
         }
         // Pace the frame and give the machine back between frames: a desktop
