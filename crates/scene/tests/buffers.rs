@@ -71,7 +71,13 @@ fn every_panel_buffer_is_inside_the_run_and_none_overlap() {
     let buffers = scene::buffers(&arena).expect("the buffers fit");
 
     let mut spans: Vec<(usize, usize)> = Vec::new();
-    for (index, panel) in buffers.panels.iter().enumerate() {
+    let panels = [
+        buffers.rail,
+        buffers.main_panel,
+        buffers.right_panel,
+        buffers.bar,
+    ];
+    for (index, panel) in panels.iter().enumerate() {
         let slices: [(&str, usize, usize); 5] = [
             ("blur", panel.blur.as_ptr() as usize, panel.blur.len() * 4),
             ("wide_a", panel.wide_a.as_ptr() as usize, panel.wide_a.len() * 4),

@@ -86,7 +86,14 @@ pub struct Buffers {
     pub backplate: &'static mut [u32],
     pub canvas: Canvas,
     pub windows: [WindowBuffers; WINDOW_COUNT],
-    pub panels: [GlassBuffers; 4],
+    /// Four panels, named rather than in an array. An array of these was the
+    /// one place a defect appeared: the fourth element came back through a
+    /// destructuring pattern with a null pointer, while the array itself read
+    /// soundly by index. See docs/desktop-port.md.
+    pub rail: GlassBuffers,
+    pub main_panel: GlassBuffers,
+    pub right_panel: GlassBuffers,
+    pub bar: GlassBuffers,
 }
 
 /// One window's memory: the canvas it draws itself into, the frame under it at
@@ -279,17 +286,18 @@ pub fn buffers<A: Arena>(arena: &A) -> Result<Buffers, &'static str> {
         };
         index += 1;
     }
-    let panels = [
-        panel(arena, RAIL_RECT)?,
-        panel(arena, MAIN_RECT)?,
-        panel(arena, RIGHT_RECT)?,
-        panel(arena, BAR_RECT)?,
-    ];
+    let rail = panel(arena, RAIL_RECT)?;
+    let main_panel = panel(arena, MAIN_RECT)?;
+    let right_panel = panel(arena, RIGHT_RECT)?;
+    let bar = panel(arena, BAR_RECT)?;
     Ok(Buffers {
         backplate,
         canvas,
         windows,
-        panels,
+        rail,
+        main_panel,
+        right_panel,
+        bar,
     })
 }
 

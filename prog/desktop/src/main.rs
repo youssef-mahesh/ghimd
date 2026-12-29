@@ -122,7 +122,7 @@ pub extern "C" fn _start() -> ! {
     let machine_counters =
         unsafe { core::slice::from_raw_parts(COUNTERS_PAGE as *const u64, 16) };
     let arena_base = machine_counters[15] as usize;
-    const ARENA_BYTES: usize = 16384 * 4096;
+    const ARENA_BYTES: usize = 8192 * 4096;
     let mut bump = 0usize;
     let mut sum = 0u64;
     for round in 0..3u8 {
@@ -204,66 +204,16 @@ pub extern "C" fn _start() -> ! {
         backplate,
         canvas: _canvas,
         mut windows,
-        panels: [rail, main_panel, right_panel, bar],
+        rail,
+        main_panel,
+        right_panel,
+        bar,
     } = buffers;
-    {
-        let panels = [&rail, &main_panel, &right_panel, &bar];
-        for (index, panel_buffers) in panels.iter().enumerate() {
-            let mut line = gfx::fmt::Buf::new();
-            line.push_str("program: buffers ")
-                .push_u64(index as u64)
-                .push_str(" blur ")
-                .push_u64(panel_buffers.blur.as_ptr() as usize as u64)
-                .push_str("/")
-                .push_u64(panel_buffers.blur.len() as u64)
-                .push_str(" wide_a ")
-                .push_u64(panel_buffers.wide_a.as_ptr() as usize as u64)
-                .push_str("/")
-                .push_u64(panel_buffers.wide_a.len() as u64)
-                .push_str(" wide_b ")
-                .push_u64(panel_buffers.wide_b.as_ptr() as usize as u64)
-                .push_str("/")
-                .push_u64(panel_buffers.wide_b.len() as u64)
-                .push_str("\n");
-            debug_write(line.as_str().as_bytes());
-        }
-    }
-    // Each panel's buffers are asked for again here, one at a time, instead
-    // of being carried out of the Buffers array: the array's last element
-    // arrives with its first three words wrong, and a fresh allocation over
-    // the same rect is sound. Wasting the array's copy is the price of a
-    // desktop that draws; the array is the thing to fix, and this is the
-    // measurement that says so.
-    let _unused_panels = (&rail, &main_panel, &right_panel, &bar);
-    {
-        // The same question for the windows: they come out of an array too, and
-        // if the array is what loses its last element's words, the second
-        // window is where it shows.
-        for (index, window) in windows.iter().enumerate() {
-            let mut line = gfx::fmt::Buf::new();
-            line.push_str("program: window ")
-                .push_u64(index as u64)
-                .push_str(" canvas ")
-                .push_u64(window.canvas.words.as_ptr() as usize as u64)
-                .push_str("/")
-                .push_u64(window.canvas.words.len() as u64)
-                .push_str(" backdrop ")
-                .push_u64(window.backdrop.as_ptr() as usize as u64)
-                .push_str("/")
-                .push_u64(window.backdrop.len() as u64)
-                .push_str(" band ")
-                .push_u64(window.band.as_ptr() as usize as u64)
-                .push_str("/")
-                .push_u64(window.band.len() as u64)
-                .push_str("\n");
-            debug_write(line.as_str().as_bytes());
-        }
-    }
     let glass = [
         {
             let mut glass = scene::make_glass(
                 scene::RAIL_RECT,
-                scene::panel(&arena, scene::RAIL_RECT).unwrap(),
+                rail,
                 format,
             );
             glass.set_face(glass::glass::Face::FRAME);
@@ -271,17 +221,17 @@ pub extern "C" fn _start() -> ! {
         },
         scene::make_glass(
             scene::MAIN_RECT,
-            scene::panel(&arena, scene::MAIN_RECT).unwrap(),
+            main_panel,
             format,
         ),
         scene::make_glass(
             scene::RIGHT_RECT,
-            scene::panel(&arena, scene::RIGHT_RECT).unwrap(),
+            right_panel,
             format,
         ),
         scene::make_glass(
             scene::BAR_RECT,
-            scene::panel(&arena, scene::BAR_RECT).unwrap(),
+            bar,
             format,
         ),
     ];
