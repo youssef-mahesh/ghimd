@@ -422,9 +422,30 @@ pub extern "C" fn _start() -> ! {
         .push_u64(arena.used() as u64)
         .push_str("\n");
     debug_write(line.as_str().as_bytes());
-    unsafe {
-        asm!("syscall", in("rax") 0u64, in("rdi") 0u64, out("rcx") _, out("r11") _);
-        asm!("ud2", options(noreturn));
+    // The frame loop is the program's now. Nothing has changed since the frame
+    // that is up - there is no input and no clock in here yet - so each turn
+    // gives the machine back rather than spinning on it: YIELD hands the rest
+    // of this thread's turn to the scheduler, the kernel's own threads run,
+    // and this one is picked again. Every so often it says so, with the
+    // machine's interrupt count read out of the counters page, which is the
+    // proof that the kernel is still alive while the desktop owns the screen.
+    let mut turns = 0u64;
+    loop {
+        turns += 1;
+        if turns % 200_000 == 0 {
+            let mut line = gfx::fmt::Buf::new();
+            line.push_str("program: frame loop alive, turns ")
+                .push_u64(turns)
+                .push_str(", interrupts ")
+                .push_u64(machine_counters[0])
+                .push_str("\n");
+            debug_write(line.as_str().as_bytes());
+        }
+        // SAFETY: YIELD is number 1, the call a thread with no handles makes to
+        // give up its turn; it clobbers rcx and r11 as every syscall does.
+        unsafe {
+            asm!("syscall", in("rax") 1u64, out("rcx") _, out("r11") _);
+        }
     }
 }
 
