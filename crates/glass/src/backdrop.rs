@@ -18,6 +18,8 @@
 use gfx::blend::Color;
 use gfx::surface::{Rect, Surface};
 
+use core::sync::atomic::{AtomicU8, Ordering};
+
 pub use tokens::scene::{Band, Ridge, Scene};
 /// A deterministic hash of a pixel: no state, no table, the same number on
 /// every boot. This is what makes the grain and the mist the same scene twice.
@@ -93,20 +95,36 @@ const DUSK_WEIGHTS: [f32; 3] = [0.55, 0.30, 0.15];
 /// is what took the bake from 4,131 ms down. Only the texture is genuinely
 /// two-dimensional.
 /// Which backdrop the desktop is drawn over. The dunes are the settled look;
-/// the detailed scene exists to give the glass something to separate, and it is
-/// a variant beside them, never a replacement.
+/// the other two are variants beside them, never replacements.
 #[derive(Clone, Copy, PartialEq, Eq)]
 pub enum Backdrop {
     Dunes,
     Detail,
+    Horizon,
 }
 
-pub const BACKDROP: Backdrop = Backdrop::Dunes;
+/// The chosen backdrop, as a value rather than a build-time constant, so two
+/// scenes can be rendered from one binary and compared on the same machine.
+/// The dunes are what it starts as, and nothing switches it at boot.
+static BACKDROP: AtomicU8 = AtomicU8::new(Backdrop::Dunes as u8);
+
+pub fn backdrop() -> Backdrop {
+    match BACKDROP.load(Ordering::Relaxed) {
+        1 => Backdrop::Detail,
+        2 => Backdrop::Horizon,
+        _ => Backdrop::Dunes,
+    }
+}
+
+pub fn set_backdrop(backdrop: Backdrop) {
+    BACKDROP.store(backdrop as u8, Ordering::Relaxed);
+}
 
 pub fn paint_scene(target: &Surface, area: Rect) {
-    match BACKDROP {
+    match backdrop() {
         Backdrop::Dunes => paint_dusk(target, area),
         Backdrop::Detail => paint_detail(target, area),
+        Backdrop::Horizon => paint_horizon(target, area),
     }
 }
 
@@ -121,6 +139,121 @@ pub fn paint_dusk(target: &Surface, area: Rect) {
 /// dispersion have something to separate.
 pub fn paint_detail(target: &Surface, area: Rect) {
     paint_with(target, area, true)
+}
+
+/// A horizon with hard edges: a bright band where the sky meets the ground, a
+/// ridge cut out of it, and a scatter of distant lights below.
+///
+/// The dunes are smooth everywhere, which is why the glass's displacement cannot
+/// be measured on them: a bend of any size lands on nearly the same colour. This
+/// scene is the opposite of that. It has three hard edges - the ridge's
+/// staircase crest, the bright band under it, and the ground's own line - and a
+/// chroma that spans about a hundred and seventy levels of red minus blue
+/// against the dunes' fifty-seven, so the refraction has an edge to break and
+/// the dispersion has a hue to separate. It is a variant beside the dunes, never
+/// a replacement.
+pub fn paint_horizon(target: &Surface, area: Rect) {
+    let width = area.w.max(1) as f32;
+    let height = area.h.max(1) as f32;
+    /// Where the ground line sits, as a fraction of the frame's height.
+    const HORIZON: f32 = 0.62;
+
+    for x in area.x..area.right() {
+        let nx = (x - area.x) as f32 / width;
+        let radius_x = sq((nx - 0.5) / 0.82);
+
+        // The crest, one per column: a slow swell plus a saw seven pixels wide.
+        // The saw is what makes the crest a staircase rather than a curve, and a
+        // staircase is a hard edge for the glass to bend.
+        let swell = 0.055 * f_sin(TAU * nx * 1.7 + 0.9) + 0.022 * f_sin(TAU * nx * 4.3 + 2.1);
+        let saw = ((hash(x / 7, 11) & 0xff) as f32 / 255.0 - 0.5) * 0.026;
+        let crest = HORIZON - 0.13 + swell + saw;
+
+        for y in area.y..area.bottom() {
+            let ny = (y - area.y) as f32 / height;
+            let mut r;
+            let mut g;
+            let mut b;
+
+            if ny < crest {
+                // The sky: deep and cool at the top, pale at the horizon. It is
+                // the only blue in the frame, so a channel displaced by a
+                // different distance reads as a colour rather than as a level.
+                // The ramp is against the horizon and not against the crest:
+                // scaling it by the crest would give every seven-pixel column
+                // its own ramp, which reads as vertical striping rather than as
+                // sky.
+                let t = clamp(ny / HORIZON, 0.0, 1.0);
+                r = 4.0 + 34.0 * t * t;
+                g = 8.0 + 62.0 * t * t;
+                b = 28.0 + 116.0 * t;
+            } else {
+                // Under the crest: the lit band, nine pixels and gone, then the
+                // ground. The band is the bright horizon and the ridge's
+                // silhouette cutting into it is the hard line.
+                let below = (ny - crest) * height;
+                let band = if below < 9.0 { f_exp(-below / 2.6) } else { 0.0 };
+                let ground = 1.0 - clamp(below / 90.0, 0.0, 1.0);
+                r = 150.0 * band + 26.0 * ground + 3.0;
+                g = 158.0 * band + 15.0 * ground + 3.0;
+                b = 148.0 * band + 9.0 * ground + 5.0;
+
+                // Distant lights: three cells in eight, on a hashed position,
+                // warm or cool. They are the smallest thing in the frame and the
+                // only saturated pixels the dispersion can bend.
+                let cell_x = x.div_euclid(64);
+                let cell_y = y.div_euclid(64);
+                let h = hash(cell_x, cell_y);
+                if (h & 7) < 3 {
+                    let light_x = (cell_x * 64) as f32 + ((h >> 3) & 0x3f) as f32;
+                    let light_y = (cell_y * 64) as f32 + ((h >> 9) & 0x3f) as f32;
+                    let dx = x as f32 - light_x;
+                    let dy = y as f32 - light_y;
+                    let d2 = dx * dx + dy * dy;
+                    if d2 < 10.0 {
+                        let k = f_exp(-d2 / 2.0);
+                        if (h >> 15) & 1 == 0 {
+                            r += 210.0 * k;
+                            g += 150.0 * k;
+                            b += 84.0 * k;
+                        } else {
+                            r += 120.0 * k;
+                            g += 180.0 * k;
+                            b += 220.0 * k;
+                        }
+                    }
+                }
+            }
+
+            // The vignette, the same one the dunes have: the frame falls away at
+            // its corners and the middle stays the scene.
+            let radius_squared = radius_x + sq((ny - 0.5) / 0.82);
+            let fall = if radius_squared <= 0.36 * 0.36 {
+                1.0
+            } else {
+                let over = f_sqrt(radius_squared) - 0.36;
+                if over <= 0.0 {
+                    1.0
+                } else {
+                    clamp(1.0 - 0.50 * f_pow(clamp(over, 0.0, 2.0), 1.5), 0.42, 1.0)
+                }
+            };
+            r *= fall;
+            g *= fall;
+            b *= fall;
+
+            let dither = (hash(x, y) & 0xff) as f32 / 255.0 - 0.5;
+            target.write(
+                x,
+                y,
+                Color::rgb(
+                    (clamp(r + dither, 0.0, 255.0) + 0.5) as u8,
+                    (clamp(g + dither, 0.0, 255.0) + 0.5) as u8,
+                    (clamp(b + dither, 0.0, 255.0) + 0.5) as u8,
+                ),
+            );
+        }
+    }
 }
 
 fn paint_with(target: &Surface, area: Rect, detail: bool) {
