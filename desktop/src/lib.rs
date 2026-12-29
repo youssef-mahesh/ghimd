@@ -289,8 +289,11 @@ pub const WINDOW_COUNT: usize = 2;
 /// canvas is - and its position is not: this is the rectangle it is born at,
 /// and the pointer is what moves it after that.
 pub const WINDOW_START: [Rect; WINDOW_COUNT] = [
-    Rect::new(430, 300, 420, 280),
-    Rect::new(560, 430, 380, 240),
+    // Below the panel's rows, not over them: a window that opens across the
+    // overview's own detail column hides the numbers the desktop exists to
+    // show. The detail column ends at y 440, so both windows are born under it.
+    Rect::new(180, 450, 420, 280),
+    Rect::new(560, 470, 380, 240),
 ];
 
 /// How far a window's shadow reaches past its own rectangle, so damage that
