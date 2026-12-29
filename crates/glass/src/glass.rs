@@ -596,6 +596,19 @@ impl Glass {
         self.panel
     }
 
+    /// Where this panel's buffers are. A boot log needs it: a null working
+    /// buffer is a construction bug, and an address is the only way to see
+    /// one before it faults.
+    pub fn debug_addresses(&self) -> [usize; 5] {
+        [
+            self.wide_a.base as usize,
+            self.wide_b.base as usize,
+            self.blur.base() as usize,
+            self.backdrop.base() as usize,
+            self.layer.base() as usize,
+        ]
+    }
+
     /// Marks the cache stale: the pixels behind the panel changed.
     pub fn invalidate(&mut self) {
         self.valid = false;

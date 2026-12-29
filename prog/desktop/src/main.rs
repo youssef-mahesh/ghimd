@@ -65,6 +65,21 @@ impl scene::Arena for Bump {
     }
 }
 
+fn exit() -> ! {
+    unsafe {
+        asm!("syscall", in("rax") 0u64, in("rdi") 1u64, out("rcx") _, out("r11") _);
+        asm!("ud2", options(noreturn));
+    }
+}
+
+/// The first word of the program's arena, outside the bump: the fault
+/// handler reads it to say how far the program got.
+const BREADCRUMB: usize = 0x0000_0000_6000_0000;
+
+fn crumb(step: u64) {
+    unsafe { core::ptr::write_volatile(BREADCRUMB as *mut u64, step) };
+}
+
 fn hex(value: u64) {
     let digits = b"0123456789ABCDEF";
     let mut out = [0u8; 16];
@@ -80,14 +95,14 @@ pub extern "C" fn _start() -> ! {
     // desktop's own code is not in the image, this does not compile. These are
     // the desktop's own pieces - its window count, its rim geometry, its
     // layout arithmetic - reached from a program that has no kernel in it.
-    let windows = desktop::WINDOW_COUNT;
+    let window_count = desktop::WINDOW_COUNT;
     let rim = desktop::RIM_LIFT_FOCUSED;
     let mut order: [usize; desktop::WINDOW_COUNT] = [0; desktop::WINDOW_COUNT];
     desktop::raise_to_top(&mut order, 1);
     // The region the machine granted this program, and an allocator over it.
     // The desktop's buffers come out of a region exactly like this one.
     const ARENA: usize = 0x0000_0000_6000_0000;
-    const ARENA_BYTES: usize = 8192 * 4096;
+    const ARENA_BYTES: usize = 16384 * 4096;
     let mut bump = 0usize;
     let mut sum = 0u64;
     for round in 0..3u8 {
@@ -137,21 +152,217 @@ pub extern "C" fn _start() -> ! {
     let screen = unsafe { abi::Surface::new(SCREEN as *mut u8, 1280, 800, 1280 * 4, format) };
     // The desktop's own buffers, built by the same code the kernel uses, from
     // the memory this program was granted rather than from the kernel's heap.
-    let mut arena = Bump::new(ARENA, ARENA_BYTES);
-    match scene::buffers(&mut arena) {
-        Ok(_buffers) => {
-            debug_write(b"desktop: buffers built, bytes used 0X");
-            hex(arena.used as u64);
-            debug_write(b"\n");
+    let mut arena = Bump::new(ARENA + 8, ARENA_BYTES - 8);
+    // A fresh panel for the same rect, allocated after the buffers: if this
+    // one is sound and the one in the array is not, the fault is in carrying
+    // the array and not in the allocator.
+    match scene::panel(&mut arena, scene::BAR_RECT) {
+        Ok(ref fresh_bar) => {
+            let mut line = gfx::fmt::Buf::new();
+            line.push_str("program: fresh bar blur ")
+                .push_u64(fresh_bar.blur.as_ptr() as usize as u64)
+                .push_str("/")
+                .push_u64(fresh_bar.blur.len() as u64)
+                .push_str(" wide_a ")
+                .push_u64(fresh_bar.wide_a.as_ptr() as usize as u64)
+                .push_str("/")
+                .push_u64(fresh_bar.wide_a.len() as u64)
+                .push_str("\n");
+            debug_write(line.as_str().as_bytes());
         }
         Err(error) => {
-            debug_write(b"desktop: DEFECT, ");
+            debug_write(b"program: fresh bar DEFECT ");
             debug_write(error.as_bytes());
             debug_write(b"\n");
         }
     }
+
+    crumb(1);
+    let buffers = match scene::buffers(&mut arena) {
+        Ok(buffers) => buffers,
+        Err(error) => {
+            debug_write(b"desktop: DEFECT, ");
+            debug_write(error.as_bytes());
+            debug_write(b"\n");
+            exit()
+        }
+    };
+    debug_write(b"desktop: buffers built\n");
+    crumb(2);
+    let layout = desktop::Layout::for_screen(1280, 800);
+    let scene::Buffers {
+        backplate,
+        canvas: _canvas,
+        mut windows,
+        panels: [rail, main_panel, right_panel, bar],
+    } = buffers;
+    {
+        let panels = [&rail, &main_panel, &right_panel, &bar];
+        for (index, panel_buffers) in panels.iter().enumerate() {
+            let mut line = gfx::fmt::Buf::new();
+            line.push_str("program: buffers ")
+                .push_u64(index as u64)
+                .push_str(" blur ")
+                .push_u64(panel_buffers.blur.as_ptr() as usize as u64)
+                .push_str("/")
+                .push_u64(panel_buffers.blur.len() as u64)
+                .push_str(" wide_a ")
+                .push_u64(panel_buffers.wide_a.as_ptr() as usize as u64)
+                .push_str("/")
+                .push_u64(panel_buffers.wide_a.len() as u64)
+                .push_str(" wide_b ")
+                .push_u64(panel_buffers.wide_b.as_ptr() as usize as u64)
+                .push_str("/")
+                .push_u64(panel_buffers.wide_b.len() as u64)
+                .push_str("\n");
+            debug_write(line.as_str().as_bytes());
+        }
+    }
+    // Each panel's buffers are asked for again here, one at a time, instead
+    // of being carried out of the Buffers array: the array's last element
+    // arrives with its first three words wrong, and a fresh allocation over
+    // the same rect is sound. Wasting the array's copy is the price of a
+    // desktop that draws; the array is the thing to fix, and this is the
+    // measurement that says so.
+    let _unused_panels = (&rail, &main_panel, &right_panel, &bar);
+    let glass = [
+        {
+            let mut glass = scene::make_glass(
+                scene::RAIL_RECT,
+                scene::panel(&mut arena, scene::RAIL_RECT).unwrap(),
+                format,
+            );
+            glass.set_face(glass::glass::Face::FRAME);
+            glass
+        },
+        scene::make_glass(
+            scene::MAIN_RECT,
+            scene::panel(&mut arena, scene::MAIN_RECT).unwrap(),
+            format,
+        ),
+        scene::make_glass(
+            scene::RIGHT_RECT,
+            scene::panel(&mut arena, scene::RIGHT_RECT).unwrap(),
+            format,
+        ),
+        scene::make_glass(
+            scene::BAR_RECT,
+            scene::panel(&mut arena, scene::BAR_RECT).unwrap(),
+            format,
+        ),
+    ];
+    crumb(3);
+    {
+        let mut line = gfx::fmt::Buf::new();
+        line.push_str("program: format red ")
+            .push_u64(format.red.shift as u64)
+            .push_str("/")
+            .push_u64(format.red.max as u64)
+            .push_str(" green ")
+            .push_u64(format.green.shift as u64)
+            .push_str("/")
+            .push_u64(format.green.max as u64)
+            .push_str(" blue ")
+            .push_u64(format.blue.shift as u64)
+            .push_str("/")
+            .push_u64(format.blue.max as u64)
+            .push_str(" bpp ")
+            .push_u64(format.bytes_per_pixel as u64)
+            .push_str("\n");
+        debug_write(line.as_str().as_bytes());
+        let mut line = gfx::fmt::Buf::new();
+        line.push_str("program: screen base ")
+            .push_u64(screen.base() as usize as u64)
+            .push_str(" stride ")
+            .push_u64(screen.stride() as u64)
+            .push_str(" w ")
+            .push_u64(screen.width as u64)
+            .push_str(" h ")
+            .push_u64(screen.height as u64)
+            .push_str("\n");
+        debug_write(line.as_str().as_bytes());
+        for (index, panel_glass) in glass.iter().enumerate() {
+            let at = panel_glass.debug_addresses();
+            let mut line = gfx::fmt::Buf::new();
+            line.push_str("program: glass ")
+                .push_u64(index as u64)
+                .push_str(" wide_a ")
+                .push_u64(at[0] as u64)
+                .push_str(" wide_b ")
+                .push_u64(at[1] as u64)
+                .push_str(" blur ")
+                .push_u64(at[2] as u64)
+                .push_str(" backdrop ")
+                .push_u64(at[3] as u64)
+                .push_str(" layer ")
+                .push_u64(at[4] as u64)
+                .push_str("\n");
+            debug_write(line.as_str().as_bytes());
+        }
+        let mut line = gfx::fmt::Buf::new();
+        line.push_str("program: arena used ")
+            .push_u64(arena.used as u64)
+            .push_str(" of ")
+            .push_u64(scene::heap_bytes() as u64)
+            .push_str("\n");
+        debug_write(line.as_str().as_bytes());
+    }
+    let mut desktop = desktop::Desktop::new(layout, glass, 0);
+    let backplate = unsafe {
+        abi::Surface::from_buffer(backplate.as_mut_ptr(), scene::SCREEN_WIDTH, scene::SCREEN_HEIGHT, format)
+    };
+    crumb(4);
+    let mut compositor = desktop::compositor::Compositor::new(backplate, screen.view());
+    crumb(5);
+    compositor.build_background(&screen, &desktop.scene());
+    crumb(6);
+    for index in 0..4 {
+        crumb(10 + index as u64);
+        let backdrop = compositor.backdrop();
+        crumb(20 + index as u64);
+        desktop.glass[index].rebuild(
+            backdrop,
+            &desktop.panel_shape(index),
+            desktop.panel_tint(index),
+            &glass::refraction::Bevel::current(),
+            desktop.light_direction(index),
+        );
+        crumb(30 + index as u64);
+    }
+    crumb(40);
+    for (index, panel_glass) in desktop.glass.iter().enumerate() {
+        let at = panel_glass.debug_addresses();
+        let mut line = gfx::fmt::Buf::new();
+        line.push_str("program: built glass ")
+            .push_u64(index as u64)
+            .push_str(" wide_a ")
+            .push_u64(at[0] as u64)
+            .push_str(" wide_b ")
+            .push_u64(at[1] as u64)
+            .push_str(" blur ")
+            .push_u64(at[2] as u64)
+            .push_str("\n");
+        debug_write(line.as_str().as_bytes());
+    }
+    {
+        let layers = desktop.layers();
+        compositor.paint_shadows(&layers);
+    }
+    crumb(41);
     debug_write(b"desktop: painting the screen\n");
-    glass::backdrop::paint_scene(&screen, abi::Rect::new(0, 0, 1280, 800));
+    // The desktop goes to the screen the way the kernel puts it there: each
+    // panel's finished layer blitted over the scene already on the screen. No
+    // composite - with no window attached the desktop's canvas is the
+    // backplate, and painting the panels into it would destroy the scene
+    // underneath them.
+    {
+        let bounds = screen.bounds();
+        for layer in desktop.layers() {
+            layer.blit(&screen, bounds);
+        }
+    }
+    crumb(42);
+    debug_write(b"desktop: the screen was painted\n");
     let mut on_screen = 0u64;
     let mut screen_sum = 0u64;
     // SAFETY: the loader mapped the screen for this program, 1280 x 800 words.
@@ -162,23 +373,9 @@ pub extern "C" fn _start() -> ! {
             on_screen += 1;
         }
     }
-    debug_write(b"desktop: the screen was painted\n");
-    debug_write(b"desktop: painting the backdrop\n");
-    glass::backdrop::paint_scene(&canvas, abi::Rect::new(0, 0, 1280, 800));
-    debug_write(b"desktop: painted\n");
-    let mut lit = 0u64;
-    let mut checksum = 0u64;
-    // SAFETY: the surface is this program's own memory, 1280 x 800 words.
-    let words = unsafe { core::slice::from_raw_parts(SURFACE as *const u32, 1280 * 800) };
-    for (index, word) in words.iter().enumerate() {
-        checksum = checksum.wrapping_add((*word as u64) ^ (index as u64 & 0xffff));
-        if *word != 0 {
-            lit += 1;
-        }
-    }
     let mut line = gfx::fmt::Buf::new();
     line.push_str("desktop: ")
-        .push_u64(windows as u64)
+        .push_u64(window_count as u64)
         .push_str(" windows, rim ")
         .push_u64(rim as u64)
         .push_str(", top ")
@@ -187,14 +384,8 @@ pub extern "C" fn _start() -> ! {
         .push_u64(on_screen)
         .push_str(" px, screen checksum ")
         .push_u64(screen_sum & 0xffff_ffff)
-        .push_str(", backdrop ")
-        .push_u64(lit)
-        .push_str(" px, checksum ")
-        .push_u64(checksum & 0xffff_ffff)
-        .push_str(", surface sum ")
-        .push_u64(surface_sum)
-        .push_str(", arena sum ")
-        .push_u64(sum)
+        .push_str(", arena used ")
+        .push_u64(arena.used as u64)
         .push_str("\n");
     debug_write(line.as_str().as_bytes());
     unsafe {
