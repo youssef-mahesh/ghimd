@@ -240,6 +240,30 @@ pub extern "C" fn _start() -> ! {
     // desktop that draws; the array is the thing to fix, and this is the
     // measurement that says so.
     let _unused_panels = (&rail, &main_panel, &right_panel, &bar);
+    {
+        // The same question for the windows: they come out of an array too, and
+        // if the array is what loses its last element's words, the second
+        // window is where it shows.
+        for (index, window) in windows.iter().enumerate() {
+            let mut line = gfx::fmt::Buf::new();
+            line.push_str("program: window ")
+                .push_u64(index as u64)
+                .push_str(" canvas ")
+                .push_u64(window.canvas.words.as_ptr() as usize as u64)
+                .push_str("/")
+                .push_u64(window.canvas.words.len() as u64)
+                .push_str(" backdrop ")
+                .push_u64(window.backdrop.as_ptr() as usize as u64)
+                .push_str("/")
+                .push_u64(window.backdrop.len() as u64)
+                .push_str(" band ")
+                .push_u64(window.band.as_ptr() as usize as u64)
+                .push_str("/")
+                .push_u64(window.band.len() as u64)
+                .push_str("\n");
+            debug_write(line.as_str().as_bytes());
+        }
+    }
     let glass = [
         {
             let mut glass = scene::make_glass(
