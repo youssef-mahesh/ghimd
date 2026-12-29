@@ -115,14 +115,6 @@ dependencies = [
 ]
 
 [[package]]
-name = "lubb-kernel"
-version = "0.1.0"
-dependencies = [
- "lubb-abi",
- "lubb-memory",
-]
-
-[[package]]
 name = "lubb-kit"
 version = "0.1.0"
 dependencies = [
@@ -136,23 +128,10 @@ dependencies = [
 ]
 
 [[package]]
-name = "lubb-memory"
-version = "0.1.0"
-
-[[package]]
 name = "lubb-motion"
 version = "0.1.0"
 dependencies = [
  "lubb-tokens",
-]
-
-[[package]]
-name = "lubb-os"
-version = "0.1.0"
-dependencies = [
- "lubb-abi",
- "lubb-elf",
- "lubb-kernel",
 ]
 
 [[package]]

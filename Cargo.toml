@@ -1,6 +1,9 @@
 [workspace]
 resolver = "2"
-members = ["crates/abi", "crates/elf", "crates/scene", "crates/memory", "crates/tokens", "crates/gfx", "crates/motion", "crates/glass", "crates/type", "crates/widgets", "kit", "desktop", "kernel", "os", "gallery", "prog/desktop"]
+# The system half: the contract, the drawing crates, the kit, the desktop, and
+# the desktop as a program. The kernel is not here - it lives in lubb, and it
+# loads the program this tree builds.
+members = ["crates/abi", "crates/elf", "crates/scene", "crates/tokens", "crates/gfx", "crates/motion", "crates/glass", "crates/type", "crates/widgets", "kit", "desktop", "gallery", "prog/desktop"]
 
 [workspace.package]
 version = "0.1.0"
