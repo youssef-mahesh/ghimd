@@ -15,3 +15,4 @@ desktop = { package = "lubb-desktop", path = "../../desktop" }
 glass = { package = "lubb-glass", path = "../glass" }
 gfx = { package = "lubb-gfx", path = "../gfx" }
 tokens = { package = "lubb-tokens", path = "../tokens" }
+kit = { package = "lubb-kit", path = "../../kit" }
