@@ -495,11 +495,19 @@ pub extern "C" fn _start() -> ! {
     debug_write(b"program: the frame is up\n");
     let mut on_screen = 0u64;
     let mut screen_sum = 0u64;
-    // SAFETY: the loader mapped the screen for this program, 1280 x 800 words.
-    let words = unsafe { core::slice::from_raw_parts(SCREEN as *const u32, 1280 * 800) };
-    for (index, word) in words.iter().enumerate() {
-        screen_sum = screen_sum.wrapping_add((*word as u64) ^ (index as u64 & 0xffff));
-        if *word != 0 {
+    // The screen is read the same way the machine page is: a volatile load a
+    // word, not a slice. A `&[u32]` over it would promise that nothing writes
+    // it, and the program has just finished writing it through the surface -
+    // the compositor's canvas is this same memory. That is the shape that cost
+    // an afternoon in `desktop.update`; there is no reason to keep a second
+    // copy of it here.
+    for index in 0..1280 * 800 {
+        // SAFETY: the loader mapped the screen for this program, 1280 x 800
+        // words, and a volatile load is how memory another writer has touched
+        // is read.
+        let word = unsafe { core::ptr::read_volatile((SCREEN as *const u32).add(index)) };
+        screen_sum = screen_sum.wrapping_add((word as u64) ^ (index as u64 & 0xffff));
+        if word != 0 {
             on_screen += 1;
         }
     }
@@ -585,7 +593,6 @@ pub extern "C" fn _start() -> ! {
         compositor.set_cursor(cursor);
         crumb(52);
         desktop.stats.damaged = damage.count();
-        desktop.stats.damage_area = damage.area();
         {
             let layers = desktop.layers();
             compositor.present(
