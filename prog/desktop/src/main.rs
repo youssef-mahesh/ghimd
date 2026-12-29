@@ -36,29 +36,41 @@ fn debug_write(text: &[u8]) {
 struct Bump {
     base: usize,
     len: usize,
-    used: usize,
+    /// A `Cell`, not a plain field, so handing out a slice takes `&self`: a
+    /// `&mut` borrow of the whole arena outliving the call is undefined
+    /// behaviour, and it showed up as a null pointer in the fourth panel.
+    used: core::cell::Cell<usize>,
 }
 
 impl Bump {
     fn new(base: usize, len: usize) -> Self {
-        Bump { base, len, used: 0 }
+        Bump {
+            base,
+            len,
+            used: core::cell::Cell::new(0),
+        }
+    }
+
+    fn used(&self) -> usize {
+        self.used.get()
     }
 }
 
 impl scene::Arena for Bump {
-    fn bytes(&mut self, len: usize, align: usize) -> Option<&'static mut [u8]> {
-        let start = (self.used + align - 1) & !(align - 1);
+    fn bytes(&self, len: usize, align: usize) -> Option<&'static mut [u8]> {
+        let used = self.used.get();
+        let start = (used + align - 1) & !(align - 1);
         let end = start.checked_add(len)?;
         if end > self.len {
             return None;
         }
-        self.used = end;
+        self.used.set(end);
         // SAFETY: inside the region the loader mapped writable, and the bump
         // only moves up, so no two slices overlap.
         Some(unsafe { core::slice::from_raw_parts_mut((self.base + start) as *mut u8, len) })
     }
 
-    fn words(&mut self, len: usize) -> Option<&'static mut [u32]> {
+    fn words(&self, len: usize) -> Option<&'static mut [u32]> {
         let bytes = self.bytes(len.checked_mul(4)?, 4)?;
         // SAFETY: four-byte aligned and a multiple of four long.
         Some(unsafe { core::slice::from_raw_parts_mut(bytes.as_mut_ptr() as *mut u32, len) })
@@ -101,7 +113,15 @@ pub extern "C" fn _start() -> ! {
     desktop::raise_to_top(&mut order, 1);
     // The region the machine granted this program, and an allocator over it.
     // The desktop's buffers come out of a region exactly like this one.
-    const ARENA: usize = 0x0000_0000_6000_0000;
+    // Where the arena is, asked of the machine: the loader maps it and
+    // publishes the address in the counters page. Spelled as a constant here
+    // it was folded into every use, and the fourth panel's buffers came back
+    // with a null pointer - see docs/desktop-port.md.
+    const COUNTERS_PAGE: usize = 0x0000_0000_7000_0000;
+    // SAFETY: the loader mapped sixteen counters there, read-only.
+    let machine_counters =
+        unsafe { core::slice::from_raw_parts(COUNTERS_PAGE as *const u64, 16) };
+    let arena_base = machine_counters[15] as usize;
     const ARENA_BYTES: usize = 16384 * 4096;
     let mut bump = 0usize;
     let mut sum = 0u64;
@@ -115,7 +135,7 @@ pub extern "C" fn _start() -> ! {
         // SAFETY: inside the region the loader mapped writable for this
         // program, and the bump only moves up.
         let slice = unsafe {
-            core::slice::from_raw_parts_mut((ARENA + start) as *mut u8, 4096)
+            core::slice::from_raw_parts_mut((arena_base + start) as *mut u8, 4096)
         };
         for (index, byte) in slice.iter_mut().enumerate() {
             *byte = (index as u8).wrapping_add(round).wrapping_mul(7);
@@ -145,7 +165,7 @@ pub extern "C" fn _start() -> ! {
     const COUNTERS: usize = 0x0000_0000_7000_0000;
     // SAFETY: the loader mapped fifteen counters there, read-only, before it
     // entered this image.
-    let counters = unsafe { core::slice::from_raw_parts(COUNTERS as *const u64, 15) };
+    let counters = unsafe { core::slice::from_raw_parts(COUNTERS as *const u64, 16) };
     let channel = |slot: usize| {
         let packed = counters[slot];
         abi::surface::Channel {
@@ -167,33 +187,8 @@ pub extern "C" fn _start() -> ! {
     let screen = unsafe { abi::Surface::new(SCREEN as *mut u8, 1280, 800, 1280 * 4, format) };
     // The desktop's own buffers, built by the same code the kernel uses, from
     // the memory this program was granted rather than from the kernel's heap.
-    let mut arena = Bump::new(ARENA + 8, ARENA_BYTES - 8);
-    // A fresh panel for the same rect, allocated after the buffers: if this
-    // one is sound and the one in the array is not, the fault is in carrying
-    // the array and not in the allocator.
-    match scene::panel(&mut arena, scene::BAR_RECT) {
-        Ok(ref fresh_bar) => {
-            let mut line = gfx::fmt::Buf::new();
-            line.push_str("program: fresh bar blur ")
-                .push_u64(fresh_bar.blur.as_ptr() as usize as u64)
-                .push_str("/")
-                .push_u64(fresh_bar.blur.len() as u64)
-                .push_str(" wide_a ")
-                .push_u64(fresh_bar.wide_a.as_ptr() as usize as u64)
-                .push_str("/")
-                .push_u64(fresh_bar.wide_a.len() as u64)
-                .push_str("\n");
-            debug_write(line.as_str().as_bytes());
-        }
-        Err(error) => {
-            debug_write(b"program: fresh bar DEFECT ");
-            debug_write(error.as_bytes());
-            debug_write(b"\n");
-        }
-    }
-
-    crumb(1);
-    let buffers = match scene::buffers(&mut arena) {
+    let arena = Bump::new(arena_base + 8, ARENA_BYTES - 8);
+    let buffers = match scene::buffers(&arena) {
         Ok(buffers) => buffers,
         Err(error) => {
             debug_write(b"desktop: DEFECT, ");
@@ -268,7 +263,7 @@ pub extern "C" fn _start() -> ! {
         {
             let mut glass = scene::make_glass(
                 scene::RAIL_RECT,
-                scene::panel(&mut arena, scene::RAIL_RECT).unwrap(),
+                scene::panel(&arena, scene::RAIL_RECT).unwrap(),
                 format,
             );
             glass.set_face(glass::glass::Face::FRAME);
@@ -276,17 +271,17 @@ pub extern "C" fn _start() -> ! {
         },
         scene::make_glass(
             scene::MAIN_RECT,
-            scene::panel(&mut arena, scene::MAIN_RECT).unwrap(),
+            scene::panel(&arena, scene::MAIN_RECT).unwrap(),
             format,
         ),
         scene::make_glass(
             scene::RIGHT_RECT,
-            scene::panel(&mut arena, scene::RIGHT_RECT).unwrap(),
+            scene::panel(&arena, scene::RIGHT_RECT).unwrap(),
             format,
         ),
         scene::make_glass(
             scene::BAR_RECT,
-            scene::panel(&mut arena, scene::BAR_RECT).unwrap(),
+            scene::panel(&arena, scene::BAR_RECT).unwrap(),
             format,
         ),
     ];
@@ -340,7 +335,7 @@ pub extern "C" fn _start() -> ! {
         }
         let mut line = gfx::fmt::Buf::new();
         line.push_str("program: arena used ")
-            .push_u64(arena.used as u64)
+            .push_u64(arena.used() as u64)
             .push_str(" of ")
             .push_u64(scene::heap_bytes() as u64)
             .push_str("\n");
@@ -474,7 +469,7 @@ pub extern "C" fn _start() -> ! {
         .push_str(" px, screen checksum ")
         .push_u64(screen_sum & 0xffff_ffff)
         .push_str(", arena used ")
-        .push_u64(arena.used as u64)
+        .push_u64(arena.used() as u64)
         .push_str("\n");
     debug_write(line.as_str().as_bytes());
     unsafe {

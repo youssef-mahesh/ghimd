@@ -23,9 +23,19 @@ use glass::refraction::Bevel;
 /// Where a buffer comes from. Two methods, because a canvas is words and a
 /// shadow's alpha ramp is bytes, and an allocator that cannot say how many
 /// bytes it has left is an allocator that will hand out overlapping slices.
+/// Where a buffer comes from.
+///
+/// Both methods take `&self`, not `&mut self`, and that is deliberate: a
+/// `&mut` borrow of the whole arena is a promise to the optimizer that nothing
+/// else reaches any of it for as long as the borrow lives, and the slices this
+/// hands out outlive it. The fourth panel's buffers came back with a null
+/// pointer and the right length until this changed - undefined behaviour
+/// showing up as a wrong number, which is what undefined behaviour looks like.
+/// With `&self` and a cursor behind a `Cell`, the only live paths into the run
+/// are the slices themselves, and those never overlap.
 pub trait Arena {
-    fn words(&mut self, len: usize) -> Option<&'static mut [u32]>;
-    fn bytes(&mut self, len: usize, align: usize) -> Option<&'static mut [u8]>;
+    fn words(&self, len: usize) -> Option<&'static mut [u32]>;
+    fn bytes(&self, len: usize, align: usize) -> Option<&'static mut [u8]>;
 }
 
 // The buffers a desktop draws into: the backplate, the canvas, a canvas and a
@@ -116,7 +126,7 @@ pub struct Canvas {
 }
 
 pub fn make_canvas<A: Arena>(
-    arena: &mut A,
+    arena: &A,
     width: usize,
     height: usize,
 ) -> Result<Canvas, &'static str> {
@@ -216,7 +226,7 @@ pub const fn heap_bytes() -> usize {
     (bytes + 7) / 8 * 8 + 32
 }
 
-pub fn panel<A: Arena>(arena: &mut A, rect: Rect) -> Result<GlassBuffers, &'static str> {
+pub fn panel<A: Arena>(arena: &A, rect: Rect) -> Result<GlassBuffers, &'static str> {
     let short = "buffers: the heap ran out";
     Ok(GlassBuffers {
         blur: arena.words(blur_pixels(rect)).ok_or(short)?,
@@ -228,7 +238,7 @@ pub fn panel<A: Arena>(arena: &mut A, rect: Rect) -> Result<GlassBuffers, &'stat
     })
 }
 
-pub fn buffers<A: Arena>(arena: &mut A) -> Result<Buffers, &'static str> {
+pub fn buffers<A: Arena>(arena: &A) -> Result<Buffers, &'static str> {
     let short = "buffers: the heap ran out";
     let backplate = arena.words(SCREEN_WIDTH * SCREEN_HEIGHT).ok_or(short)?;
     let canvas = make_canvas(arena, SCREEN_WIDTH, SCREEN_HEIGHT)?;
