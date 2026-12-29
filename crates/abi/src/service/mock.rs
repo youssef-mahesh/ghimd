@@ -123,6 +123,7 @@ impl DisplayService for Mock {
             height: 800,
             bits_per_pixel: 32,
             firmware: "gallery (no firmware)",
+            detail: "gallery (no firmware)",
         }
     }
 }

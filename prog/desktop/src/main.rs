@@ -14,7 +14,7 @@
 
 use core::arch::asm;
 
-use abi::service::{ClockService, Entry, InputService, StorageService};
+use abi::service::{ClockService, DisplayService, Entry, InputService, StorageService};
 
 /// DEBUG_WRITE, number 60: pointer in rdi, length in rsi.
 fn debug_write(text: &[u8]) {
@@ -138,6 +138,62 @@ impl Page {
 
 /// The clock the desktop asks for the time: the machine page's uptime, and the
 /// time of day the kernel reads out of the CMOS.
+/// Where the panel's Display row gets its words: the mode, the stride and the
+/// pixel size the machine page reports, which is the same information the
+/// compositor draws with rather than a mock's answer.
+struct PageDisplay {
+    info: abi::service::DisplayInfo,
+}
+
+const DISPLAY_DETAIL_LEN: usize = 96;
+static mut DISPLAY_DETAIL: [u8; DISPLAY_DETAIL_LEN] = [0; DISPLAY_DETAIL_LEN];
+
+impl PageDisplay {
+    fn new(page: Page) -> Self {
+        let width = page.read(abi::machine::WIDTH);
+        let height = page.read(abi::machine::HEIGHT);
+        let stride = page.read(abi::machine::STRIDE);
+        let bytes = page.read(abi::machine::BYTES_PER_PIXEL);
+        let mut text = abi::fmt::Buf::new();
+        text.push_str("")
+            .push_u64(width)
+            .push_str("x")
+            .push_u64(height)
+            .push_str(", ")
+            .push_u64(stride)
+            .push_str(" bytes a row, ")
+            .push_u64(bytes * 8)
+            .push_str(" bits a pixel");
+        let words = text.as_str().as_bytes();
+        // SAFETY: one write at startup, before the desktop reads it, and the
+        // slice handed out lives as long as the program does.
+        let detail = unsafe {
+            let buffer = core::ptr::addr_of_mut!(DISPLAY_DETAIL) as *mut u8;
+            let length = words.len().min(DISPLAY_DETAIL_LEN);
+            core::ptr::copy_nonoverlapping(words.as_ptr(), buffer, length);
+            core::str::from_utf8_unchecked(core::slice::from_raw_parts(
+                buffer as *const u8,
+                length,
+            ))
+        };
+        Self {
+            info: abi::service::DisplayInfo {
+                width: width as i32,
+                height: height as i32,
+                bits_per_pixel: (bytes * 8) as u8,
+                firmware: "UEFI GOP, through Limine",
+                detail,
+            },
+        }
+    }
+}
+
+impl DisplayService for PageDisplay {
+    fn info(&self) -> abi::service::DisplayInfo {
+        self.info
+    }
+}
+
 /// Where the panel's Storage row gets its words: the volume the disk answered
 /// with and the kernel file's own size, both read out of the machine page. The
 /// kernel publishes them once storage comes up, so this is what the disk said
@@ -1169,7 +1225,7 @@ pub extern "C" fn _start() -> ! {
     let mut said = abi::fmt::Buf::new();
     said.push_str("storage: ").push_str(storage.label()).push_str("\n");
     debug_write(said.as_str().as_bytes());
-    let display = abi::service::mock::Mock::new();
+    let display = PageDisplay::new(machine);
     let mut power = abi::service::mock::Mock::new();
     let mut damage = desktop::compositor::Damage::new();
     let mut frames = 0u64;

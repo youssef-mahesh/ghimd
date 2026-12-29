@@ -799,6 +799,7 @@ impl Desktop {
                 height: 0,
                 bits_per_pixel: 0,
                 firmware: "unknown",
+                detail: "unknown",
             },
             input_description: "none",
             storage_label: "none",
@@ -1021,7 +1022,7 @@ impl Desktop {
             self.input_description,
             self.clock_source,
             self.storage_label,
-            self.display.firmware,
+            self.display.detail,
         );
         self.clock_source = clock.source();
         self.display = display.info();
@@ -1032,7 +1033,7 @@ impl Desktop {
             self.input_description,
             self.clock_source,
             self.storage_label,
-            self.display.firmware,
+            self.display.detail,
         );
         if now != was {
             damage.add(self.layout.main);
@@ -1664,7 +1665,7 @@ impl Desktop {
             ("Input", self.input_description, Icon::Input),
             ("Clock", self.clock_source, Icon::Performance),
             ("Storage", self.storage_label, Icon::Folder),
-            ("Display", self.display.firmware, Icon::File),
+            ("Display", self.display.detail, Icon::File),
         ];
         for (index, (title, detail, icon)) in rows.iter().enumerate() {
             let rect = self.row_rect(index);
