@@ -118,7 +118,20 @@ pub enum Material {
     Tight,
 }
 
-static MATERIAL: AtomicU8 = AtomicU8::new(Material::Current as u8);
+static MATERIAL: AtomicU8 = AtomicU8::new(Material::Mid4 as u8);
+
+/// The rim's width in pixels, as a value rather than a constant, so the same
+/// frame can be rendered with a different rim and the two compared. Three is
+/// what the shipped material uses and what it starts as.
+static RIM_WIDTH: AtomicU8 = AtomicU8::new(3);
+
+pub fn rim_width() -> i64 {
+    RIM_WIDTH.load(Ordering::Relaxed) as i64
+}
+
+pub fn set_rim_width(width: i64) {
+    RIM_WIDTH.store(width.clamp(1, 8) as u8, Ordering::Relaxed);
+}
 
 pub fn material() -> Material {
     match MATERIAL.load(Ordering::Relaxed) {
@@ -694,7 +707,7 @@ impl Glass {
                 // already fourteen levels down is what made every panel's edge
                 // a dark line. The falloff comes in over the few pixels inside
                 // the rim so the join is a ramp and not a step.
-                let enter = (edge - Shape::RIM_WIDTH as i32 + 1).max(0) as u32;
+                let enter = (edge - rim_width() as i32 + 1).max(0) as u32;
                 let amount = (t * t * FACE_FALLOFF_DEPTH as u32 * enter.min(4)
                     / (FACE_FALLOFF as u32 * FACE_FALLOFF as u32 * 4)) as u8;
                 color = color.scaled_alpha(255 - amount as u32, 255);
@@ -736,10 +749,14 @@ impl Glass {
         // The amount does not follow the surface's size or its brightness:
         // it is a fixed number of levels on the face, so the rail's edge and
         // the window's edge are the same edge.
+        // One call site for every surface: a panel and a window both come
+        // through here, so the material's rim width reaches both without being
+        // passed down by hand.
         shape.rim(
             layer,
             (light.0 as f32 / 1000.0, light.1 as f32 / 1000.0),
             Shape::RIM_LIFT,
+            rim_width(),
             layer.bounds(),
         );
 

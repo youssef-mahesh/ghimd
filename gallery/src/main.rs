@@ -470,14 +470,26 @@ fn desktop() {
         "horizon" => kit::backdrop::set_backdrop(kit::backdrop::Backdrop::Horizon),
         _ => kit::backdrop::set_backdrop(kit::backdrop::Backdrop::Dunes),
     }
+    // The default is the material the desktop ships: mid4, chosen by eye on the
+    // full frame because that is where text behind a panel reads as bands
+    // rather than as words. The other three are here for comparison.
     let material = std::env::args()
         .find_map(|a| a.strip_prefix("--material=").map(str::to_owned))
-        .unwrap_or_else(|| "current".to_string());
+        .unwrap_or_else(|| "mid4".to_string());
     match material.as_str() {
+        "current" => glass::set_material(glass::Material::Current),
         "mid3" => glass::set_material(glass::Material::Mid3),
-        "mid4" => glass::set_material(glass::Material::Mid4),
         "tight" => glass::set_material(glass::Material::Tight),
-        _ => glass::set_material(glass::Material::Current),
+        _ => glass::set_material(glass::Material::Mid4),
+    }
+    // The rim's width, so the same frame can be rendered with a 3 px rim and a
+    // 1 px one and the two compared:
+    //
+    //     cargo gallery -- --text --rim=1
+    if let Some(width) = std::env::args().find_map(|a| a.strip_prefix("--rim=").map(str::to_owned)) {
+        if let Ok(width) = width.parse::<i64>() {
+            glass::set_rim_width(width);
+        }
     }
     let stem = format!(
         "{}-{}{}",

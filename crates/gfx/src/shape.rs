@@ -394,7 +394,11 @@ impl<'a> Shape<'a> {
     /// faces the light, below the fill where it faces away. A rim is an edge
     /// catching light, not a line drawn on an edge, so on a warm surface it is
     /// warm.
-    pub fn rim(&self, target: &Surface, light: (f32, f32), lift: f32, clip: Rect) {
+    ///
+    /// The width is the caller's: a surface's rim is as wide as the material
+    /// says, and the material is a value. `RIM_WIDTH` is the width the shipped
+    /// material uses and the default a caller passes.
+    pub fn rim(&self, target: &Surface, light: (f32, f32), lift: f32, width: i64, clip: Rect) {
         let area = self.bounds().intersect(clip);
         if area.is_empty() {
             return;
@@ -411,11 +415,11 @@ impl<'a> Shape<'a> {
                     continue;
                 }
                 let inside = -center(x, y);
-                if inside < 0 || inside >= Shape::RIM_WIDTH * one {
+                if inside < 0 || inside >= width.max(1) * one {
                     continue;
                 }
                 let depth = inside as f32 / 65536.0;
-                let ramp = (1.0 - depth / Shape::RIM_WIDTH as f32).clamp(0.0, 1.0);
+                let ramp = (1.0 - depth / width.max(1) as f32).clamp(0.0, 1.0);
                 let gx = center(x + 1, y) - center(x - 1, y);
                 let gy = center(x, y + 1) - center(x, y - 1);
                 let length = isqrt(gx * gx + gy * gy).max(1);

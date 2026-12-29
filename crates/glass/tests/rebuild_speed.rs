@@ -76,7 +76,7 @@ fn a_window_rebuild_costs() {
 
     let start = Instant::now();
     for _ in 0..rounds {
-        shape.rim(&layer, (0.7, 0.7), 1.0, layer.bounds());
+        shape.rim(&layer, (0.7, 0.7), 1.0, Shape::RIM_WIDTH, layer.bounds());
     }
     println!("  rim:           {:.3} ms", start.elapsed().as_secs_f64() / rounds as f64 * 1e3);
 
