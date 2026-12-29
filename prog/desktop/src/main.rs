@@ -95,6 +95,24 @@ pub extern "C" fn _start() -> ! {
         bytes_per_pixel: 4,
     };
     let canvas = unsafe { abi::Surface::new(SURFACE as *mut u8, 1280, 800, 1280 * 4, format) };
+    // The screen itself, mapped as device memory by the loader: the same
+    // buffer the display scans out. What is painted here is on the display
+    // until something paints over it.
+    const SCREEN: usize = 0x0000_0000_5400_0000;
+    let screen = unsafe { abi::Surface::new(SCREEN as *mut u8, 1280, 800, 1280 * 4, format) };
+    debug_write(b"desktop: painting the screen\n");
+    glass::backdrop::paint_scene(&screen, abi::Rect::new(0, 0, 1280, 800));
+    let mut on_screen = 0u64;
+    let mut screen_sum = 0u64;
+    // SAFETY: the loader mapped the screen for this program, 1280 x 800 words.
+    let words = unsafe { core::slice::from_raw_parts(SCREEN as *const u32, 1280 * 800) };
+    for (index, word) in words.iter().enumerate() {
+        screen_sum = screen_sum.wrapping_add((*word as u64) ^ (index as u64 & 0xffff));
+        if *word != 0 {
+            on_screen += 1;
+        }
+    }
+    debug_write(b"desktop: the screen was painted\n");
     debug_write(b"desktop: painting the backdrop\n");
     glass::backdrop::paint_scene(&canvas, abi::Rect::new(0, 0, 1280, 800));
     debug_write(b"desktop: painted\n");
@@ -115,6 +133,10 @@ pub extern "C" fn _start() -> ! {
         .push_u64(rim as u64)
         .push_str(", top ")
         .push_u64(order[0] as u64)
+        .push_str(", on screen ")
+        .push_u64(on_screen)
+        .push_str(" px, screen checksum ")
+        .push_u64(screen_sum & 0xffff_ffff)
         .push_str(", backdrop ")
         .push_u64(lit)
         .push_str(" px, checksum ")
