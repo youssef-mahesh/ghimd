@@ -30,6 +30,41 @@ fn debug_write(text: &[u8]) {
 }
 
 /// Sixteen hex digits, for a number the kernel can read off the log.
+/// The region the loader granted this program, with a bump allocator over it:
+/// the same two methods the kernel's heap offers, which is all the buffer code
+/// asks for.
+struct Bump {
+    base: usize,
+    len: usize,
+    used: usize,
+}
+
+impl Bump {
+    fn new(base: usize, len: usize) -> Self {
+        Bump { base, len, used: 0 }
+    }
+}
+
+impl scene::Arena for Bump {
+    fn bytes(&mut self, len: usize, align: usize) -> Option<&'static mut [u8]> {
+        let start = (self.used + align - 1) & !(align - 1);
+        let end = start.checked_add(len)?;
+        if end > self.len {
+            return None;
+        }
+        self.used = end;
+        // SAFETY: inside the region the loader mapped writable, and the bump
+        // only moves up, so no two slices overlap.
+        Some(unsafe { core::slice::from_raw_parts_mut((self.base + start) as *mut u8, len) })
+    }
+
+    fn words(&mut self, len: usize) -> Option<&'static mut [u32]> {
+        let bytes = self.bytes(len.checked_mul(4)?, 4)?;
+        // SAFETY: four-byte aligned and a multiple of four long.
+        Some(unsafe { core::slice::from_raw_parts_mut(bytes.as_mut_ptr() as *mut u32, len) })
+    }
+}
+
 fn hex(value: u64) {
     let digits = b"0123456789ABCDEF";
     let mut out = [0u8; 16];
@@ -52,7 +87,7 @@ pub extern "C" fn _start() -> ! {
     // The region the machine granted this program, and an allocator over it.
     // The desktop's buffers come out of a region exactly like this one.
     const ARENA: usize = 0x0000_0000_6000_0000;
-    const ARENA_BYTES: usize = 64 * 4096;
+    const ARENA_BYTES: usize = 8192 * 4096;
     let mut bump = 0usize;
     let mut sum = 0u64;
     for round in 0..3u8 {
@@ -100,6 +135,21 @@ pub extern "C" fn _start() -> ! {
     // until something paints over it.
     const SCREEN: usize = 0x0000_0000_5400_0000;
     let screen = unsafe { abi::Surface::new(SCREEN as *mut u8, 1280, 800, 1280 * 4, format) };
+    // The desktop's own buffers, built by the same code the kernel uses, from
+    // the memory this program was granted rather than from the kernel's heap.
+    let mut arena = Bump::new(ARENA, ARENA_BYTES);
+    match scene::buffers(&mut arena) {
+        Ok(_buffers) => {
+            debug_write(b"desktop: buffers built, bytes used 0X");
+            hex(arena.used as u64);
+            debug_write(b"\n");
+        }
+        Err(error) => {
+            debug_write(b"desktop: DEFECT, ");
+            debug_write(error.as_bytes());
+            debug_write(b"\n");
+        }
+    }
     debug_write(b"desktop: painting the screen\n");
     glass::backdrop::paint_scene(&screen, abi::Rect::new(0, 0, 1280, 800));
     let mut on_screen = 0u64;
