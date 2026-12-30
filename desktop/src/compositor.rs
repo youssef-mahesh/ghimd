@@ -15,7 +15,7 @@
 //! thing that is always on top of everything.
 
 use gfx::blend::{Blend, Color};
-use glass::glass::{Glass, Shadow};
+use glass::glass::{Glass, Shadow, ShadowWork};
 use gfx::shape::{self, Shape};
 use abi::surface::{Rect, Surface};
 use tokens::tokens::{color, stroke};
@@ -305,14 +305,21 @@ pub struct Stages {
     /// Surface blits and the pixels they moved.
     pub blits: usize,
     pub blit_pixels: u64,
-    /// What the shadows cost beyond their time: the pixels they looked at and
-    /// the pixels they actually wrote.
-    pub shadow_scanned: u64,
-    pub shadow_painted: u64,
+    /// What the shadows cost beyond their time, counted the way the content
+    /// path counts: the pixels inside the clip the caller passed, the pixels
+    /// inside the effective clip after the shadow's own bounds, the mask bytes
+    /// read, and the pixels actually blended.
+    pub shadow_clip: u64,
+    pub shadow_examined: u64,
+    pub shadow_mask_reads: u64,
+    pub shadow_blended: u64,
     /// How many times a window's shadow was painted. One window painted twice
     /// a frame costs twice as much as one window painted once, and the pixel
     /// count alone cannot tell the two apart.
     pub shadow_calls: usize,
+    /// Windows that have a shadow at all, so the counts above have a divisor
+    /// that is not a guess.
+    pub shadow_windows: usize,
 }
 
 impl Window {
@@ -419,7 +426,7 @@ impl Compositor {
     /// area. The hole is the window's rectangle deflated by its corner radius,
     /// so the four corner notches, which the window does not cover, keep the
     /// shadow they should have.
-    fn paint_shadow(screen: &Surface, window: &Window, shadow: &Shadow, clip: Rect) -> (u64, u64) {
+    fn paint_shadow(screen: &Surface, window: &Window, shadow: &Shadow, clip: Rect) -> ShadowWork {
         let hole = window.rect.inset(window.radius);
         let hole = hole.intersect(clip);
         if hole.is_empty() {
@@ -434,12 +441,14 @@ impl Compositor {
             Rect::new(clip.x, hole.y, hole.x - clip.x, hole.h),
             Rect::new(hole.right(), hole.y, clip.right() - hole.right(), hole.h),
         ];
-        let mut work = (0u64, 0u64);
+        let mut work = ShadowWork::default();
         for piece in pieces {
             if !piece.is_empty() {
-                let (scanned, painted) = shadow.paint(screen, piece);
-                work.0 += scanned;
-                work.1 += painted;
+                let piece_work = shadow.paint(screen, piece);
+                work.clip += piece_work.clip;
+                work.examined += piece_work.examined;
+                work.mask_reads += piece_work.mask_reads;
+                work.blended += piece_work.blended;
             }
         }
         work
@@ -849,8 +858,10 @@ impl Compositor {
                     let t = now();
                     let work = Self::paint_shadow(screen, window, shadow, whole);
                     st.shadow_calls += 1;
-                    st.shadow_scanned += work.0;
-                    st.shadow_painted += work.1;
+                    st.shadow_clip += work.clip;
+                    st.shadow_examined += work.examined;
+                    st.shadow_mask_reads += work.mask_reads;
+                    st.shadow_blended += work.blended;
                     st.shadow += now() - t;
                 }
                 if area.is_empty() {
@@ -912,8 +923,10 @@ impl Compositor {
                     let t = now();
                     let work = Self::paint_shadow(screen, window, shadow, whole);
                     st.shadow_calls += 1;
-                    st.shadow_scanned += work.0;
-                    st.shadow_painted += work.1;
+                    st.shadow_clip += work.clip;
+                    st.shadow_examined += work.examined;
+                    st.shadow_mask_reads += work.mask_reads;
+                    st.shadow_blended += work.blended;
                     st.shadow += now() - t;
                 }
                 if area.is_empty() {

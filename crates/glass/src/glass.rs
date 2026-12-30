@@ -281,6 +281,23 @@ pub struct Shadow {
     alpha: Option<&'static mut [u8]>,
 }
 
+/// What one shadow paint did, counted three ways.
+///
+/// `examined` is the pixels the loops walked, after the shadow's bounds cut the
+/// clip down. `mask_reads` is the mask bytes read, which is one a pixel on the
+/// expanded path and four on the bilinear one. `blended` is the pixels whose
+/// mask was not zero, which are the only ones that touch the target. Three
+/// numbers because they answer different questions: a cost that is all
+/// examined and no blended is a scan, a cost that is all blended is a blend,
+/// and only the split says which.
+#[derive(Clone, Copy, Default)]
+pub struct ShadowWork {
+    pub clip: u64,
+    pub examined: u64,
+    pub mask_reads: u64,
+    pub blended: u64,
+}
+
 impl Shadow {
     pub fn new(mask: &'static mut [u8], width: usize, height: usize, rect: Rect) -> Self {
         Self {
@@ -447,7 +464,7 @@ impl Shadow {
     /// A shadow that scans a hundred thousand pixels to paint eight thousand of
     /// them is paying for the lookup and not for the blend, and a stopwatch on
     /// the whole call cannot say which. The two counts are what say it.
-    pub fn paint(&self, target: &Surface, clip: Rect) -> (u64, u64) {
+    pub fn paint(&self, target: &Surface, clip: Rect) -> ShadowWork {
         let step = gt::DOWNSAMPLE;
         let bounds = Rect::new(
             self.origin_x,
@@ -456,11 +473,16 @@ impl Shadow {
             self.height as i32 * step,
         );
         let area = bounds.intersect(clip);
+        let mut work = ShadowWork {
+            clip: (clip.w.max(0) as u64) * (clip.h.max(0) as u64),
+            ..ShadowWork::default()
+        };
         if area.is_empty() {
-            return (0, 0);
+            return work;
         }
-        let scanned = (area.w.max(0) as u64) * (area.h.max(0) as u64);
-        let mut painted = 0u64;
+        // Examined is the pixels inside the effective clip, after the shadow's
+        // own bounds have cut it down: what the loops below walk.
+        work.examined = (area.w.max(0) as u64) * (area.h.max(0) as u64);
         // The expansion, when there is one: one lookup and one blend a pixel.
         if let Some(alpha) = self.alpha.as_ref() {
             let full_width = self.width * step as usize;
@@ -468,15 +490,16 @@ impl Shadow {
                 let row = (y - self.origin_y) as usize * full_width;
                 for x in area.x..area.right() {
                     let mask = alpha[row + (x - self.origin_x) as usize];
+                    work.mask_reads += 1;
                     if mask == 0 {
                         continue;
                     }
                     let level = (mask as u32 * st::ALPHA as u32 / 255) as u8;
                     target.blend(x, y, tokens::tokens::color::SHADOW.with_alpha(level));
-                    painted += 1;
+                    work.blended += 1;
                 }
             }
-            return (scanned, painted);
+            return work;
         }
         let width = self.width;
         let height = self.height;
@@ -499,6 +522,7 @@ impl Shadow {
                 let left = column.clamp(0, width as i64 - 1) as usize;
                 let right = (column + 1).clamp(0, width as i64 - 1) as usize;
 
+                work.mask_reads += 4;
                 let mask = bilinear_u8(
                     self.mask[top * width + left],
                     self.mask[top * width + right],
@@ -512,10 +536,10 @@ impl Shadow {
                 }
                 let alpha = (mask * st::ALPHA as u32 / 255) as u8;
                 target.blend(x, y, tokens::tokens::color::SHADOW.with_alpha(alpha));
-                painted += 1;
+                work.blended += 1;
             }
         }
-        (scanned, painted)
+        work
     }
 }
 

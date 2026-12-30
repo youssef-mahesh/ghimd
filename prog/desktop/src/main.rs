@@ -755,8 +755,10 @@ struct StageDist {
     blits_sum: u64,
     regions_sum: u64,
     damage_sum: i64,
-    shadow_scanned: u64,
-    shadow_painted: u64,
+    shadow_clip: u64,
+    shadow_examined: u64,
+    shadow_mask_reads: u64,
+    shadow_blended: u64,
     shadow_calls: u64,
     frames: u64,
     empty: u64,
@@ -771,8 +773,10 @@ impl StageDist {
             blits_sum: 0,
             regions_sum: 0,
             damage_sum: 0,
-            shadow_scanned: 0,
-            shadow_painted: 0,
+            shadow_clip: 0,
+            shadow_examined: 0,
+            shadow_mask_reads: 0,
+            shadow_blended: 0,
             shadow_calls: 0,
             frames: 0,
             empty: 0,
@@ -2063,8 +2067,10 @@ pub extern "C" fn _start() -> ! {
                     slot.pixels_max = stages.pixels;
                 }
                 slot.shadow_calls += stages.shadow_calls as u64;
-                slot.shadow_scanned += stages.shadow_scanned;
-                slot.shadow_painted += stages.shadow_painted;
+                slot.shadow_clip += stages.shadow_clip;
+                slot.shadow_examined += stages.shadow_examined;
+                slot.shadow_mask_reads += stages.shadow_mask_reads;
+                slot.shadow_blended += stages.shadow_blended;
                 slot.blits_sum += stages.blits as u64;
                 slot.regions_sum += stages.regions as u64;
                 }
@@ -2306,16 +2312,26 @@ pub extern "C" fn _start() -> ! {
                     .push_u64(stages.blits_sum / frames)
                     .push_str(" regions ")
                     .push_u64(stages.regions_sum / frames)
-                    .push_str(" sh_calls ")
-                    .push_u64(stages.shadow_calls / frames)
-                    .push_str(" sh_scan ")
-                    .push_u64(stages.shadow_scanned / frames)
-                    .push_str(" sh_paint ")
-                    .push_u64(stages.shadow_painted / frames)
-                    .push_str(" damaged ")
+.push_str(" damaged ")
                     .push_u64((stages.damage_sum / frames as i64).max(0) as u64)
                     .push_str("\n");
                 debug_write(work.as_str().as_bytes());
+                let mut shadows = gfx::fmt::Buf::new();
+                shadows
+                    .push_str("desktop: stage ")
+                    .push_str(names[slot])
+                    .push_str(" shadow calls ")
+                    .push_u64(stages.shadow_calls / frames)
+                    .push_str(" clip ")
+                    .push_u64(stages.shadow_clip / frames)
+                    .push_str(" exam ")
+                    .push_u64(stages.shadow_examined / frames)
+                    .push_str(" mask ")
+                    .push_u64(stages.shadow_mask_reads / frames)
+                    .push_str(" blend ")
+                    .push_u64(stages.shadow_blended / frames)
+                    .push_str("\n");
+                debug_write(shadows.as_str().as_bytes());
             }
             let mut drag = gfx::fmt::Buf::new();
             drag.push_str("desktop: drag worst update/windows/present/copy ")
