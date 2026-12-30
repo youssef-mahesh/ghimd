@@ -144,10 +144,12 @@ jobs:
     container: ubuntu:25.10
     timeout-minutes: 25
     steps:
-      - name: the system, before the fix
+      # The system is checked out at master, not at the commit from before the
+      # fix: the fault was in the kernel, and the tools that boot and inspect the
+      # image have moved on since - the old checkout did not even know the option
+      # that names a processor model.
+      - name: the system
         uses: actions/checkout@v4
-        with:
-          ref: b77b3cd
 
       - name: the kernel, before the fix
         uses: actions/checkout@v4
