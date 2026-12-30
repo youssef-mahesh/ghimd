@@ -621,7 +621,7 @@ fn desktop() {
     let mut now = 4_120;
     for frame in 0..90u64 {
         input.millis = now;
-        desktop.update(&mut input, &clock, &storage, &network, &display, &mut power, &mut damage);
+        desktop.update(&mut input, &clock, &storage, &display, &mut power, &mut damage);
         desktop.stats.frame_ms = 4.71;
         desktop.stats.interval_ms = 16.67;
         desktop.stats.damaged = 3;
