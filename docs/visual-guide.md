@@ -1,6 +1,6 @@
 # The lubb visual guide
 
-Binding for every surface. It describes the system in the tree and fixes what was still open, so two changes made a month apart still look like one product. Version 2, written against `lubb 0.1.0-preview`.
+Binding for every surface. It describes the system in the tree and fixes what was still open, so two changes made a month apart still look like one product. Version 3, written against `lubb 0.1.0-preview`. Version 3 adds `DISPLAY` to the type scale, which the code had and this guide did not, and gives non-layout geometry its own class in §2 S11.
 
 If a value you need is not here or in `crates/tokens`, the answer is a new token with a reason, never a number typed into a painter.
 
@@ -8,7 +8,7 @@ Read §6 before you design, §7 before you show him.
 
 ## 1 Type
 
-Six styles. They are the only sizes that exist.
+Seven styles. They are the only sizes that exist.
 
 | token | face | px | where | never |
 |---|---|---|---|---|
@@ -17,6 +17,7 @@ Six styles. They are the only sizes that exist.
 | `BODY` | Sans | 15 | body, labels, buttons, rows, the command field | a number that changes |
 | `TITLE` | Sans | 17 | row titles, section headers | a panel heading |
 | `HEADING` | Sans | 22 | the greeting, one panel heading | twice in one panel |
+| `DISPLAY` | Sans | 28 | a window's title, once, at the top of that window | a panel heading, a row title, a value, or twice in one window |
 | `NUMERIC` | Mono | 13 | any number that changes in place, any value in a column | prose |
 
 T1. No other size. 10, 14, 16, 18, 20, 24 and everything not in the table are forbidden, including "one pixel bigger because it looked small".
@@ -30,6 +31,10 @@ T4. Line height from `style.line_height()`, baseline from `text::baseline_in` or
 T5. Uppercase only at `MICRO`, and only for an eyebrow.
 
 T6. One style per line, and in a column labels are left and numbers right.
+
+T7. `DISPLAY` is a **window's** title and nothing else. It is the one step above a heading, and it exists so that a window's own name outranks the section headers inside it: at `HEADING` the title ties with the first header under it and the window reads as a panel with a heading. One per window, at the top of the window's own surface, and never on a panel, a row, a card that is not a window, or a value.
+
+T8. Nothing goes above `DISPLAY`. A surface that seems to need a larger size needs less content, not an eighth style; if a case genuinely requires one it arrives as a token with a reason, and this table grows in the same commit.
 
 ## 2 Spacing
 
@@ -52,6 +57,20 @@ S8. One edge per surface. A line inside a panel only separates two different thi
 S9. The grid overlay is a development tool and is never on in anything he is shown.
 
 S10. Every corner is `Shape::squircle`. `Shape::rounded` is forbidden for a surface.
+
+### 2.1 Geometry is not spacing
+
+S11. Three classes of number, and a number from one is never used as another:
+
+| class | what it is | where it lives | examples |
+|---|---|---|---|
+| layout | a gap, margin, padding or a rect's offset | `tokens::space` | `space::MD` 12, `space::XL` 24 |
+| stroke | how wide a drawn line is | `tokens::stroke` | `HAIRLINE` 1, `FOCUS` 2, `ICON` 2 |
+| damage | how far a damage rectangle is grown beyond the shape it covers, so an antialiased edge is repainted | `tokens::damage` | `EDGE` 1 for a caret, `OVERLAY` 2 for the cursor |
+
+S12. A stroke width and a damage margin are not on the 4 grid and must not be rounded onto it. A hairline rounded to 4 is a 4 px line; a caret's damage rounded to 4 repaints four times the pixels it needs. They are also not interchangeable: `inset(-stroke::HAIRLINE)` widens a line, `inset(-damage::EDGE)` widens a repaint, and the first time one is used for the other the bug is a one-pixel seam nobody can find.
+
+S13. A literal in a spacing position is a finding, whichever class it belongs to. The lint reports layout, stroke and damage uses separately so the classification is visible rather than implied, and a bare number in any of the three is still an error.
 
 ## 3 Glass
 
@@ -88,6 +107,8 @@ Every number in that block is **encoded sRGB**, the space the backdrop is stored
 |---|---|---|---|---|---|
 | dark (our default) | 0.107 | 0.170 | 1.30 | 0.0 | 0.60 at short_side <= 64, 0.35 at >= 104, un-fitted (G3a) |
 | light | 0.59 | 0.92 | 1.20 | +0.20 toward white | 1.0, the measured row is a straight line |
+
+The material's one base colour is `tokens::glass::BASE`, `#3a2c24`: a warm dark umber, measured off the running build and taken back through its elevation. Every surface in the system is that substance. The backdrop changes how much light is in it and never what colour it is; five surfaces that each derived their hue from the backdrop came out as five substances, and no amount of matching rims and corners makes five substances read as one material. The hue does not move with the backdrop. Only the luminance does.
 
 The dark row is a measured straight line in encoded sRGB: `out = 0.107 + 0.063 * L`. Citation: Apple's own over-dark reference, `materials-ios-liquid-glass-over-dark.png` from the HIG materials page. Disc interior p5/p50/p95 = 27.3 / 28.7 / 30.3, rgb median (26, 28, 43); the backdrop ring around it 1.0 to 48.5; 6 percent of the backdrop range transmitted. Slope = 3.0 / 47.5 = 0.063, floor = 27.2 / 255 = 0.107. The light row is measured the same way from `materials-ios-liquid-glass-over-light.png`: disc interior p5/p50/p95 = 191.0 / 212.1 / 228.5, backdrop ring 75.1 / 192.7 / 219.3, which as composited is `out = 0.673 + 0.260 L`; inverting the 0.20 white fill gives `out = 0.591 + 0.325 L`, so black 0.59 and white 0.92. The library's fitted row reads sRGB 170 and 237 at the same two backdrops where Apple reads 191 and 228.
 
@@ -329,6 +350,7 @@ His taste, as rules. Each line is something that has made an earlier version of 
 | a hard-edged dark band beside or under text | a soft falloff from the silhouette, or nothing |
 | visible grain, noise or dither on a surface | a flat face over the blur |
 | a border thicker than 1 px, or two borders on one surface | one `HAIRLINE` at 1 px per surface |
+| a bare number where a geometry token belongs | `stroke::HAIRLINE` for a line, `damage::EDGE` or `damage::OVERLAY` for a repaint margin (§2 S11) |
 | several items sharing one container. Said repeatedly | one row, one card, one container |
 | colour used to decorate or to mean something | emphasis by lightness; the face takes its colour from the backdrop (§3.2) |
 | a gradient on a surface | a flat face |
@@ -347,8 +369,8 @@ His taste, as rules. Each line is something that has made an earlier version of 
 Twelve checks. A "no" is a fix, not a discussion.
 
 1. No colour, alpha, radius, gap, blur or duration literal outside `crates/tokens`.
-2. Every gap is 4, 8, 12, 16, 24, 32, 48 or 64. Every radius is 6, 8, 12, 18, 26 or `PILL`.
-3. Every piece of text is one of the six styles, and every value that changes is `NUMERIC`.
+2. Every gap is 4, 8, 12, 16, 24, 32, 48 or 64. Every radius is 6, 8, 12, 18, 26 or `PILL`. Every line width and every damage margin comes from `stroke` or `damage`, and neither is rounded onto the grid (§2 S11).
+3. Every piece of text is one of the seven styles, every window title is `DISPLAY` and nothing else is, and every value that changes is `NUMERIC`.
 4. No panel overlaps another, and no more than four glass surfaces, and only on the navigation layer (G16).
 5. Every material request resolves with a reason, and every non-`AsRequested` reason shows in the diagnostics.
 6. The diff contains no `Curve`, no `Animated` and no `duration_` constant.

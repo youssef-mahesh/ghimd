@@ -57,11 +57,7 @@ impl<'a> Button<'a> {
 
         match self.variant {
             ButtonVariant::Primary => {
-                let base = blend(
-                    color::ACCENT,
-                    Color::rgb(0xff, 0xff, 0xff),
-                    state.hover * 0.10,
-                );
+                let base = blend(color::ACCENT, color::LIFT, state.hover * 0.10);
                 let fill = blend(base, Color::BLACK, state.press * 0.18);
                 if state.disabled {
                     shape.fill(target, color::RAISED, clip);
