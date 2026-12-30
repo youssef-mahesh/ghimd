@@ -899,12 +899,28 @@ pub extern "C" fn _start() -> ! {
             .push_str("\n");
         debug_write(line.as_str().as_bytes());
     }
+    {
+        let mut line = gfx::fmt::Buf::new();
+        line.push_str("program: after the scene and the panels, arena used ")
+            .push_u64(arena.used() as u64)
+            .push_str(" of ")
+            .push_u64(scene::heap_bytes() as u64)
+            .push_str("\n");
+        debug_write(line.as_str().as_bytes());
+    }
     let desktop_started = rdtsc();
     let mut desktop = desktop::Desktop::new(layout, glass, 0);
     let desktop_ms = rdtsc().wrapping_sub(desktop_started);
     let backplate = unsafe {
         abi::Surface::from_buffer(backplate.as_mut_ptr(), scene::SCREEN_WIDTH, scene::SCREEN_HEIGHT, format)
     };
+    {
+        let mut line = gfx::fmt::Buf::new();
+        line.push_str("program: after the desktop and the backplate, arena used ")
+            .push_u64(arena.used() as u64)
+            .push_str("\n");
+        debug_write(line.as_str().as_bytes());
+    }
     crumb(4);
     // When the composition is scaled, the desktop composes into its own
     // 1280x800 canvas and the scaled copy is what reaches the screen. At 1:1
@@ -931,6 +947,13 @@ pub extern "C" fn _start() -> ! {
             desktop.light_direction(index),
         );
         crumb(30 + index as u64);
+    }
+    {
+        let mut line = gfx::fmt::Buf::new();
+        line.push_str("program: after the glass, arena used ")
+            .push_u64(arena.used() as u64)
+            .push_str("\n");
+        debug_write(line.as_str().as_bytes());
     }
     crumb(40);
     for (index, panel_glass) in desktop.glass.iter().enumerate() {
@@ -1003,6 +1026,15 @@ pub extern "C" fn _start() -> ! {
     }
     let windows_ms = rdtsc().wrapping_sub(windows_started);
     crumb(43);
+    {
+        let mut line = gfx::fmt::Buf::new();
+        line.push_str("program: after the windows, arena used ")
+            .push_u64(arena.used() as u64)
+            .push_str(" of ")
+            .push_u64(scene::heap_bytes() as u64)
+            .push_str("\n");
+        debug_write(line.as_str().as_bytes());
+    }
     debug_write(b"program: the windows are built\n");
     // One frame, composed where it is scanned out: the desktop, its panels,
     // their shadows, and the two windows on top of them. This is the call the
