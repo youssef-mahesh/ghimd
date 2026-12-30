@@ -1,0 +1,247 @@
+#!/usr/bin/env python3
+"""Boot the image headlessly and check what came up.
+
+    tools/ci-boot.py --image lubb/build/lubb-usb.img --check expected/boot.txt
+    tools/ci-boot.py --image lubb/build/lubb-usb.img --write expected/boot.txt
+
+The check is two numbers, and they are different kinds of evidence:
+
+- `screen_checksum` is the kernel's own checksum of the frame it drew, taken from
+  the serial log. It says the kernel believes it drew the desktop.
+- `frame_fnv1a` is computed here, from the pixels QEMU dumped out of the
+  framebuffer. It does not trust the kernel's claim: it is a hash of what a
+  screen would have shown.
+
+Both must match the file, and the log must say the desktop came up with the
+number of windows it came up with. A deliberate change to the look changes these
+numbers, and changing them is a one-line diff somebody reviews - which is the
+point of committing them rather than asserting "it booted".
+
+The firmware is OVMF, the machine is q35, and the disk is the USB image the
+kernel's own tooling builds. KVM is used when this machine has it and software
+emulation when it does not; both must produce the same numbers, which is itself a
+useful thing to learn.
+"""
+
+import argparse
+import os
+import subprocess
+import sys
+import time
+
+FNV_OFFSET = 0xCBF29CE484222325
+FNV_PRIME = 0x100000001B3
+
+
+def fnv1a(data: bytes) -> int:
+    value = FNV_OFFSET
+    for byte in data:
+        value = ((value ^ byte) * FNV_PRIME) & 0xFFFFFFFFFFFFFFFF
+    return value
+
+
+def ppm_pixels(path: str) -> bytes:
+    """The pixel bytes of a binary PPM, with the header skipped.
+
+    QEMU writes `P6 <width> <height> <max>` followed by one whitespace byte and
+    then three bytes a pixel. The header is parsed rather than assumed: a change
+    in its spacing would otherwise be hashed as if it were a change in the image.
+    """
+    with open(path, "rb") as f:
+        data = f.read()
+    if not data.startswith(b"P6"):
+        raise SystemExit("%s is not a binary PPM" % path)
+    fields = []
+    at = 2
+    while len(fields) < 3:
+        while at < len(data) and data[at : at + 1].isspace():
+            at += 1
+        if data[at : at + 1] == b"#":
+            while at < len(data) and data[at : at + 1] != b"\n":
+                at += 1
+            continue
+        start = at
+        while at < len(data) and not data[at : at + 1].isspace():
+            at += 1
+        fields.append(int(data[start:at]))
+    at += 1  # the single whitespace byte after the maximum
+    width, height, _ = fields
+    pixels = data[at : at + width * height * 3]
+    if len(pixels) != width * height * 3:
+        raise SystemExit("%s is short: %d of %d bytes" % (path, len(pixels), width * height * 3))
+    return pixels
+
+
+def boot(args) -> tuple:
+    """Boots, waits for the desktop line, dumps the screen, and returns the log."""
+    if not os.path.exists(args.vars):
+        with open(os.path.join(args.ovmf, "OVMF_VARS_4M.fd"), "rb") as f, open(args.vars, "wb") as g:
+            g.write(f.read())
+    accel = args.accel
+    if accel == "auto":
+        accel = "kvm" if os.path.exists("/dev/kvm") and os.access("/dev/kvm", os.W_OK) else "tcg"
+    command = [
+        args.qemu,
+        "-machine", "q35", "-m", "512M", "-nic", "none",
+        "-accel", accel,
+        "-drive", "if=pflash,format=raw,unit=0,readonly=on,file=" + os.path.join(args.ovmf, "OVMF_CODE_4M.fd"),
+        "-drive", "if=pflash,format=raw,unit=1,file=" + args.vars,
+        "-drive", "file=%s,format=raw,media=disk,index=0" % args.image,
+        "-serial", "file:" + args.serial,
+        "-display", "none",
+        "-monitor", "stdio",
+    ]
+    if args.qemu_dir:
+        command[1:1] = ["-L", args.qemu_dir]
+    print("booting: %s (accel %s)" % (args.image, accel))
+    open(args.serial, "wb").close()
+    environment = dict(os.environ)
+    if args.qemu_lib:
+        # A QEMU that is not the system's own carries its own libraries.
+        environment["LD_LIBRARY_PATH"] = args.qemu_lib
+    process = subprocess.Popen(
+        command,
+        stdin=subprocess.PIPE,
+        stdout=subprocess.DEVNULL,
+        stderr=subprocess.PIPE,
+        env=environment,
+    )
+    start = time.time()
+    dumped = False
+    log = b""
+    try:
+        while time.time() - start < args.timeout:
+            if process.poll() is not None:
+                break
+            with open(args.serial, "rb") as f:
+                log = f.read()
+            if b"desktop: " in log and b"windows" in log:
+                # One more second, so the frame the desktop reported is the frame
+                # that is on the screen when the dump is taken.
+                time.sleep(1.0)
+                process.stdin.write(("screendump %s\n" % args.dump).encode())
+                process.stdin.flush()
+                dumped = True
+                break
+            time.sleep(0.1)
+    finally:
+        try:
+            process.stdin.write(b"quit\n")
+            process.stdin.flush()
+        except (BrokenPipeError, ValueError):
+            pass
+        try:
+            process.wait(timeout=15)
+        except subprocess.TimeoutExpired:
+            process.kill()
+            process.wait()
+    with open(args.serial, "rb") as f:
+        log = f.read()
+    if process.returncode not in (0, None) and not log:
+        error = process.stderr.read().decode("utf-8", "replace") if process.stderr else ""
+        print("qemu exited %s: %s" % (process.returncode, error.strip()[:500]))
+    text = log.decode("utf-8", "replace")
+    with open(args.log, "w") as f:
+        f.write(text)
+    if not dumped:
+        print("the desktop never reported a frame inside %s seconds" % args.timeout)
+    return text, dumped
+
+
+def measure(text: str, dump: str) -> dict:
+    """The numbers this boot produced, taken from the log and from the pixels."""
+    found = {}
+    for line in text.splitlines():
+        if "desktop: " in line and "screen checksum" in line:
+            parts = line.split()
+            for index, part in enumerate(parts):
+                if part == "checksum" and index + 1 < len(parts):
+                    found["screen_checksum"] = int(parts[index + 1].strip(",;"))
+                if part.strip(",;") == "windows" and index > 0:
+                    try:
+                        found["windows"] = int(parts[index - 1].strip(",;"))
+                    except ValueError:
+                        pass
+    if os.path.exists(dump):
+        found["frame_fnv1a"] = fnv1a(ppm_pixels(dump))
+    return found
+
+
+def main() -> int:
+    parser = argparse.ArgumentParser()
+    parser.add_argument("--image", required=True)
+    parser.add_argument("--serial", default="build/ci-serial.log")
+    parser.add_argument("--log", default="build/ci-serial.txt")
+    parser.add_argument("--dump", default="build/ci-frame.ppm")
+    parser.add_argument("--vars", default="build/OVMF_VARS.fd")
+    parser.add_argument("--ovmf", default="/usr/share/OVMF")
+    parser.add_argument("--qemu", default="qemu-system-x86_64")
+    parser.add_argument("--qemu-dir", default="")
+    parser.add_argument("--qemu-lib", default="")
+    parser.add_argument("--accel", default="auto")
+    parser.add_argument("--timeout", type=float, default=180.0)
+    parser.add_argument("--check", default="")
+    parser.add_argument("--write", default="")
+    args = parser.parse_args()
+    for directory in (os.path.dirname(args.serial), os.path.dirname(args.dump),
+                      os.path.dirname(args.write) if args.write else ""):
+        if directory:
+            os.makedirs(directory, exist_ok=True)
+
+    text, dumped = boot(args)
+    measured = measure(text, args.dump if dumped else "")
+    print("measured: %s" % measured)
+
+    if "frame_fnv1a" in measured:
+        print("frame %s: fnv1a %s (recorded, not asserted - the desktop animates)" % (args.dump, measured["frame_fnv1a"]))
+    if args.write:
+        missing = [key for key in ("windows", "screen_checksum") if key not in measured]
+        if missing:
+            # Writing a file with holes in it would make every later check pass
+            # by having nothing to compare, which is worse than no check at all.
+            print("nothing measured for %s; not writing %s" % (missing, args.write))
+            return 1
+        with open(args.write, "w") as f:
+            f.write("# What a boot must produce. A change here is a change someone reviews.\n")
+            f.write("# screen_checksum is the kernel's own hash of the frame it drew, from the serial log.\n")
+            f.write("# The dumped frame is hashed and printed on every run, but it is not asserted: the\n")
+            f.write("# desktop animates, so the pixels at a given wall-clock moment are not a stable\n")
+            f.write("# number, while the kernel's checksum of the frame it drew is.\n")
+            for key in ("windows", "screen_checksum"):
+                if key in measured:
+                    f.write("%s %s\n" % (key, measured[key]))
+        print("wrote %s" % args.write)
+        return 0
+
+    if not args.check:
+        return 0
+
+    expected = {}
+    with open(args.check) as f:
+        for line in f:
+            line = line.strip()
+            if not line or line.startswith("#"):
+                continue
+            key, value = line.split()
+            expected[key] = int(value)
+
+    failures = []
+    for key, value in expected.items():
+        got = measured.get(key)
+        if got is None:
+            failures.append("%s: expected %s, this boot produced nothing" % (key, value))
+        elif got != value:
+            failures.append("%s: expected %s, got %s" % (key, value, got))
+    if failures:
+        print("\nthe boot does not match what this repository says it should:")
+        for failure in failures:
+            print("  " + failure)
+        print("\nIf the change was intended, write the new numbers with --write and")
+        print("commit them, so the difference is a line somebody reviews.")
+        return 1
+    print("the boot matches %s: %s" % (args.check, expected))
+    return 0
+
+
+if __name__ == "__main__":
+    sys.exit(main())

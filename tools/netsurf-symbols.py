@@ -6,14 +6,14 @@
         | sed 's/@.*//' | sort -u > /tmp/libc.syms
     nm -D --defined-only /lib/x86_64-linux-gnu/libm.so.6 | awk '{print $3}' \
         | sed 's/@.*//' | sort -u > /tmp/libm.syms
-    cd netsurf && python3 ../lubb-system/tools/netsurf-symbols.py
+    cd netsurf && python3 ../ghimd/tools/netsurf-symbols.py
 
 The point of generating the page rather than writing it by hand is that the list
 is the measurement: it fails rather than emit a page with a measured symbol that
 has no status, so the document cannot drift away from the source it describes.
 """
 
-import re, glob, collections
+import re, glob, collections, os
 
 skip = ('frontends/gtk', 'frontends/qt', 'frontends/amiga', 'frontends/atari',
         'frontends/beos', 'frontends/riscos', 'frontends/windows',
@@ -187,5 +187,5 @@ out.append('files and mapping groups are missing; then stdio and time; then the 
 out.append('libraries bottom up - libparserutils, libwapcaplet, libhubbub, libdom, libcss -')
 out.append('then libnsfb against our windows, then the frontend. The engine goes in last,')
 out.append('when the surface under it already answers.')
-open('/workspace/lubb-system/docs/netsurf-symbols.md', 'w').write('\n'.join(out) + '\n')
+open(os.path.join(os.path.dirname(os.path.dirname(os.path.abspath(__file__))), 'docs/netsurf-symbols.md'), 'w').write('\n'.join(out) + '\n')
 print('measured', len(hits), 'written lines', len(out))

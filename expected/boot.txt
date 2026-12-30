@@ -1,0 +1,7 @@
+# What a boot must produce. A change here is a change someone reviews.
+# screen_checksum is the kernel's own hash of the frame it drew, from the serial log.
+# The dumped frame is hashed and printed on every run, but it is not asserted: the
+# desktop animates, so the pixels at a given wall-clock moment are not a stable
+# number, while the kernel's checksum of the frame it drew is.
+windows 2
+screen_checksum 1065749405
