@@ -107,6 +107,14 @@ pub mod color {
     pub const ACCENT_FAINT: Color = Color::rgba(0xff, 0xff, 0xff, 0x10);
     pub const FOCUS_RING: Color = Color::rgba(0xff, 0xff, 0xff, 0x99);
 
+    /// What a hover lifts a filled control toward, before a press darkens it.
+    ///
+    /// A lift is light added to a colour, not a second colour. Naming the
+    /// target keeps the operation out of the painter: it was a literal white
+    /// there, and a literal white in a painter is a different white the first
+    /// time somebody wants one.
+    pub const LIFT: Color = Color::rgb(0xff, 0xff, 0xff);
+
     /// The layout grid, when it is turned on: a baseline every step, and the
     /// twelve columns the panels sit on.
     pub const GRID: Color = Color::rgba(0xff, 0xff, 0xff, 0x05);
@@ -118,6 +126,14 @@ pub mod color {
 
     /// Shadow ink, drawn under a panel from the blurred silhouette.
     pub const SHADOW: Color = Color::rgba(0x00, 0x00, 0x00, 0xff);
+
+    /// No colour at all, for a parameter that must be given one.
+    ///
+    /// A bevel with no highlight still has to be handed a colour, and a
+    /// transparent one is how the code says "none": `Shape::edge` and the
+    /// refraction both test alpha before they draw, so the sentinel is
+    /// understood by the code that reads it rather than being a magic zero.
+    pub const NONE: Color = Color::rgba(0x00, 0x00, 0x00, 0x00);
 }
 
 /// Spacing. One unit, and the steps that are allowed to be used.
@@ -145,14 +161,33 @@ pub mod radius {
     pub const PILL: i32 = 999;
 }
 
-/// Line weights.
+/// Line weights. Geometry, not spacing: a line is as wide as it is drawn.
 pub mod stroke {
     pub const HAIRLINE: i32 = 1;
     pub const FOCUS: i32 = 2;
     pub const ICON: i32 = 2;
 }
 
-/// Type scale. Six styles, and the role each one plays.
+/// How far a damage rectangle is grown beyond the shape it covers.
+///
+/// Not spacing and not a line weight. A damage rectangle has to include the
+/// antialiased edge of what it repaints, or the last column of a moving shape is
+/// left behind; the margin that does that is coverage geometry, it is never a
+/// gap or a padding, and it does not come from the spacing grid. Keeping it in
+/// its own class is what stops it being "rounded to 4" by somebody tidying up.
+pub mod damage {
+    use super::stroke;
+
+    /// The antialias margin for a shape with no outline of its own: a caret's
+    /// damage is grown by this so its fractional edge is repainted.
+    pub const EDGE: i32 = 1;
+
+    /// The margin for an overlay that draws an outline outside its own bounds:
+    /// the cursor's one-pixel edge plus the antialias margin.
+    pub const OVERLAY: i32 = stroke::HAIRLINE + EDGE;
+}
+
+/// Type scale. Seven styles, and the role each one plays.
 pub mod typography {
     use crate::text::Style;
 
@@ -233,6 +268,17 @@ pub mod glass {
     pub const BEVEL_SHIFT: i32 = 60;
     /// Index of refraction times 100.
     pub const IOR: i32 = 124;
+    /// The material's one base colour.
+    ///
+    /// Every surface in the system is this substance: the backdrop changes how
+    /// much light is in it, never what colour it is. Five surfaces that each
+    /// derived their hue from the backdrop came out as five substances - warm
+    /// on the left, cool on the right, dark at the bottom - and no amount of
+    /// matching rims and corners makes five substances read as one material.
+    ///
+    /// The value is the window's own warmth, measured off the running build and
+    /// taken back through its elevation: a warm dark umber.
+    pub const BASE: Color = Color::rgb(0x3a, 0x2c, 0x24);
     /// Rim highlight, at grazing incidence.
     pub const RIM: Color = Color::rgba(0xff, 0xff, 0xff, 0x52);
 }

@@ -16,6 +16,39 @@ concurrency:
   cancel-in-progress: true
 
 jobs:
+  # The visual guide, checked instead of trusted. It runs first because it is
+  # seconds and it fails on the thing a reviewer would otherwise have to notice:
+  # a colour typed into a painter, a style the guide does not know about, a
+  # number where a token belongs.
+  #
+  # scale-drift is ignored for this stage, and the reason is written here rather
+  # than in somebody's memory. The rule compares the guide's §1 table with the
+  # Style enum, and that table was the thing being corrected in the commit that
+  # added this job: a gate that is red while its own subject is being edited is a
+  # gate people learn to pass with --ignore. The evidence that removes the
+  # exception is a run of `--strict` with no `--ignore` reporting zero findings;
+  # the step below produces that evidence on every push, without the ability to
+  # fail the build, so removing the flag is a one-line change made when the log
+  # has shown a clean run. Every other strict check is on: colour-literal,
+  # type-size and scale-drift are the rules --strict fails on, and only one of
+  # them is excused.
+  design:
+    name: the visual guide, checked
+    runs-on: ubuntu-24.04
+    timeout-minutes: 10
+    steps:
+      - name: the system
+        uses: actions/checkout@v4
+
+      - name: the lint, as the gate
+        run: python3 tools/design-lint.py --repo . --strict --ignore scale-drift
+
+      # The same run without the exception, reported and never failing. This is
+      # what says whether the exception can go; it is not a second opinion on
+      # the gate, it is the evidence for removing it.
+      - name: the lint, without the exception
+        run: python3 tools/design-lint.py --repo .
+
   boot:
     runs-on: ubuntu-24.04
     timeout-minutes: 30

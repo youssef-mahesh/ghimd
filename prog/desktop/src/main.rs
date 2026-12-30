@@ -19,6 +19,7 @@ use gfx::Draw as _;
 use ty::text::FaceOf as _;
 
 use abi::service::{ClockService, DisplayService, Entry, InputService, NetworkService, StorageService};
+use tokens::tokens::damage as damage_margin;
 
 /// A window call: number in rax, the two arguments in rdi and rsi, the answer
 /// back in rax. The numbers are the kernel's, and they are the same ones the
@@ -1994,8 +1995,8 @@ pub extern "C" fn _start() -> ! {
             visible: true,
         };
         if previous.x != cursor.x || previous.y != cursor.y {
-            damage.add(previous.bounds().inset(-2));
-            damage.add_overlay(cursor.bounds().inset(-2));
+            damage.add(previous.bounds().inset(-damage_margin::OVERLAY));
+            damage.add_overlay(cursor.bounds().inset(-damage_margin::OVERLAY));
         }
         compositor.set_cursor(cursor);
         crumb(52);
