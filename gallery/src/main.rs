@@ -545,6 +545,7 @@ fn desktop() {
     let mut clock = Mock::new();
     clock.millis = 4_120;
     let storage = Mock::new();
+    let network = Mock::new();
     let display = Mock::new();
     let mut power = Mock::new();
     input.pointer.x = 470;
@@ -620,7 +621,7 @@ fn desktop() {
     let mut now = 4_120;
     for frame in 0..90u64 {
         input.millis = now;
-        desktop.update(&mut input, &clock, &storage, &display, &mut power, &mut damage);
+        desktop.update(&mut input, &clock, &storage, &network, &display, &mut power, &mut damage);
         desktop.stats.frame_ms = 4.71;
         desktop.stats.interval_ms = 16.67;
         desktop.stats.damaged = 3;
@@ -654,4 +655,81 @@ fn desktop() {
         .expect("write desktop png");
     println!("desktop: gallery/desktop-{}.png", stem);
     let _ = Color::BLACK;
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    /// The frame's update call, held to its argument list.
+    ///
+    /// `Desktop::update` takes the five services, the power service and the
+    /// damage accumulator, in that order. The gallery once passed six arguments
+    /// after the network service was added, so `&mut damage` landed in the power
+    /// slot and the seventh was missing. Nothing noticed: this crate was
+    /// `test = false`, so `cargo test` never built it, and the boot job builds
+    /// the program rather than the gallery. The test is here so that the same
+    /// change fails in a job that runs on every push, and it asserts on the
+    /// result rather than only on the call: the first update replaces every
+    /// panel's placeholder line with the service's own, so it has to damage
+    /// something.
+    #[test]
+    fn the_update_call_takes_every_service_and_damages_what_changed() {
+        let width = 1280usize;
+        let height = 800usize;
+        let layout = Layout::for_screen(width as i32, height as i32);
+
+        let mut panels: [Option<Glass>; PANEL_COUNT] = [None, None, None, None];
+        for index in 0..PANEL_COUNT {
+            let rect = layout.panels()[index];
+            let (backdrop_width, backdrop_height) = glass::backdrop_size(rect.w, rect.h);
+            let (blur_width, blur_height) = glass::blur_size(rect.w, rect.h);
+            let (layer_width, layer_height) = glass::layer_size(rect.w, rect.h);
+            let (shadow_width, shadow_height) = glass::shadow_size(rect.w, rect.h);
+            panels[index] = Some(Glass::new(
+                format(),
+                GlassBuffers {
+                    blur: buffer(blur_width * blur_height),
+                    wide_a: buffer(blur_width * blur_height * 2),
+                    wide_b: buffer(blur_width * blur_height * 2),
+                    backdrop: buffer(backdrop_width * backdrop_height),
+                    layer: buffer(layer_width * layer_height),
+                    shadow: Box::leak(
+                        vec![0u8; shadow_width * shadow_height].into_boxed_slice(),
+                    ),
+                },
+                rect,
+            ));
+        }
+        let [rail, main, right, bar] = panels;
+        let mut desktop = Desktop::new(
+            layout,
+            [rail.unwrap(), main.unwrap(), right.unwrap(), bar.unwrap()],
+            0,
+        );
+
+        let mut input = Mock::new();
+        let mut clock = Mock::new();
+        clock.millis = 4_120;
+        let storage = Mock::new();
+        let network = Mock::new();
+        let display = Mock::new();
+        let mut power = Mock::new();
+        let mut damage = Damage::new();
+
+        desktop.update(
+            &mut input,
+            &clock,
+            &storage,
+            &network,
+            &display,
+            &mut power,
+            &mut damage,
+        );
+
+        assert!(
+            damage.count() > 0,
+            "the first update puts the services' own words in the panels, so it must damage something"
+        );
+    }
 }

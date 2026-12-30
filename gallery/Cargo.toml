@@ -8,7 +8,11 @@ description = "Renders the kit and the desktop to PNG on the build machine."
 [[bin]]
 name = "gallery"
 path = "src/main.rs"
-test = false
+# Tested, because this crate was the one that broke without anyone noticing: it
+# was `test = false`, so `cargo test` never built it, and the boot job builds the
+# program rather than the gallery. The test at the bottom of `src/main.rs` holds
+# the frame's update call to its argument list.
+test = true
 bench = false
 
 [dependencies]
