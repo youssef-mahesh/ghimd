@@ -1763,6 +1763,11 @@ pub extern "C" fn _start() -> ! {
         desktop.stats.push(frame_millis);
         last = now;
         last_millis = now_millis;
+        // What one turn of the desktop costs: the input it took, the hit tests
+        // it ran, the damage it decided and the state it moved. Timed here,
+        // around the call, so the number is the whole turn and not a part of it
+        // that happened to be easy to reach.
+        let update_started = rdtsc();
         desktop.update(
             &mut input,
             &clock,
@@ -1772,6 +1777,12 @@ pub extern "C" fn _start() -> ! {
             &mut power,
             &mut damage,
         );
+        let update_ticks = rdtsc().wrapping_sub(update_started);
+        desktop.stats.update_ms =
+            (update_ticks as f64 / per_millisecond as f64) as f32;
+        if desktop.stats.update_max_ms < desktop.stats.update_ms {
+            desktop.stats.update_max_ms = desktop.stats.update_ms;
+        }
         // The windows, every frame: the compositor's stack and the windows'
         // places follow the desktop's. Without this the model moves and the
         // screen does not - a drag updated the rectangle the panel printed and
@@ -1978,7 +1989,7 @@ pub extern "C" fn _start() -> ! {
                 (now.wrapping_sub(loop_start) as f64 / per_millisecond as f64) as f32,
             );
         }
-        if frames % 600 == 0 {
+        if frames % 256 == 0 {
             let mut line = gfx::fmt::Buf::new();
             line.push_str("program: frames ")
                 .push_u64(frames)
@@ -2033,6 +2044,20 @@ pub extern "C" fn _start() -> ! {
                 .push_str(", alive ")
                 .push_u64(if desktop.window_alive(0) { 1 } else { 0 })
                 .push_u64(if desktop.window_alive(1) { 1 } else { 0 })
+                .push_str(", at ")
+                .push_u64(desktop.window_rect(0).x as u64)
+                .push_str(",")
+                .push_u64(desktop.window_rect(0).y as u64)
+                .push_str(" and ")
+                .push_u64(desktop.window_rect(1).x as u64)
+                .push_str(",")
+                .push_u64(desktop.window_rect(1).y as u64)
+                .push_str(", update ")
+                .push_fixed2(desktop.stats.update_ms)
+                .push_str("/")
+                .push_fixed2(desktop.stats.update_max_ms)
+                .push_str(" ms, damaged ")
+                .push_u64(desktop.stats.damaged as u64)
                 .push_str("\n");
             debug_write(state.as_str().as_bytes());
         }

@@ -563,6 +563,11 @@ pub struct FrameStats {
     /// invalidates every frame it becomes the number the frame is made of.
     pub glass_ms: f32,
     pub interval_ms: f32,
+    /// What one turn of the desktop cost - input, hit tests, damage and state -
+    /// and the largest that turn has been since the program started. The second
+    /// number is what says whether a drag is being paid for.
+    pub update_ms: f32,
+    pub update_max_ms: f32,
     pub damaged: usize,
     pub damage_area: i64,
     pub frames: u64,
@@ -592,6 +597,8 @@ impl FrameStats {
             mean_frame_ms: 0.0,
             glass_ms: 0.0,
             interval_ms: 0.0,
+            update_ms: 0.0,
+            update_max_ms: 0.0,
             damaged: 0,
             damage_area: 0,
             frames: 0,
