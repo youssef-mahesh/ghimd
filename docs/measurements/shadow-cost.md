@@ -118,14 +118,45 @@ only hardware measurement that will settle it is a boot on the real machine.**
   questions that need their own measurement, and on this evidence the software
   path is not the thing standing in the way.
 
+## Against pixman, built and run
+
+Pixman 0.42.2, MIT, built here from source (`meson setup build
+--buildtype=release -Dgtk=disabled -Dlibpng=disabled -Dtests=disabled`, nine
+seconds) and benchmarked with a 30-line C program: a solid translucent source
+composited `PIXMAN_OP_OVER` onto an 800x800 rgb24 surface, a 400x300 rectangle,
+200 rounds, median. The same shape as the shadow experiment.
+
+| | ns a pixel | what it does |
+| --- | --- | --- |
+| pixman `OVER` | 2.52 | translucent source over the destination |
+| pixman `SRC` | 1.52 | the same rectangle written through |
+| Ghimd shadow blend, inlined | 3.60 | translucent shadow over the destination, **in linear light** |
+| Ghimd plain write | 2.93 | the write baseline, through a volatile store |
+
+**This is not a like-for-like comparison and the difference matters.** Pixman's
+default blend mixes sRGB bytes directly, which is what makes an interface look
+muddy where a colour fades out; Ghimd decodes to linear light, mixes, and
+re-encodes, which is six table lookups a pixel that pixman does not do. On that
+evidence the 1.4x gap to pixman is mostly the colour space, and the rest is the
+volatile store and the general path - and the colour space is a decision, not a
+regression.
+
+What is worth taking from pixman is the structure, not the arithmetic: it
+dispatches once per call to a kernel written for the exact source and
+destination formats, so the inner loop has no format test, no branch on
+opacity, and no call. Ghimd's loop now has no call either; it still decodes the
+format per pixel and still takes the volatile path for memory that is not a
+device.
+
 ## Not done
 
 - KVM: not available on this machine (no `/dev/kvm`), so TCG against KVM is
   missing rather than omitted.
 - Host-side counters for the QEMU process: no `perf`.
-- Building and benchmarking the open-source references (Pixman, Cairo, Skia's
-  software paths, wlroots, Smithay): not started. It is the next task's work,
-  with licences recorded before any code is looked at for reuse.
+- The rest of the open-source references - Cairo, Skia's software paths,
+  wlroots, Smithay - are not inspected or built yet. Pixman is the one that
+  speaks to this question directly; the others are the next task's work, with
+  the licence recorded before any code is read for reuse.
 
 ## Reproducing
 
