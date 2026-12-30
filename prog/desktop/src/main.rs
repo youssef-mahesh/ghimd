@@ -2014,6 +2014,27 @@ pub extern "C" fn _start() -> ! {
                 .push_fixed2(desktop.stats.interval_ms)
                 .push_str(" ms\n");
             debug_write(line.as_str().as_bytes());
+            // The interaction state on a line of its own: the line above is
+            // already at the length a serial line can hold, and a number that is
+            // cut off is a number nobody can quote.
+            let mut state = gfx::fmt::Buf::new();
+            state.push_str("desktop: focus ")
+                .push_u64(match desktop.focused_window() {
+                    Some(index) => index as u64,
+                    None => 99,
+                })
+                .push_str(", keys per window ")
+                .push_u64(desktop.window_keys(0) as u64)
+                .push_str("/")
+                .push_u64(desktop.window_keys(1) as u64)
+                .push_str(", shown ")
+                .push_u64(if desktop.window_shown(0) { 1 } else { 0 })
+                .push_u64(if desktop.window_shown(1) { 1 } else { 0 })
+                .push_str(", alive ")
+                .push_u64(if desktop.window_alive(0) { 1 } else { 0 })
+                .push_u64(if desktop.window_alive(1) { 1 } else { 0 })
+                .push_str("\n");
+            debug_write(state.as_str().as_bytes());
         }
         // Pace the frame and give the machine back between frames: a desktop
         // that redraws as fast as the processor allows burns a laptop for

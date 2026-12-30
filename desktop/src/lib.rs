@@ -320,6 +320,9 @@ pub struct WindowState {
     /// It has not been closed. A closed window is gone: it takes no input, it is
     /// not in the stack, and nothing may be done to it except nothing.
     pub alive: bool,
+    /// Keys this window has been given since it was created. A window with the
+    /// focus is where the keyboard goes, and this is the count that says so.
+    pub keys: u32,
     /// The backdrop under it changed, or its focus did, so the glass is stale.
     pub repaint: bool,
     /// It is being dragged: the glass waits until the pointer lets go, because
@@ -801,6 +804,7 @@ impl Desktop {
                     rect: WINDOW_START[0],
                     shown: true,
                     alive: true,
+                    keys: 0,
                     // Built at boot, from the frame the desktop is composited
                     // into before the windows go on it.
                     repaint: false,
@@ -810,6 +814,7 @@ impl Desktop {
                     rect: WINDOW_START[1],
                     shown: true,
                     alive: true,
+                    keys: 0,
                     repaint: false,
                     moving: false,
                 },
@@ -1279,6 +1284,20 @@ impl Desktop {
             if let Key::Character('k') = event.key {
                 self.field_focused = true;
                 damage.add(self.field_rect());
+                return;
+            }
+        }
+
+        // The keyboard goes where the focus is, in one place and once: the
+        // desktop's own shortcuts above are handled first, so Ctrl K still
+        // reaches the command bar from anywhere; then, when the field is not
+        // taking text and a window has the focus, the window takes the key.
+        // With no window focused, the desktop takes it.
+        if !self.field_focused {
+            if let Some(index) = self.focused_window() {
+                self.windows[index].keys = self.windows[index].keys.saturating_add(1);
+                self.windows[index].repaint = true;
+                damage.add(self.window_box(index));
                 return;
             }
         }
@@ -2639,6 +2658,16 @@ impl Desktop {
         if self.focused != NO_WINDOW {
             self.windows[self.focused].repaint = true;
             damage.add(self.window_box(self.focused));
+        }
+    }
+
+    /// How many keys this window has been given. The focused window is where the
+    /// keyboard goes, and a window that is not focused never sees a key.
+    pub fn window_keys(&self, index: usize) -> u32 {
+        if index < WINDOW_COUNT {
+            self.windows[index].keys
+        } else {
+            0
         }
     }
 
