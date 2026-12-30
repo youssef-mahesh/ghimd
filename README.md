@@ -27,7 +27,7 @@ Ghimd builds one image, `build/program.elf`. The kernel maps it into an address 
 
 - `rustup` with the nightly toolchain and the `x86_64-unknown-none` target, pinned by `rust-toolchain.toml`.
 - `fontdue` and `rustybuzz`, at build time, to rasterise the typeface into the atlas and to shape a pair for its kerning. They are the only direct crates.io dependencies; with their own dependencies the lock file carries seventeen registry packages in total, all of them build-time, and none of them is linked into the program. `DEPENDENCIES.md` lists all seventeen with their licences.
-- To boot what it builds: the kernel repository, `qemu-system-x86_64` and OVMF (`ovmf` on Debian and Ubuntu). Booting is the kernel's job; this tree has no kernel and produces no ISO.
+- To boot what it builds: the kernel repository, `qemu-system-x86_64` and OVMF (`ovmf` on Debian and Ubuntu). Booting is the kernel's job; this tree has no kernel and produces no ISO. The images the kernel builds are UEFI only: there is no legacy-BIOS path (lubb's `docs/adr/0002-uefi-only.md`).
 
 ## How to build it
 
