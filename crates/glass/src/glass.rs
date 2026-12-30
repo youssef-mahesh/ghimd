@@ -336,6 +336,18 @@ impl Shadow {
         )
     }
 
+    /// Sets every pixel's coverage to `value`.
+    ///
+    /// It exists so a measurement can ask what a paint costs when the mask
+    /// marks nothing: the loop still runs and the lookups still happen, and not
+    /// one pixel is written. Without a way to build that case, "the walk costs
+    /// X" is an inference from two workloads that differ in more than the walk.
+    pub fn set_alpha(&mut self, value: u8) {
+        if let Some(alpha) = self.alpha.as_mut() {
+            alpha.fill(value);
+        }
+    }
+
     pub fn build(&mut self, shape: &Shape) {
         // Where the shadow starts is a property of the shape it is built from,
         // not of the rectangle it was constructed with: a window that moves
