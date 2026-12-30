@@ -89,3 +89,116 @@ jobs:
             build/ci-frame.ppm
             build/ci-serial.txt
           if-no-files-found: warn
+
+  # The same image, booted by a QEMU that is not the one the runner ships.
+  #
+  # This job exists because a real machine failed a kernel that two other
+  # machines booted: the kernel returned from a system call with SYSRET, which
+  # builds the ring-3 selectors from STAR by arithmetic, and QEMU 10.2 produced
+  # a frame that QEMU 8.2 did not. A single emulator is a single opinion, and
+  # one opinion is not coverage.
+  #
+  # The container is used rather than a downloaded build because it is the
+  # distribution's own packaging of a newer QEMU, with its own firmware, which is
+  # closer to what somebody's laptop has than a hand-assembled binary would be.
+  newer-qemu:
+    name: boot on a newer QEMU
+    runs-on: ubuntu-24.04
+    container: ubuntu:25.10
+    timeout-minutes: 20
+    needs: boot
+    steps:
+      - name: the system
+        uses: actions/checkout@v4
+
+      - name: the image the other job proved
+        uses: actions/download-artifact@v4
+        with:
+          name: boot-image
+          path: boot-image
+
+      - name: the tools a boot needs
+        run: |
+          apt-get update
+          apt-get install -y --no-install-recommends qemu-system-x86 ovmf python3 ca-certificates
+
+      - name: which QEMU this is
+        run: qemu-system-x86_64 --version
+
+      - name: boot it and check the frame
+        run: |
+          python3 tools/ci-boot.py \
+            --image boot-image/lubb-usb.img \
+            --iso boot-image/kernel.iso \
+            --check expected/boot.txt
+
+  # The reproduction, kept so the coverage above is not decoration.
+  #
+  # It builds the kernel from before the fix and boots it on the newer QEMU. That
+  # boot must fail, and it must fail with the fault a real machine reported: a
+  # General Protection fault at 0xFFFFFFFF800215D1 with error 0x28. If this job
+  # ever passes, the newer-QEMU job above is testing nothing.
+  reproduce-the-old-fault:
+    name: the old kernel must still fail on a newer QEMU
+    runs-on: ubuntu-24.04
+    container: ubuntu:25.10
+    timeout-minutes: 25
+    steps:
+      - name: the system, before the fix
+        uses: actions/checkout@v4
+        with:
+          ref: b77b3cd
+
+      - name: the kernel, before the fix
+        uses: actions/checkout@v4
+        with:
+          repository: youssef-mahesh/lubb
+          ref: b04e332
+          path: lubb
+
+      - name: the tools a boot needs
+        run: |
+          apt-get update
+          apt-get install -y --no-install-recommends \
+            qemu-system-x86 ovmf mtools dosfstools fdisk xorriso python3 ca-certificates curl git
+
+      - name: rust
+        run: |
+          curl -sSf https://sh.rustup.rs | sh -s -- -y --default-toolchain nightly --profile minimal
+          . "$HOME/.cargo/env"
+          rustup target add x86_64-unknown-none
+
+      - name: build the system
+        run: |
+          . "$HOME/.cargo/env"
+          ./build.sh
+
+      - name: build the kernel and the image
+        run: |
+          . "$HOME/.cargo/env"
+          mkdir -p lubb/build
+          cp build/program.elf lubb/build/program.elf
+          cp assets/fonts/IBMPlexSans-Regular.ttf lubb/build/PLEX.TTF
+          cd lubb
+          ./build.sh
+          ./tools/make-usb-image.sh
+
+      - name: it must fault, with the fault a real machine reported
+        run: |
+          set +e
+          python3 tools/ci-boot.py \
+            --image lubb/build/lubb-usb.img \
+            --iso lubb/build/kernel.iso \
+            --check expected/boot.txt
+          status=$?
+          set -e
+          if [ "$status" -eq 0 ]; then
+            echo "the kernel from before the fix booted on this QEMU, so the newer-QEMU job is not covering the fault it claims to"
+            exit 1
+          fi
+          if ! grep -q "fault: address 0XFFFFFFFF800215D1" build/ci-serial.txt; then
+            echo "the boot failed, but not at the address a real machine reported:"
+            tail -20 build/ci-serial.txt
+            exit 1
+          fi
+          echo "reproduced: the old kernel faults at 0XFFFFFFFF800215D1 on this QEMU, and the new one does not"
