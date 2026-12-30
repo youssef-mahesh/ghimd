@@ -94,12 +94,34 @@ build_workspace() {
     echo "    $total members in $where; host-only: ${HOST_ONLY[*]:-none}; bare-only: ${BARE_ONLY[*]:-none}"
 }
 
+# `lubb-os` embeds two build outputs with `include_bytes!`: the hello program and
+# the desktop program. The real sequence makes them first - lubb/build.sh builds
+# hello, ghimd's build.sh builds program.elf, and it is copied into lubb/build/ -
+# so a bare leg that builds lubb-os before that sequence is testing a build order
+# that never happens. It runs the sequence itself instead of excluding the
+# kernel's own entry crate.
+prepare_kernel_inputs() {
+    if [ -f lubb/build/program.elf ] && \
+       [ -f lubb/prog/hello/target/x86_64-unknown-none/release/hello ]; then
+        return 0
+    fi
+    echo "==> the kernel's inputs are build outputs: building them the way build.sh does"
+    ./build.sh
+    mkdir -p lubb/build
+    cp build/program.elf lubb/build/program.elf
+    cp assets/fonts/IBMPlexSans-Regular.ttf lubb/build/PLEX.TTF
+    ( cd lubb && ./build.sh )
+}
+
 build_workspace .
 
 # The kernel is a separate repository with its own workspace, and CI checks it
 # out here. Its members are all built for both targets: nothing in it is
 # host-only or bare-only, which is why the same two lists apply and are empty.
 if [ -d lubb ] && [ -f lubb/Cargo.toml ]; then
+    if [ "$which" != host ]; then
+        prepare_kernel_inputs
+    fi
     HOST_ONLY=()
     # The kernel image: a bare-metal binary with its own entry point and linker
     # script. The host toolchain cannot link it, and should not.
