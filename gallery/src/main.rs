@@ -72,6 +72,7 @@ fn background(surface: &Surface) {
 }
 
 fn main() {
+    this_gallery_is_deliberately_broken_for_a_ci_proof();
     std::fs::create_dir_all("gallery").expect("gallery directory");
 
     type_specimen();
