@@ -84,7 +84,8 @@ jobs:
             --timeout 180
           log=build/usb-serial.txt
           grep -q "file: the disk that answered is usb" $log
-          grep -q "usb: interface class 8 subclass 6 protocol 0x50" $log
+          grep -q "usb: device discovered on port " $log
+          grep -q "usb: mass storage initialised: interface class 8 subclass 6 protocol 0x50" $log
           grep -q "usb: bot tag " $log
           grep -q "file: mounted for programs" $log
           if grep -q "usb: DEFECT" $log; then
