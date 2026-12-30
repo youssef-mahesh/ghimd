@@ -1,0 +1,8 @@
+[package]
+name = "lubb-std"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+description = "The system layer a program links: its heap, and over time its files, its clock and its output."
+
+[dependencies]

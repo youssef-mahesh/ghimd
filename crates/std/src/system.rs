@@ -1,4 +1,5 @@
-//! The heap a program in this system actually uses: pages from syscall 37.
+//! The heap a program in this system actually uses: pages from syscall 37, and
+//! the global allocator that lets a program use Rust's own `alloc`.
 //!
 //! The allocator itself knows nothing about syscalls - that is what lets the
 //! same code be tested against the host's libc. This is the other half: the page
@@ -9,6 +10,9 @@
 //! is one heap per program and no locking, which is honest for a system whose
 //! programs are single-threaded today: the day a program has two threads, this
 //! needs a lock and the test that says so.
+
+use core::alloc::{GlobalAlloc, Layout};
+use core::ptr::null_mut;
 
 use crate::heap::{Heap, PageSource};
 
@@ -50,22 +54,47 @@ pub fn heap() -> &'static mut Heap {
     unsafe { &mut *core::ptr::addr_of_mut!(SYSTEM) }
 }
 
-/// `malloc`, over the program's heap.
-pub fn malloc(size: usize) -> *mut u8 {
-    heap().malloc(size)
+/// Rust's global allocator, over this heap. A program that links this crate can
+/// use `Box`, `Vec` and the rest of `alloc` without knowing where the pages came
+/// from, which is the point: the system's own layer, in the language's own shape.
+struct System;
+
+unsafe impl GlobalAlloc for System {
+    unsafe fn alloc(&self, layout: Layout) -> *mut u8 {
+        heap()
+            .allocate(layout)
+            .map_or(null_mut(), |block| block.as_ptr())
+    }
+
+    unsafe fn alloc_zeroed(&self, layout: Layout) -> *mut u8 {
+        heap()
+            .allocate_zeroed(layout)
+            .map_or(null_mut(), |block| block.as_ptr())
+    }
+
+    unsafe fn dealloc(&self, block: *mut u8, layout: Layout) {
+        if let Some(block) = core::ptr::NonNull::new(block) {
+            heap().deallocate(block, layout);
+        }
+    }
+
+    unsafe fn realloc(&self, block: *mut u8, layout: Layout, new_size: usize) -> *mut u8 {
+        let block = match core::ptr::NonNull::new(block) {
+            Some(block) => block,
+            None => return null_mut(),
+        };
+        let new = match Layout::from_size_align(new_size, layout.align()) {
+            Ok(new) => new,
+            Err(_) => return null_mut(),
+        };
+        let moved = if new_size >= layout.size() {
+            heap().grow(block, layout, new)
+        } else {
+            heap().shrink(block, layout, new)
+        };
+        moved.map_or(null_mut(), |block| block.as_ptr())
+    }
 }
 
-/// `calloc`, over the program's heap.
-pub fn calloc(count: usize, size: usize) -> *mut u8 {
-    heap().calloc(count, size)
-}
-
-/// `realloc`, over the program's heap.
-pub fn realloc(block: *mut u8, size: usize) -> *mut u8 {
-    heap().realloc(block, size)
-}
-
-/// `free`, over the program's heap.
-pub fn free(block: *mut u8) {
-    heap().free(block)
-}
+#[global_allocator]
+static ALLOCATOR: System = System;

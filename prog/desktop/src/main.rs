@@ -205,57 +205,67 @@ fn describe_font(loaded: &font::Font) {
 /// realloc would show here, and so would one that mapped a fresh chunk for every
 /// allocation.
 fn heap_check() {
-    let first = libc::system::malloc(24);
-    if first.is_null() {
-        debug_write(b"heap: DEFECT, the first allocation was refused\n");
-        return;
-    }
+    use core::alloc::Layout;
+    let small = Layout::from_size_align(24, 8).unwrap();
+    let large = Layout::from_size_align(4096, 8).unwrap();
+    let first = match std::system::heap().allocate(small) {
+        Some(block) => block,
+        None => {
+            debug_write(b"heap: DEFECT, the first allocation was refused\n");
+            return;
+        }
+    };
     // SAFETY: the block is ours for 24 bytes.
     unsafe {
         for index in 0..24 {
-            *first.add(index) = index as u8;
+            *first.as_ptr().add(index) = index as u8;
         }
     }
-    let second = libc::system::calloc(8, 8);
-    // calloc must be zeroed: the pages from the kernel are, and the allocator
-    // must not hand back a block that was used and freed without clearing it.
+    let zeros_layout = Layout::from_size_align(64, 8).unwrap();
+    let second = match std::system::heap().allocate_zeroed(zeros_layout) {
+        Some(block) => block,
+        None => {
+            debug_write(b"heap: DEFECT, the zeroed allocation was refused\n");
+            return;
+        }
+    };
     let mut zeros = true;
-    if second.is_null() {
-        debug_write(b"heap: DEFECT, calloc was refused\n");
-        return;
-    }
     // SAFETY: 64 bytes, ours.
     unsafe {
         for index in 0..64 {
-            if *second.add(index) != 0 {
+            if *second.as_ptr().add(index) != 0 {
                 zeros = false;
             }
         }
     }
-    let grown = libc::system::realloc(first, 4096);
-    let mut kept = !grown.is_null();
-    if kept {
+    let mut kept = true;
+    // SAFETY: the block is ours for 24 bytes and is grown to 4096.
+    let grown = unsafe { std::system::heap().grow(first, small, large) };
+    if let Some(grown) = grown {
         // SAFETY: 4096 bytes, ours.
         unsafe {
             for index in 0..24 {
-                if *grown.add(index) != index as u8 {
+                if *grown.as_ptr().add(index) != index as u8 {
                     kept = false;
                 }
             }
         }
+        unsafe { std::system::heap().deallocate(grown, large) };
+    } else {
+        kept = false;
     }
-    let mapped = libc::system::heap().mapped() as u64;
-    libc::system::free(grown);
-    libc::system::free(second);
-    let live = libc::system::heap().live() as u64;
+    let mapped = std::system::heap().mapped() as u64;
+    // SAFETY: the block is ours and is not used again.
+    unsafe { std::system::heap().deallocate(second, zeros_layout) };
+    let live = std::system::heap().live() as u64;
     let mut line = gfx::fmt::Buf::new();
     line.push_str("heap: 24 bytes grown to 4096, bytes kept ")
         .push_str(if kept { "yes" } else { "no" })
-        .push_str(", calloc zeroed ")
+        .push_str(", zeroed allocation clean ")
         .push_str(if zeros { "yes" } else { "no" })
         .push_str(", mapped ")
         .push_u64(mapped)
-        .push_str(", live after freeing both ")
+        .push_str(", live after giving both back ")
         .push_u64(live)
         .push_str("\n");
     debug_write(line.as_str().as_bytes());

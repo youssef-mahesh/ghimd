@@ -1,8 +1,0 @@
-[package]
-name = "lubb-libc"
-version.workspace = true
-edition.workspace = true
-license.workspace = true
-description = "The C library a foreign program links: the heap, and the string and memory functions."
-
-[dependencies]

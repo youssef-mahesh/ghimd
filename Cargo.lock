@@ -132,10 +132,6 @@ dependencies = [
 ]
 
 [[package]]
-name = "lubb-libc"
-version = "0.1.0"
-
-[[package]]
 name = "lubb-motion"
 version = "0.1.0"
 dependencies = [
@@ -152,9 +148,9 @@ dependencies = [
  "lubb-gfx",
  "lubb-glass",
  "lubb-kit",
- "lubb-libc",
  "lubb-motion",
  "lubb-scene",
+ "lubb-std",
  "lubb-tokens",
  "lubb-type",
  "lubb-widgets",
@@ -171,6 +167,10 @@ dependencies = [
  "lubb-kit",
  "lubb-tokens",
 ]
+
+[[package]]
+name = "lubb-std"
+version = "0.1.0"
 
 [[package]]
 name = "lubb-tokens"

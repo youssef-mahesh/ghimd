@@ -1,5 +1,4 @@
-//! The heap: `malloc`, `calloc`, `realloc` and `free` over pages the caller
-//! supplies.
+//! The heap: a Rust allocator over pages the caller supplies.
 //!
 //! A block is a size word, then padding to sixteen bytes, then the payload:
 //!
@@ -20,14 +19,21 @@
 //! kind a renderer runs fragments a heap into uselessness within seconds; with
 //! it, the same loop settles into a steady state.
 //!
-//! Sources: the semantics are C's (ISO/IEC 9899 7.20.3), and the choices where C
-//! leaves room are glibc's, because a program written against Linux and a
-//! program written here should not disagree about what happened. The
-//! address-ordered free list with boundary coalescing is the scheme Knuth
-//! describes (The Art of Computer Programming, volume 1, section 2.5, "The
-//! boundary tag system"), which is also what most small C libraries do.
+//! The interface is Rust's: `Layout` says how big and how aligned, a `NonNull`
+//! comes back, and failure is `None` rather than a null pointer and an errno. The
+//! behaviour the tests compare against the C library is the *behaviour*, not the
+//! shape - a zero-size request, a grow that keeps the bytes, a deallocation that
+//! returns the block to the pool - because that is what a program written on
+//! Linux and a program written here should agree about.
+//!
+//! Sources: the address-ordered free list with boundary coalescing is the scheme
+//! Knuth describes (The Art of Computer Programming, volume 1, section 2.5, "The
+//! boundary tag system"), which is also what most small allocators do. The
+//! contract is `core::alloc::Allocator`'s.
 
+use core::alloc::Layout;
 use core::ptr;
+use core::ptr::NonNull;
 
 /// Every payload starts on a sixteen-byte boundary: it is what the x86-64 ABI
 /// wants for a `long double` or a SIMD value inside a struct, and it is what
@@ -225,75 +231,115 @@ impl Heap {
         unsafe { current.add(HEADER) }
     }
 
-    /// `malloc`. A request of zero bytes returns a pointer that can be freed,
-    /// which is what glibc does and what a program that does `malloc(0)` and
-    /// then `free` expects.
-    pub fn malloc(&mut self, size: usize) -> *mut u8 {
-        self.take(block_for(size))
+    /// A block for this layout, or `None` when the source cannot supply it.
+    ///
+    /// A zero-size layout is a real request: Rust allows `Layout::new::<()>()`,
+    /// and a slice of nothing is built from it. It gets a block of the smallest
+    /// size, which is what makes it a pointer that can be given back.
+    pub fn allocate(&mut self, layout: Layout) -> Option<NonNull<u8>> {
+        if layout.align() > ALIGN {
+            // The blocks are sixteen-byte aligned, so a stricter request cannot
+            // be answered from this heap. Saying so is better than returning a
+            // pointer that quietly breaks the caller's assumption.
+            return None;
+        }
+        let block = self.take(block_for(layout.size()));
+        NonNull::new(block)
     }
 
-    /// `calloc`: the product, checked, then zeroed.
-    pub fn calloc(&mut self, count: usize, size: usize) -> *mut u8 {
-        let total = match count.checked_mul(size) {
-            Some(total) => total,
-            None => return ptr::null_mut(),
-        };
-        let block = self.malloc(total);
-        if !block.is_null() {
-            // SAFETY: the block holds at least `total` bytes, and the allocator
-            // hands out zeroed memory, but a caller is entitled to it even if a
-            // future allocator stops doing that.
-            unsafe { ptr::write_bytes(block, 0, total) };
-        }
-        block
+    /// A block for this layout with every byte zeroed.
+    pub fn allocate_zeroed(&mut self, layout: Layout) -> Option<NonNull<u8>> {
+        let block = self.allocate(layout)?;
+        // SAFETY: the block holds at least `layout.size()` bytes.
+        unsafe { ptr::write_bytes(block.as_ptr(), 0, layout.size()) };
+        Some(block)
     }
 
-    /// `realloc`. Null with a size is a malloc; a size of zero frees and returns
-    /// null, which is glibc's behaviour and the one a C program is written
-    /// against.
-    pub fn realloc(&mut self, block: *mut u8, size: usize) -> *mut u8 {
-        if block.is_null() {
-            return self.malloc(size);
+    /// Gives a block back.
+    ///
+    /// # Safety
+    /// The block must have come from this heap for this layout, and must not be
+    /// used afterwards.
+    pub unsafe fn deallocate(&mut self, block: NonNull<u8>, _layout: Layout) {
+        self.release(block.as_ptr());
+    }
+
+    /// Grows a block in place when the block after it is free, and elsewhere
+    /// otherwise, copying what was there.
+    ///
+    /// # Safety
+    /// As `deallocate`, and `new` must not be smaller than `old`.
+    pub unsafe fn grow(
+        &mut self,
+        block: NonNull<u8>,
+        old: Layout,
+        new: Layout,
+    ) -> Option<NonNull<u8>> {
+        if new.align() > ALIGN || new.size() < old.size() {
+            return None;
         }
-        if size == 0 {
-            self.free(block);
-            return ptr::null_mut();
+        self.resize(block.as_ptr(), new.size())
+            .and_then(NonNull::new)
+    }
+
+    /// Shrinks a block, giving the tail back when it is worth a block of its
+    /// own.
+    ///
+    /// # Safety
+    /// As `deallocate`, and `new` must not be larger than `old`.
+    pub unsafe fn shrink(
+        &mut self,
+        block: NonNull<u8>,
+        old: Layout,
+        new: Layout,
+    ) -> Option<NonNull<u8>> {
+        if new.align() > ALIGN || new.size() > old.size() {
+            return None;
         }
-        let base = unsafe { block.sub(HEADER) };
+        self.resize(block.as_ptr(), new.size())
+            .and_then(NonNull::new)
+    }
+
+    /// The one growth path both `grow` and `shrink` use.
+    ///
+    /// # Safety
+    /// The block must be one of ours.
+    unsafe fn resize(&mut self, block: *mut u8, size: usize) -> Option<*mut u8> {
+        let base = block.sub(HEADER);
         let capacity = size_of(base) - HEADER;
         if capacity >= size {
-            // It fits. Give the tail back when it is worth a block of its own.
             let want = block_for(size);
             let rest = size_of(base) - want;
             if rest >= MIN_BLOCK {
-                let tail = unsafe { base.add(want) };
+                let tail = base.add(want);
                 set_size(base, want, false);
                 set_size(tail, rest, false);
                 self.insert(tail);
                 self.live -= rest;
             }
-            return block;
+            return Some(block);
         }
-        let fresh = self.malloc(size);
+        let fresh = self.take(block_for(size));
         if fresh.is_null() {
-            return ptr::null_mut();
+            return None;
         }
-        // SAFETY: both blocks are ours, and the copy is bounded by the smaller.
-        unsafe { ptr::copy_nonoverlapping(block, fresh, capacity) };
-        self.free(block);
-        fresh
+        ptr::copy_nonoverlapping(block, fresh, capacity);
+        self.release(block);
+        Some(fresh)
     }
 
-    /// `free`. Null is a no-op, and a double free is a defect rather than
-    /// something to survive silently: it is reported, because a heap that
-    /// accepts it is a heap that hides the bug that will corrupt memory later.
-    pub fn free(&mut self, block: *mut u8) {
-        if block.is_null() {
-            return;
-        }
-        let base = unsafe { block.sub(HEADER) };
+    /// Returns a block to the pool.
+    ///
+    /// A block that is already free is a defect rather than something to
+    /// survive silently: it is reported, because a heap that accepts it is a
+    /// heap that hides the bug that corrupts memory later.
+    ///
+    /// # Safety
+    /// The block must be one of ours and must not be used afterwards.
+    unsafe fn release(&mut self, block: *mut u8) {
+        let base = block.sub(HEADER);
         if is_free(base) {
-            panic!("libc: free of a block that was already free");
+            panic!("std: a block was given back twice");
         }
         self.live -= size_of(base) - HEADER;
         self.insert(base);
