@@ -82,15 +82,27 @@ jobs:
             --log build/usb-serial.txt \
             --dump build/usb-frame.ppm \
             --timeout 180
-          grep -q "file: the disk that answered is usb" build/usb-serial.txt
-          grep -q "file: mounted for programs" build/usb-serial.txt
-          grep -q "file: read returned 0X0000000000000040" build/usb-serial.txt
-          if grep -q "usb: DEFECT" build/usb-serial.txt; then
+          log=build/usb-serial.txt
+          grep -q "file: the disk that answered is usb" $log
+          grep -q "usb: interface class 8 subclass 6 protocol 0x50" $log
+          grep -q "usb: bot tag " $log
+          grep -q "file: mounted for programs" $log
+          if grep -q "usb: DEFECT" $log; then
             echo "the stick reported a defect:"
-            grep "usb: DEFECT" build/usb-serial.txt
+            grep "usb: DEFECT" $log
             exit 1
           fi
-          echo "the stick answered: volume mounted, file read through it"
+          # The bytes, not the length: the kernel's own hash of what it read
+          # through its driver, against the same bytes taken from the image here.
+          read_hash=$(grep -o "the 64 bytes read hash 0x[0-9a-f]*" $log | awk '{print $NF}')
+          seek_hash=$(grep -o "the 11 after the seek hash 0x[0-9a-f]*" $log | awk '{print $NF}')
+          image_hash=$(python3 tools/fat32-hash.py --image lubb/build/lubb-usb.img --name 'LIMINE~1.CON' --offset 0 --length 64)
+          image_seek=$(python3 tools/fat32-hash.py --image lubb/build/lubb-usb.img --name 'LIMINE~1.CON' --offset 46 --length 11)
+          test "$read_hash" = "$image_hash" || { echo "the bytes read are not the file's bytes: $read_hash against $image_hash"; exit 1; }
+          test "$seek_hash" = "$image_seek" || { echo "the bytes after the seek are not the file's: $seek_hash against $image_seek"; exit 1; }
+          rounds=$(grep -c "after the file calls" $log)
+          test "$rounds" = "20" || { echo "the file sequence ran $rounds times, expected 20"; exit 1; }
+          echo "the stick answered: volume mounted, file read, $rounds rounds, and the bytes are the image's"
 
       - name: keep the image the boot was proved on
         if: always()
