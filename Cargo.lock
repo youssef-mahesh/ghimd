@@ -132,6 +132,10 @@ dependencies = [
 ]
 
 [[package]]
+name = "lubb-libc"
+version = "0.1.0"
+
+[[package]]
 name = "lubb-motion"
 version = "0.1.0"
 dependencies = [
