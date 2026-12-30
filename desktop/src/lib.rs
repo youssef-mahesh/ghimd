@@ -568,6 +568,23 @@ pub struct FrameStats {
     /// number is what says whether a drag is being paid for.
     pub update_ms: f32,
     pub update_max_ms: f32,
+    /// The stages of a frame after the desktop's own turn: the windows' sync with
+    /// the compositor, the compositor's present, and the copy onto the screen.
+    /// Timed apart because the number that matters is which of them a drag is
+    /// paying for, and a single frame time cannot say.
+    pub windows_ms: f32,
+    pub present_ms: f32,
+    pub copy_ms: f32,
+    /// The worst each of those stages has been while a window was being dragged.
+    /// A drag is the case the frame time is about, so its stages are kept apart
+    /// from the idle ones instead of being averaged into them.
+    pub paint_ms: f32,
+    pub overlay_ms: f32,
+    pub drag_paint_ms: f32,
+    pub drag_update_ms: f32,
+    pub drag_windows_ms: f32,
+    pub drag_present_ms: f32,
+    pub drag_copy_ms: f32,
     pub damaged: usize,
     pub damage_area: i64,
     pub frames: u64,
@@ -599,6 +616,16 @@ impl FrameStats {
             interval_ms: 0.0,
             update_ms: 0.0,
             update_max_ms: 0.0,
+            windows_ms: 0.0,
+            present_ms: 0.0,
+            copy_ms: 0.0,
+            paint_ms: 0.0,
+            overlay_ms: 0.0,
+            drag_paint_ms: 0.0,
+            drag_update_ms: 0.0,
+            drag_windows_ms: 0.0,
+            drag_present_ms: 0.0,
+            drag_copy_ms: 0.0,
             damaged: 0,
             damage_area: 0,
             frames: 0,
@@ -2666,6 +2693,13 @@ impl Desktop {
             self.windows[self.focused].repaint = true;
             damage.add(self.window_box(self.focused));
         }
+    }
+
+    /// Whether this window is being dragged right now: its glass is frozen while
+    /// it moves, so this is also the flag that says which frames a drag is paying
+    /// for.
+    pub fn window_moving(&self, index: usize) -> bool {
+        index < WINDOW_COUNT && self.windows[index].moving
     }
 
     /// How many keys this window has been given. The focused window is where the

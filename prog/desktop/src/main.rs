@@ -1783,11 +1783,18 @@ pub extern "C" fn _start() -> ! {
         if desktop.stats.update_max_ms < desktop.stats.update_ms {
             desktop.stats.update_max_ms = desktop.stats.update_ms;
         }
+        // Whether any window is being dragged decides which frames are the ones a
+        // drag is paying for; the drag maxima below are kept only for those.
+        let dragging = desktop.window_moving(0) || desktop.window_moving(1);
+        if dragging && desktop.stats.drag_update_ms < desktop.stats.update_ms {
+            desktop.stats.drag_update_ms = desktop.stats.update_ms;
+        }
         // The windows, every frame: the compositor's stack and the windows'
         // places follow the desktop's. Without this the model moves and the
         // screen does not - a drag updated the rectangle the panel printed and
         // left the pixels where they were born, which is a claim on screen
         // rather than a window.
+        let windows_started = rdtsc();
         scene::window_frame(
             &mut windows,
             &mut desktop,
@@ -1797,6 +1804,11 @@ pub extern "C" fn _start() -> ! {
             &mut damage,
             format,
         );
+        desktop.stats.windows_ms =
+            (rdtsc().wrapping_sub(windows_started) as f64 / per_millisecond as f64) as f32;
+        if dragging && desktop.stats.drag_windows_ms < desktop.stats.windows_ms {
+            desktop.stats.drag_windows_ms = desktop.stats.windows_ms;
+        }
 
         // The other program's window: built the first frame one exists, and
         // refreshed when it says a new frame is ready. A client that ran before
@@ -1875,6 +1887,7 @@ pub extern "C" fn _start() -> ! {
         compositor.set_cursor(cursor);
         crumb(52);
         desktop.stats.damaged = damage.count();
+        let present_started = rdtsc();
         // The area the regions add up to, in pixels: the panel prints it next
         // to the count, and a count with no area beside it was the one number
         // on that panel still reading zero.
@@ -1892,23 +1905,44 @@ pub extern "C" fn _start() -> ! {
             }
         }
         {
+            // The present is the biggest stage of a frame, and most of it is the
+            // desktop painting its own panels through these two callbacks. Timing
+            // them apart from the compositor's own work is what says whether the
+            // panels or the windows are what a drag pays for.
             let layers = desktop.layers();
+            let mut paint_ticks = 0u64;
+            let mut overlay_ticks = 0u64;
             compositor.present(
                 target,
                 &mut damage,
                 &layers,
                 &mut |surface, region| {
+                    let started = rdtsc();
                     desktop.paint(surface, region);
+                    paint_ticks = paint_ticks.wrapping_add(rdtsc().wrapping_sub(started));
                 },
                 &mut |surface, region| {
+                    let started = rdtsc();
                     desktop.paint_overlay(surface, region);
+                    overlay_ticks = overlay_ticks.wrapping_add(rdtsc().wrapping_sub(started));
                 },
             );
+            desktop.stats.paint_ms = (paint_ticks as f64 / per_millisecond as f64) as f32;
+            desktop.stats.overlay_ms = (overlay_ticks as f64 / per_millisecond as f64) as f32;
+            if dragging && desktop.stats.drag_paint_ms < desktop.stats.paint_ms {
+                desktop.stats.drag_paint_ms = desktop.stats.paint_ms;
+            }
         }
         // What reaches the screen, once, after the frame is finished in the
         // canvas: one rectangle at 1:1, and the scaled regions when the screen
         // is another size. This is the only moment the display's own memory is
         // written, which is what stops it showing a frame half composed.
+        desktop.stats.present_ms =
+            (rdtsc().wrapping_sub(present_started) as f64 / per_millisecond as f64) as f32;
+        if dragging && desktop.stats.drag_present_ms < desktop.stats.present_ms {
+            desktop.stats.drag_present_ms = desktop.stats.present_ms;
+        }
+        let copy_started = rdtsc();
         if one_to_one {
             let mut union = abi::surface::Rect::new(0, 0, 0, 0);
             for region in regions.iter().take(region_count) {
@@ -1926,6 +1960,11 @@ pub extern "C" fn _start() -> ! {
             };
             if !union.is_empty() {
                 screen.copy_rect(union, &canvas, union);
+            }
+            desktop.stats.copy_ms =
+                (rdtsc().wrapping_sub(copy_started) as f64 / per_millisecond as f64) as f32;
+            if dragging && desktop.stats.drag_copy_ms < desktop.stats.copy_ms {
+                desktop.stats.drag_copy_ms = desktop.stats.copy_ms;
             }
             // The first frame, once it is on the screen: the numbers the boot
             // check asserts are read from the display's own memory, so they are
@@ -1946,6 +1985,11 @@ pub extern "C" fn _start() -> ! {
         } else {
             for region in regions.iter().take(region_count) {
                 scale_rect(&canvas, &screen, dest, *region);
+            }
+            desktop.stats.copy_ms =
+                (rdtsc().wrapping_sub(copy_started) as f64 / per_millisecond as f64) as f32;
+            if dragging && desktop.stats.drag_copy_ms < desktop.stats.copy_ms {
+                desktop.stats.drag_copy_ms = desktop.stats.copy_ms;
             }
         }
         // The atlas and the file, side by side at the two sizes the panels use,
@@ -2052,14 +2096,41 @@ pub extern "C" fn _start() -> ! {
                 .push_u64(desktop.window_rect(1).x as u64)
                 .push_str(",")
                 .push_u64(desktop.window_rect(1).y as u64)
-                .push_str(", update ")
-                .push_fixed2(desktop.stats.update_ms)
-                .push_str("/")
-                .push_fixed2(desktop.stats.update_max_ms)
-                .push_str(" ms, damaged ")
+                .push_str(", damaged ")
                 .push_u64(desktop.stats.damaged as u64)
                 .push_str("\n");
             debug_write(state.as_str().as_bytes());
+            let mut stages = gfx::fmt::Buf::new();
+            stages
+                .push_str("desktop: stages update/windows/present/copy ")
+                .push_fixed2(desktop.stats.update_ms)
+                .push_str("/")
+                .push_fixed2(desktop.stats.windows_ms)
+                .push_str("/")
+                .push_fixed2(desktop.stats.present_ms)
+                .push_str("/")
+                .push_fixed2(desktop.stats.copy_ms)
+                .push_str(" ms, of which paint ")
+                .push_fixed2(desktop.stats.paint_ms)
+                .push_str(" overlay ")
+                .push_fixed2(desktop.stats.overlay_ms)
+                .push_str(" ms, worst update ")
+                .push_fixed2(desktop.stats.update_max_ms)
+                .push_str(" ms\n");
+            debug_write(stages.as_str().as_bytes());
+            let mut drag = gfx::fmt::Buf::new();
+            drag.push_str("desktop: drag worst update/windows/present/copy ")
+                .push_fixed2(desktop.stats.drag_update_ms)
+                .push_str("/")
+                .push_fixed2(desktop.stats.drag_windows_ms)
+                .push_str("/")
+                .push_fixed2(desktop.stats.drag_present_ms)
+                .push_str("/")
+                .push_fixed2(desktop.stats.drag_copy_ms)
+                .push_str(" ms, paint ")
+                .push_fixed2(desktop.stats.drag_paint_ms)
+                .push_str(" ms\n");
+            debug_write(drag.as_str().as_bytes());
         }
         // Pace the frame and give the machine back between frames: a desktop
         // that redraws as fast as the processor allows burns a laptop for
