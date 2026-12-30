@@ -844,6 +844,13 @@ pub extern "C" fn _start() -> ! {
             .push_str(" ms. The machine page publishes no page-fault count, so this is what the faults cost, not how many there were.\n");
         line.write();
     }
+    {
+        let mut line = gfx::fmt::Buf::new();
+        line.push_str("program: arena before the buffers, used ")
+            .push_u64(arena.used() as u64)
+            .push_str("\n");
+        debug_write(line.as_str().as_bytes());
+    }
     let buffers_started = rdtsc();
     let buffers = match scene::buffers(&arena) {
         Ok(buffers) => buffers,
@@ -867,6 +874,13 @@ pub extern "C" fn _start() -> ! {
         right_panel,
         bar,
     } = buffers;
+    {
+        let mut line = gfx::fmt::Buf::new();
+        line.push_str("program: after the buffers, used ")
+            .push_u64(arena.used() as u64)
+            .push_str(" (backplate, window canvases, shadows, four panels)\n");
+        debug_write(line.as_str().as_bytes());
+    }
     let glass_started = rdtsc();
     let glass = [
         {
