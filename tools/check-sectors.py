@@ -13,6 +13,7 @@ not exist must not come back with anything.
 import argparse
 import re
 import sys
+import zlib
 
 FNV_OFFSET = 0xCBF29CE484222325
 FNV_PRIME = 0x100000001B3
@@ -33,6 +34,49 @@ def fnv1a(data: bytes) -> int:
     return value
 
 
+GPT_HEADER = 92
+
+
+def gpt_problems(image: bytes) -> list:
+    """Everything wrong with the image's two GPT headers and their entry arrays."""
+    problems = []
+    total = len(image) // SECTOR
+
+    def check_header(lba: int, label: str, mine: int, alternate: int) -> None:
+        raw = image[lba * SECTOR:(lba + 1) * SECTOR]
+        if len(raw) != SECTOR:
+            problems.append("%s: lba %d is not in the image" % (label, lba))
+            return
+        if raw[0:8] != b"EFI PART":
+            problems.append("%s: lba %d does not start with the GPT signature" % (label, lba))
+            return
+        size = int.from_bytes(raw[12:16], "little")
+        if size < GPT_HEADER or size > SECTOR:
+            problems.append("%s: the header says it is %d bytes" % (label, size))
+            return
+        body = bytearray(raw[0:size])
+        body[16:20] = b"\0\0\0\0"
+        if zlib.crc32(bytes(body)) & 0xFFFFFFFF != int.from_bytes(raw[16:20], "little"):
+            problems.append("%s: the header CRC does not match" % label)
+        if int.from_bytes(raw[24:32], "little") != mine:
+            problems.append("%s: my_lba is not %d" % (label, mine))
+        if int.from_bytes(raw[32:40], "little") != alternate:
+            problems.append("%s: alternate_lba is not %d" % (label, alternate))
+        entries = int.from_bytes(raw[72:80], "little")
+        count = int.from_bytes(raw[80:84], "little")
+        entry_size = int.from_bytes(raw[84:88], "little")
+        wanted = count * entry_size
+        body = image[entries * SECTOR: entries * SECTOR + wanted]
+        if len(body) != wanted:
+            problems.append("%s: the entry array runs past the end of the image" % label)
+        elif zlib.crc32(body) & 0xFFFFFFFF != int.from_bytes(raw[88:92], "little"):
+            problems.append("%s: the entry array CRC does not match" % label)
+
+    check_header(1, "primary", 1, total - 1)
+    check_header(total - 1, "backup", total - 1, 1)
+    return problems
+
+
 def main() -> int:
     parser = argparse.ArgumentParser()
     parser.add_argument("--log", required=True)
@@ -46,7 +90,7 @@ def main() -> int:
     def sector(lba: int) -> bytes:
         return image[lba * SECTOR:(lba + 1) * SECTOR]
 
-    failures = []
+    failures = gpt_problems(image)
     singles = 0
     consecutive = 0
     refused = 0
@@ -99,6 +143,7 @@ def main() -> int:
         for failure in failures:
             print("  " + failure)
         return 1
+    print("gpt: the primary and backup headers and both entry arrays are valid")
     print("raw sectors match the image: %d single reads, %d consecutive read, %d refused"
           % (singles, consecutive, refused))
     return 0

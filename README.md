@@ -27,7 +27,7 @@ Ghimd builds one image, `build/program.elf`. The kernel maps it into an address 
 
 - `rustup` with the nightly toolchain and the `x86_64-unknown-none` target, pinned by `rust-toolchain.toml`.
 - `fontdue` and `rustybuzz`, at build time, to rasterise the typeface into the atlas and to shape a pair for its kerning. They are the only direct crates.io dependencies; with their own dependencies the lock file carries seventeen registry packages in total, all of them build-time, and none of them is linked into the program. `DEPENDENCIES.md` lists all seventeen with their licences.
-- To boot what it builds: the kernel repository, `qemu-system-x86_64` and OVMF (`ovmf` on Debian and Ubuntu). Booting is the kernel's job; this tree has no kernel and produces no ISO.
+- To boot what it builds: the kernel repository, `qemu-system-x86_64` and OVMF (`ovmf` on Debian and Ubuntu). Booting is the kernel's job; this tree has no kernel and produces no ISO. The images the kernel builds are UEFI only: there is no legacy-BIOS path (lubb's `docs/adr/0002-uefi-only.md`).
 
 ## How to build it
 
@@ -79,6 +79,10 @@ Nothing below may import anything above it. `tools/check-deps.sh` checks it and 
 ## Where the measurements are
 
 `docs/measurements/` holds the measurement notes: the shadow's cost, the material, the glass edge. `docs/visual-guide.md` is the design system this tree implements, `docs/measurement.md` in the kernel repository records the rule both halves measure by, and `SPLIT.md` records how the crates were separated and what is left.
+
+## How the work is done
+
+The rules both halves are built by - the contract between them and how it is checked, the six questions, verification, measurement, licences and decisions - are in the kernel repository, at [lubb/docs/engineering.md](https://github.com/youssef-mahesh/lubb/blob/master/docs/engineering.md). That is a pointer, not a copy: a rule kept in two places drifts, and this project has already paid for that once.
 
 ## Branches
 
