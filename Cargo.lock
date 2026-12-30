@@ -179,6 +179,7 @@ name = "lubb-type"
 version = "0.1.0"
 dependencies = [
  "fontdue",
+ "lubb-font",
  "lubb-gfx",
  "lubb-tokens",
  "rustybuzz",

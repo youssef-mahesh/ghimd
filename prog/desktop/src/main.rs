@@ -16,6 +16,7 @@ use core::arch::asm;
 
 use abi::arena::Arena;
 use gfx::Draw as _;
+use ty::text::FaceOf as _;
 
 use abi::service::{ClockService, DisplayService, Entry, InputService, NetworkService, StorageService};
 
@@ -104,6 +105,13 @@ fn load_font(arena: &Bump) -> Option<font::Font<'static>> {
         .push_str(" bytes of PLEX.TTF from the volume\n");
     debug_write(line.as_str().as_bytes());
     let data: &'static [u8] = unsafe { core::slice::from_raw_parts(buffer.as_ptr(), done) };
+    // Installed here: from this call on, every style at or above the threshold
+    // draws from the file, and the smaller ones keep the atlas.
+    if ty::text::install(data) {
+        debug_write(b"font: installed for the styles at or above 17 px\n");
+    } else {
+        debug_write(b"font: DEFECT, the file did not parse for the type stack\n");
+    }
     font::Font::parse(data)
 }
 
@@ -1283,18 +1291,6 @@ pub extern "C" fn _start() -> ! {
     let blit_ms = rdtsc().wrapping_sub(blit_started);
     crumb(42);
     debug_write(b"desktop: the screen was painted\n");
-    // The atlas and the file, side by side at the two sizes the panels use:
-    // the same string, the same baseline grid, so the difference between a
-    // glyph cut at build time and one rasterised from the font is visible
-    // rather than argued about.
-    if let Some(loaded) = &loaded_font {
-        let clip = target.bounds();
-        let color = tokens::tokens::color::TEXT_PRIMARY;
-        ty::text::draw(target, 615, 455, "Lubb 08 Ghimd", ty::text::Style::Mono13, color, clip);
-        draw_from_font(target, 615, 455, "Lubb 08 Ghimd", 13.0, color, clip, loaded);
-        ty::text::draw(target, 615, 491, "Lubb 08 Ghimd", ty::text::Style::Mono11, color, clip);
-        draw_from_font(target, 615, 491, "Lubb 08 Ghimd", 11.0, color, clip, loaded);
-    }
     // The windows, bottom of the stack first, each built from the frame the
     // desktop has just been blitted into: a window is not in its own backdrop,
     // which is the whole of what a window's glass needs. The slots and the
@@ -1786,16 +1782,6 @@ pub extern "C" fn _start() -> ! {
         // it: the same string on the same baseline grid, so the difference
         // between a glyph cut at build time and one rasterised from the font is
         // visible rather than argued about.
-        if COMPARE_TEXT {
-        if let Some(loaded) = &loaded_font {
-            let clip = target.bounds();
-            let color = tokens::tokens::color::TEXT_PRIMARY;
-            ty::text::draw(target, 210, 450, "Lubb 08 Ghimd", ty::text::Style::Mono13, color, clip);
-            draw_from_font(target, 210, 470, "Lubb 08 Ghimd", 13.0, color, clip, loaded);
-            ty::text::draw(target, 210, 492, "Lubb 08 Ghimd", ty::text::Style::Mono11, color, clip);
-            draw_from_font(target, 210, 512, "Lubb 08 Ghimd", 11.0, color, clip, loaded);
-        }
-        }
         crumb(53);
         // The histogram, once, when there are enough frames behind it to be a
         // rate rather than an anecdote.
@@ -2004,74 +1990,6 @@ fn build_foreign(
     Some((view, rect, at as usize))
 }
 
-
-/// Whether to draw the atlas and the file side by side on screen. Off in the
-/// shipped desktop: the comparison is a measurement, not a look.
-const COMPARE_TEXT: bool = false;
-
-/// Text drawn from the font file rather than from the baked atlas: the glyph's
-/// own outline, rasterised at this size, blended into the surface. What it does
-/// not have yet is hinting and kerning - the two things the atlas has - so this
-/// exists to be compared against the atlas, not to replace it on sight.
-fn draw_from_font(
-    target: &abi::Surface,
-    x: i32,
-    baseline: i32,
-    text: &str,
-    px: f32,
-    color: gfx::blend::Color,
-    clip: abi::surface::Rect,
-    loaded: &font::Font,
-) {
-    const BOX: usize = 64;
-    const BASELINE: i32 = 48;
-    // The pen in 1/64 of a pixel, so a line of text does not lose a pixel a
-    // glyph to rounding.
-    let mut pen = (x as i64) << 6;
-    let mut coverage = [0u8; BOX * BOX];
-    for character in text.chars() {
-        let glyph = match loaded.glyph(character) {
-            Some(glyph) => glyph,
-            None => continue,
-        };
-        let advance = loaded.advance(glyph).unwrap_or(0) as f32 * px / loaded.units_per_em as f32;
-        if character != ' ' {
-            if let Some(outline) = loaded.outline(glyph) {
-                let scale = px / loaded.units_per_em as f32;
-                if let Some(ink) =
-                    font::rasterise(&outline, scale, 0.0, BASELINE as f32, BOX, BOX, &mut coverage)
-                {
-                    let origin = (pen >> 6) as i32;
-                    let area = abi::surface::Rect::new(
-                        origin + ink.left,
-                        baseline - BASELINE + ink.top,
-                        ink.right - ink.left,
-                        ink.bottom - ink.top,
-                    )
-                    .intersect(clip)
-                    .intersect(target.bounds());
-                    if !area.is_empty() {
-                        for y in area.y..area.bottom() {
-                            let row = (y - (baseline - BASELINE)) as usize;
-                            for px_x in area.x..area.right() {
-                                let column = (px_x - origin) as usize;
-                                if column >= BOX || row >= BOX {
-                                    continue;
-                                }
-                                let value = coverage[row * BOX + column];
-                                if value == 0 {
-                                    continue;
-                                }
-                                target.blend(px_x, y, color.scaled_alpha(value as u32, 255));
-                            }
-                        }
-                    }
-                }
-            }
-        }
-        pen += (advance * 64.0) as i64;
-    }
-}
 
 #[panic_handler]
 fn panicked(_: &core::panic::PanicInfo) -> ! {

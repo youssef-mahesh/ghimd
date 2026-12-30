@@ -58,6 +58,107 @@ impl FaceOf for Style {
     }
 }
 
+
+/// The font the filesystem gave us, installed once at startup. Above the
+/// threshold the styles draw from it; below, they keep the atlas, which is
+/// hinted and kerned at build time and is what the desktop's look was approved
+/// at. A hybrid on purpose: real type where it is large and judged, the cut
+/// face where it is small and read all day.
+static mut FILE_FONT: Option<font::Font<'static>> = None;
+static mut FILE_THRESHOLD: i32 = 17;
+
+/// Installs a font read from the filesystem. Returns whether it parsed; a font
+/// that does not parse leaves the atlas in place, which is the safe answer.
+pub fn install(bytes: &'static [u8]) -> bool {
+    match font::Font::parse(bytes) {
+        Some(parsed) => {
+            // SAFETY: written once, before the first frame.
+            unsafe { FILE_FONT = Some(parsed) };
+            true
+        }
+        None => false,
+    }
+}
+
+/// Where the file takes over from the atlas, in pixels.
+pub fn set_file_threshold(px: i32) {
+    // SAFETY: as above; read on every draw.
+    unsafe { FILE_THRESHOLD = px };
+}
+
+fn file_font() -> Option<&'static font::Font<'static>> {
+    // SAFETY: written once at startup, read afterwards.
+    unsafe { (*::core::ptr::addr_of!(FILE_FONT)).as_ref() }
+}
+
+/// Draws `text` from the font file: the pen in 1/64 of a pixel so a line does
+/// not lose a pixel a glyph to rounding, each glyph's outline rasterised at this
+/// size and blended as coverage. No hinting and no kerning yet - the atlas has
+/// both, which is why the file only takes the sizes where they matter least.
+fn draw_file(
+    target: &Surface,
+    x: i32,
+    baseline: i32,
+    text: &str,
+    px: f32,
+    color: Color,
+    clip: Rect,
+    loaded: &font::Font<'static>,
+) {
+    const BOX: usize = 96;
+    const BASELINE: i32 = 72;
+    let mut pen = (x as i64) << 6;
+    let mut coverage = [0u8; BOX * BOX];
+    for character in text.chars() {
+        let glyph = match loaded.glyph(character) {
+            Some(glyph) => glyph,
+            None => continue,
+        };
+        let advance = loaded.advance(glyph).unwrap_or(0) as f32 * px / loaded.units_per_em as f32;
+        if character != ' ' {
+            if let Some(outline) = loaded.outline(glyph) {
+                let scale = px / loaded.units_per_em as f32;
+                if let Some(ink) = font::rasterise(
+                    &outline,
+                    scale,
+                    0.0,
+                    BASELINE as f32,
+                    BOX,
+                    BOX,
+                    &mut coverage,
+                ) {
+                    let origin = (pen >> 6) as i32;
+                    let area = Rect::new(
+                        origin + ink.left,
+                        baseline - BASELINE + ink.top,
+                        ink.right - ink.left,
+                        ink.bottom - ink.top,
+                    )
+                    .intersect(clip)
+                    .intersect(target.bounds());
+                    if !area.is_empty() {
+                        for y in area.y..area.bottom() {
+                            let row = (y - (baseline - BASELINE)) as usize;
+                            for column_x in area.x..area.right() {
+                                let column = (column_x - origin) as usize;
+                                if column >= BOX || row >= BOX {
+                                    continue;
+                                }
+                                let value = coverage[row * BOX + column];
+                                if value == 0 {
+                                    continue;
+                                }
+                                target.blend(column_x, y, color.scaled_alpha(value as u32, 255));
+                            }
+                        }
+                    }
+                }
+            }
+        }
+        pen += (advance * 64.0) as i64;
+    }
+}
+
 /// How wide `text` is with this style, kerning included.
 pub fn width(text: &str, style: Style) -> i32 {
     let face = style.face();
@@ -85,6 +186,14 @@ pub fn draw(
 ) {
     if color.a == 0 || text.is_empty() {
         return;
+    }
+    // SAFETY: the threshold is written once at startup.
+    let threshold = unsafe { FILE_THRESHOLD };
+    if style.size_px() >= threshold {
+        if let Some(loaded) = file_font() {
+            draw_file(target, x, baseline, text, style.size_px() as f32, color, clip, loaded);
+            return;
+        }
     }
     let face = style.face();
     let mut pen = (x as i64) << 6;

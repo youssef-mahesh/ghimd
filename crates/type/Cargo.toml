@@ -10,6 +10,7 @@ name = "ty"
 path = "src/lib.rs"
 
 [dependencies]
+font = { package = "lubb-font", path = "../font" }
 tokens = { path = "../tokens", package = "lubb-tokens" }
 gfx = { path = "../gfx", package = "lubb-gfx" }
 
