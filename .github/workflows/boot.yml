@@ -182,6 +182,68 @@ jobs:
             build/usb-serial.txt
           if-no-files-found: warn
 
+  # The workspace, whole, for each target its members are meant for.
+  #
+  # This job exists because a member was broken and everything stayed green.
+  # `ghimd-gallery` did not compile: `Desktop::update` gained the network
+  # service and the gallery's call site still passed the old argument list, so
+  # the damage accumulator landed in the power slot. Nothing noticed, because
+  # `cargo test` skips it (the crate was `test = false`, as is the desktop
+  # program) and the boot job builds the program rather than the workspace.
+  # A member that nothing builds is a member that is already broken.
+  #
+  # Two legs in parallel, each cached: the bare-metal target and the host target.
+  # `tools/build-workspace.sh` names the members that can only be built for one
+  # of them, with the reason on the same line, and fails if an excluded name is
+  # not a member or a member is excluded from both. The host leg also runs the
+  # suite, because it is the only leg that can.
+  workspace:
+    name: the workspace builds (${{ matrix.target }})
+    runs-on: ubuntu-24.04
+    timeout-minutes: 25
+    strategy:
+      fail-fast: false
+      matrix:
+        target: [bare, host]
+    steps:
+      - name: the system
+        uses: actions/checkout@v4
+
+      - name: the kernel
+        uses: actions/checkout@v4
+        with:
+          repository: youssef-mahesh/lubb
+          path: lubb
+
+      - name: rust
+        run: |
+          rustup show
+          rustup target add x86_64-unknown-none
+
+      # actions/cache rather than a third-party caching action: this project's
+      # licence policy allows permissive dependencies, and it also prefers not to
+      # take one for something the runner already provides.
+      - name: the compiler's cache
+        uses: actions/cache@v4
+        with:
+          path: |
+            ~/.cargo/registry
+            ~/.cargo/git
+            target
+            lubb/target
+          key: ${{ runner.os }}-cargo-${{ matrix.target }}-${{ hashFiles('**/Cargo.lock') }}
+          restore-keys: |
+            ${{ runner.os }}-cargo-${{ matrix.target }}-
+
+      - name: every member, for its target
+        run: ./tools/build-workspace.sh --target ${{ matrix.target }}
+
+      - name: the suite, on the only leg that can run it
+        if: matrix.target == 'host'
+        run: |
+          cargo test --workspace --target x86_64-unknown-linux-gnu
+          cd lubb && cargo test --target x86_64-unknown-linux-gnu
+
   # The same image, booted by a QEMU that is not the one the runner ships.
   #
   # This job exists because a real machine failed a kernel that two other
