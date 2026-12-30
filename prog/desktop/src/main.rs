@@ -14,7 +14,7 @@
 
 use core::arch::asm;
 
-use abi::service::{ClockService, DisplayService, Entry, InputService, StorageService};
+use abi::service::{ClockService, DisplayService, Entry, InputService, NetworkService, StorageService};
 
 /// DEBUG_WRITE, number 60: pointer in rdi, length in rsi.
 fn debug_write(text: &[u8]) {
@@ -191,6 +191,58 @@ impl PageDisplay {
 impl DisplayService for PageDisplay {
     fn info(&self) -> abi::service::DisplayInfo {
         self.info
+    }
+}
+
+/// Where the panel's Network row gets its words.
+struct PageNetwork {
+    label: &'static str,
+}
+
+const NETWORK_LABEL_LEN: usize = 96;
+static mut NETWORK_LABEL: [u8; NETWORK_LABEL_LEN] = [0; NETWORK_LABEL_LEN];
+
+impl PageNetwork {
+    fn new(page: Page) -> Self {
+        let address = page.read(abi::machine::NET_ADDRESS);
+        let gateway = page.read(abi::machine::NET_GATEWAY);
+        if address == 0 {
+            return Self { label: "no lease" };
+        }
+        let dotted = |packed: u64| -> abi::fmt::Buf {
+            let mut text = abi::fmt::Buf::new();
+            text.push_u64(packed & 0xff)
+                .push_str(".")
+                .push_u64((packed >> 8) & 0xff)
+                .push_str(".")
+                .push_u64((packed >> 16) & 0xff)
+                .push_str(".")
+                .push_u64((packed >> 24) & 0xff);
+            text
+        };
+        let mut text = abi::fmt::Buf::new();
+        text.push_str("")
+            .push_str(dotted(address).as_str())
+            .push_str(", gateway ")
+            .push_str(dotted(gateway).as_str());
+        let words = text.as_str().as_bytes();
+        // SAFETY: one write at startup, before the desktop reads it.
+        let label = unsafe {
+            let buffer = core::ptr::addr_of_mut!(NETWORK_LABEL) as *mut u8;
+            let length = words.len().min(NETWORK_LABEL_LEN);
+            core::ptr::copy_nonoverlapping(words.as_ptr(), buffer, length);
+            core::str::from_utf8_unchecked(core::slice::from_raw_parts(
+                buffer as *const u8,
+                length,
+            ))
+        };
+        Self { label }
+    }
+}
+
+impl NetworkService for PageNetwork {
+    fn label(&self) -> &'static str {
+        self.label
     }
 }
 
@@ -1258,6 +1310,7 @@ pub extern "C" fn _start() -> ! {
     said.push_str("storage: ").push_str(storage.label()).push_str("\n");
     debug_write(said.as_str().as_bytes());
     let display = PageDisplay::new(machine);
+    let network = PageNetwork::new(machine);
     let mut power = abi::service::mock::Mock::new();
     let mut damage = desktop::compositor::Damage::new();
     let mut frames = 0u64;
@@ -1325,6 +1378,7 @@ pub extern "C" fn _start() -> ! {
             &mut input,
             &clock,
             &storage,
+            &network,
             &display,
             &mut power,
             &mut damage,

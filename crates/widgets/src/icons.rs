@@ -39,6 +39,8 @@ pub enum Icon {
     Folder,
     /// A module with a folded corner.
     File,
+    /// One module above a bar on two legs: a machine on a network.
+    Network,
     /// A squircle lens and a handle.
     Search,
     /// A chevron with rounded bends.
@@ -129,6 +131,15 @@ impl Icon {
                     line(11.5, 10.5, 14.0, 10.5);
                     line(7.0, 14.0, 17.0, 14.0);
                 }
+            }
+            // One module on top, a bar under it, two legs down: the machine and
+            // the wire it sits on, in the set's own language.
+            Icon::Network => {
+                draw_module(9.0, 2.5, 6.0, 6.0);
+                line(12.0, 8.5, 12.0, 14.0);
+                line(4.5, 14.0, 19.5, 14.0);
+                line(6.5, 14.0, 6.5, 19.5);
+                line(17.5, 14.0, 17.5, 19.5);
             }
             // Two strokes, one squircle knob each: the same module, small.
             Icon::Settings => {

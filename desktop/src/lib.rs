@@ -270,7 +270,7 @@ use kit::icons::Icon;
 use kit::motion::{Animated, Curve, Spring};
 use kit::service::{
     ClockService, DisplayInfo, DisplayService, Entry, InputService, Key, Modifiers, Pointer,
-    PowerService, StorageService, WallClock,
+    NetworkService, PowerService, StorageService, WallClock,
 };
 use kit::shape::{self as shape_mod, Shape};
 use kit::surface::{Rect, Surface};
@@ -292,8 +292,8 @@ pub const WINDOW_START: [Rect; WINDOW_COUNT] = [
     // Below the panel's rows, not over them: a window that opens across the
     // overview's own detail column hides the numbers the desktop exists to
     // show. The detail column ends at y 440, so both windows are born under it.
-    Rect::new(180, 450, 420, 280),
-    Rect::new(560, 470, 380, 240),
+    Rect::new(180, 520, 420, 280),
+    Rect::new(560, 540, 380, 240),
 ];
 
 /// How far a window's shadow reaches past its own rectangle, so damage that
@@ -669,7 +669,7 @@ impl TextInput {
 }
 
 /// The service rows in the overview: one per service the desktop shows.
-const SERVICE_ROWS: usize = 4;
+const SERVICE_ROWS: usize = 5;
 
 pub struct Desktop {
     pub layout: Layout,
@@ -698,7 +698,7 @@ pub struct Desktop {
     hover_amounts: [Animated; 4],
     /// The same for the service rows, which are the things in the main panel a
     /// pointer can land on.
-    row_hover: [Animated; 4],
+    row_hover: [Animated; SERVICE_ROWS],
     /// Which row of the service list is the current one. A row is selected by
     /// being the thing the panel is about, not by the pointer.
     selected_row: usize,
@@ -710,7 +710,7 @@ pub struct Desktop {
     /// damages nothing: without this the row keeps the value from the last
     /// frame that happened to fall inside the animation, which is a highlight
     /// that never goes away.
-    hover_painted: [f32; 8],
+    hover_painted: [f32; 4 + SERVICE_ROWS],
     /// The same guard for the two animations that are not hover: the field's
     /// focus and the content arriving after a view change. Both end on a value
     /// worth painting, and neither used to be painted at the end.
@@ -737,6 +737,7 @@ pub struct Desktop {
     display: DisplayInfo,
     input_description: &'static str,
     storage_label: &'static str,
+    network_label: &'static str,
     entries: &'static [Entry],
     pointer: Pointer,
     modifiers: Modifiers,
@@ -777,10 +778,10 @@ impl Desktop {
             drag: None,
             indicator: Spring::new(0.0, 0.0),
             hover_amounts: [Animated::new(0.0); 4],
-            row_hover: [Animated::new(0.0); 4],
+            row_hover: [Animated::new(0.0); SERVICE_ROWS],
             selected_row: 3,
             numbers_tenth: u64::MAX,
-            hover_painted: [0.0; 8],
+            hover_painted: [0.0; 4 + SERVICE_ROWS],
             focus_painted: 0.0,
             arrival_painted: 1.0,
             field_focus: Animated::new(0.0),
@@ -803,6 +804,7 @@ impl Desktop {
             },
             input_description: "none",
             storage_label: "none",
+            network_label: "none",
             entries: &[],
             pointer: Pointer {
                 x: 0,
@@ -1009,6 +1011,7 @@ impl Desktop {
         input: &mut dyn InputService,
         clock: &dyn ClockService,
         storage: &dyn StorageService,
+        network: &dyn NetworkService,
         display: &dyn DisplayService,
         power: &mut dyn PowerService,
         damage: &mut Damage,
@@ -1028,6 +1031,7 @@ impl Desktop {
         self.display = display.info();
         self.input_description = input.describe();
         self.storage_label = storage.label();
+        self.network_label = network.label();
         self.entries = storage.entries();
         let now = (
             self.input_description,
@@ -1665,6 +1669,7 @@ impl Desktop {
             ("Input", self.input_description, Icon::Input),
             ("Clock", self.clock_source, Icon::Performance),
             ("Storage", self.storage_label, Icon::Folder),
+            ("Network", self.network_label, Icon::Network),
             ("Display", self.display.detail, Icon::File),
         ];
         for (index, (title, detail, icon)) in rows.iter().enumerate() {
