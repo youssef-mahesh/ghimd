@@ -124,30 +124,20 @@ jobs:
             --dump build/usb-frame.ppm \
             --timeout 180
           log=build/usb-serial.txt
-          # The log can hold NUL bytes - the serial line carries whatever the
-          # firmware and the kernel wrote, and a reader that treats it as binary
-          # silently prints nothing for `grep -o`. That is what made this step
-          # fail with an empty hash against a correct one: the boot was fine and
-          # the assertion could not read the log. Strip them once, here, so every
-          # grep below reads the same text.
-          if grep -qU $'\x00' $log; then
-            tr -d '\000' < $log > $log.text
-            log=$log.text
-          fi
-          grep -q "file: the disk that answered is usb" $log
-          grep -q "usb: device discovered on port " $log
-          grep -q "usb: mass storage initialised: interface class 8 subclass 6 protocol 0x50" $log
-          grep -q "usb: bot tag " $log
-          grep -q "file: mounted for programs" $log
-          if grep -q "usb: DEFECT" $log; then
+          grep -a -q "file: the disk that answered is usb" $log
+          grep -a -q "usb: device discovered on port " $log
+          grep -a -q "usb: mass storage initialised: interface class 8 subclass 6 protocol 0x50" $log
+          grep -a -q "usb: bot tag " $log
+          grep -a -q "file: mounted for programs" $log
+          if grep -a -q "usb: DEFECT" $log; then
             echo "the stick reported a defect:"
             grep "usb: DEFECT" $log
             exit 1
           fi
           # The bytes, not the length: the kernel's own hash of what it read
           # through its driver, against the same bytes taken from the image here.
-          read_hash=$(grep -o "the 64 bytes read hash 0x[0-9a-f]*" $log | awk '{print $NF}')
-          seek_hash=$(grep -o "the 11 after the seek hash 0x[0-9a-f]*" $log | awk '{print $NF}')
+          read_hash=$(grep -a -o "the 64 bytes read hash 0x[0-9a-f]*" $log | awk '{print $NF}')
+          seek_hash=$(grep -a -o "the 11 after the seek hash 0x[0-9a-f]*" $log | awk '{print $NF}')
           image_hash=$(python3 tools/fat32-hash.py --image lubb/build/lubb-usb.img --name 'LIMINE~1.CON' --offset 0 --length 64)
           image_seek=$(python3 tools/fat32-hash.py --image lubb/build/lubb-usb.img --name 'LIMINE~1.CON' --offset 46 --length 11)
           test "$read_hash" = "$image_hash" || { echo "the bytes read are not the file's bytes: $read_hash against $image_hash"; exit 1; }
@@ -163,11 +153,11 @@ jobs:
           # The two out-of-range reads must have reached the device and been
           # refused by it, not quietly dropped by the driver: that is the
           # difference between error behaviour and no behaviour.
-          refusals=$(grep -c "usb: the device refused a command" $log)
+          refusals=$(grep -a -c "usb: the device refused a command" $log)
           test "$refusals" -ge 2 || { echo "the out-of-range reads were not refused by the device: $refusals refusals"; exit 1; }
-          cases=$(grep -c "^fixture: " $log)
+          cases=$(grep -a -c "^fixture: " $log)
           test "$cases" -ge 40 || { echo "only $cases fixture reads ran, expected at least 40"; exit 1; }
-          rounds=$(grep -c "after the file calls" $log)
+          rounds=$(grep -a -c "after the file calls" $log)
           test "$rounds" = "20" || { echo "the file sequence ran $rounds times, expected 20"; exit 1; }
           echo "the stick answered: volume mounted, $cases fixture reads match their files byte for byte, $rounds rounds"
 
@@ -244,6 +234,11 @@ jobs:
           key: ${{ runner.os }}-cargo-${{ matrix.target }}-${{ hashFiles('**/Cargo.lock') }}
           restore-keys: |
             ${{ runner.os }}-cargo-${{ matrix.target }}-
+
+      # The bare leg builds the kernel the way build.sh does, which packs an ISO.
+      - name: the tools the kernel's build needs
+        if: matrix.target == 'bare'
+        run: sudo apt-get update && sudo apt-get install -y --no-install-recommends xorriso
 
       - name: every member, for its target
         run: ./tools/build-workspace.sh --target ${{ matrix.target }}
