@@ -80,6 +80,10 @@ Nothing below may import anything above it. `tools/check-deps.sh` checks it and 
 
 `docs/measurements/` holds the measurement notes: the shadow's cost, the material, the glass edge. `docs/visual-guide.md` is the design system this tree implements, `docs/measurement.md` in the kernel repository records the rule both halves measure by, and `SPLIT.md` records how the crates were separated and what is left.
 
+## How the work is done
+
+The rules both halves are built by - the contract between them and how it is checked, the six questions, verification, measurement, licences and decisions - are in the kernel repository, at [lubb/docs/engineering.md](https://github.com/youssef-mahesh/lubb/blob/master/docs/engineering.md). That is a pointer, not a copy: a rule kept in two places drifts, and this project has already paid for that once.
+
 ## Branches
 
 `master` is this half's history, filtered from the one combined repository the project grew in, one commit at a time, nothing squashed: every commit that touched a file in this tree is here, with its own date and message. Commits that only touched the kernel are in [lubb](https://github.com/youssef-mahesh/lubb). The combined tree the two came from is not published as a branch.

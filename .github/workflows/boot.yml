@@ -64,6 +64,15 @@ jobs:
           repository: youssef-mahesh/lubb
           path: lubb
 
+      # The contract has two copies, one in each repository, and a contract with
+      # two copies drifts - it already has, and lubb/docs/contract-expected.txt
+      # is the record of where. This is the one place the two are compared:
+      # every difference not written down in that file fails the build. It runs
+      # before anything is built, because it is seconds, and a divergence found
+      # here is cheaper than a frame that does not match.
+      - name: the contract matches the other half
+        run: ./lubb/tools/compare-contract.sh --other ./lubb --expected lubb/docs/contract-expected.txt
+
       - name: the tools a boot needs
         run: |
           sudo apt-get update
