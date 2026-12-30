@@ -197,6 +197,70 @@ fn describe_font(loaded: &font::Font) {
     }
 }
 
+/// The C library's heap, proved in the program that will use it.
+///
+/// Three blocks, a write into each, a grow that must keep the bytes, a free, and
+/// the counters the allocator keeps: how much it asked the kernel for and how
+/// much is still handed out. A heap that mapped pages but lost a byte across a
+/// realloc would show here, and so would one that mapped a fresh chunk for every
+/// allocation.
+fn heap_check() {
+    let first = libc::system::malloc(24);
+    if first.is_null() {
+        debug_write(b"heap: DEFECT, the first allocation was refused\n");
+        return;
+    }
+    // SAFETY: the block is ours for 24 bytes.
+    unsafe {
+        for index in 0..24 {
+            *first.add(index) = index as u8;
+        }
+    }
+    let second = libc::system::calloc(8, 8);
+    // calloc must be zeroed: the pages from the kernel are, and the allocator
+    // must not hand back a block that was used and freed without clearing it.
+    let mut zeros = true;
+    if second.is_null() {
+        debug_write(b"heap: DEFECT, calloc was refused\n");
+        return;
+    }
+    // SAFETY: 64 bytes, ours.
+    unsafe {
+        for index in 0..64 {
+            if *second.add(index) != 0 {
+                zeros = false;
+            }
+        }
+    }
+    let grown = libc::system::realloc(first, 4096);
+    let mut kept = !grown.is_null();
+    if kept {
+        // SAFETY: 4096 bytes, ours.
+        unsafe {
+            for index in 0..24 {
+                if *grown.add(index) != index as u8 {
+                    kept = false;
+                }
+            }
+        }
+    }
+    let mapped = libc::system::heap().mapped() as u64;
+    libc::system::free(grown);
+    libc::system::free(second);
+    let live = libc::system::heap().live() as u64;
+    let mut line = gfx::fmt::Buf::new();
+    line.push_str("heap: 24 bytes grown to 4096, bytes kept ")
+        .push_str(if kept { "yes" } else { "no" })
+        .push_str(", calloc zeroed ")
+        .push_str(if zeros { "yes" } else { "no" })
+        .push_str(", mapped ")
+        .push_u64(mapped)
+        .push_str(", live after freeing both ")
+        .push_u64(live)
+        .push_str("\n");
+    debug_write(line.as_str().as_bytes());
+}
+
 /// DEBUG_WRITE, number 60: pointer in rdi, length in rsi.
 fn debug_write(text: &[u8]) {
     unsafe {
@@ -846,6 +910,10 @@ pub extern "C" fn _start() -> ! {
     // is the machine's boot time plus this program's own time to a frame, and
     // both halves are measured rather than assumed.
     let program_start = rdtsc();
+    // The C library's heap, in the program that will use it: three blocks, a
+    // grow, a free, and the counters. This runs before the first frame so the
+    // line is in the log even if drawing fails later.
+    heap_check();
     // Named so that a link failure is a link failure and not a mystery: if the
     // desktop's own code is not in the image, this does not compile. These are
     // the desktop's own pieces - its window count, its rim geometry, its

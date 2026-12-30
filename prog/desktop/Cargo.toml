@@ -23,3 +23,4 @@ kit = { package = "lubb-kit", path = "../../kit" }
 desktop = { package = "lubb-desktop", path = "../../desktop" }
 scene = { package = "lubb-scene", path = "../../crates/scene" }
 font = { package = "lubb-font", path = "../../crates/font" }
+libc = { package = "lubb-libc", path = "../../crates/libc" }
