@@ -313,6 +313,13 @@ pub const RIM_LIFT_UNFOCUSED: f32 = 9.0;
 #[derive(Clone, Copy)]
 pub struct WindowState {
     pub rect: Rect,
+    /// It is on the desktop and taking input. A hidden window keeps its
+    /// rectangle and its place, and shows nothing: hiding is not closing, and a
+    /// window that is hidden and then shown again is the same window.
+    pub shown: bool,
+    /// It has not been closed. A closed window is gone: it takes no input, it is
+    /// not in the stack, and nothing may be done to it except nothing.
+    pub alive: bool,
     /// The backdrop under it changed, or its focus did, so the glass is stale.
     pub repaint: bool,
     /// It is being dragged: the glass waits until the pointer lets go, because
@@ -671,6 +678,38 @@ impl TextInput {
 /// The service rows in the overview: one per service the desktop shows.
 const SERVICE_ROWS: usize = 5;
 
+
+/// The window the focus should go to when the one holding it goes away: the
+/// topmost window in the stack that is still there and still shown, or nothing.
+///
+/// This is a rule about a stack and two flags, so it is a function of its
+/// arguments and nothing else - which is what makes it testable without a
+/// compositor, a screen or a frame.
+pub fn next_focus(
+    order: [usize; WINDOW_COUNT],
+    alive: [bool; WINDOW_COUNT],
+    shown: [bool; WINDOW_COUNT],
+) -> Option<usize> {
+    for position in (0..WINDOW_COUNT).rev() {
+        let candidate = order[position];
+        if candidate < WINDOW_COUNT && alive[candidate] && shown[candidate] {
+            return Some(candidate);
+        }
+    }
+    None
+}
+
+/// The value of `focused` when no window has the focus: one past the last
+/// window, so the focused window is always a plain index comparison and there is
+/// no second representation of "none" to keep in step.
+pub const NO_WINDOW: usize = WINDOW_COUNT;
+
+/// The smallest a window may be resized to. Below this its own chrome - the rim,
+/// the shadow's inset and a line of text - does not fit, and a window that cannot
+/// show what it is is worse than one that refuses the resize.
+pub const MIN_WINDOW_W: i32 = 220;
+pub const MIN_WINDOW_H: i32 = 140;
+
 pub struct Desktop {
     pub layout: Layout,
     /// The theme this desktop draws with. Every visual value comes from here,
@@ -760,6 +799,8 @@ impl Desktop {
             windows: [
                 WindowState {
                     rect: WINDOW_START[0],
+                    shown: true,
+                    alive: true,
                     // Built at boot, from the frame the desktop is composited
                     // into before the windows go on it.
                     repaint: false,
@@ -767,6 +808,8 @@ impl Desktop {
                 },
                 WindowState {
                     rect: WINDOW_START[1],
+                    shown: true,
+                    alive: true,
                     repaint: false,
                     moving: false,
                 },
@@ -966,11 +1009,8 @@ impl Desktop {
         // The windows are above the desktop, so they are tested first, and
         // from the top of the stack down: the window on top is the one the
         // pointer lands on.
-        for position in (0..WINDOW_COUNT).rev() {
-            let index = self.order[position];
-            if self.windows[index].rect.contains_point(x, y) {
-                return Hit::Window(index);
-            }
+        if let Some(index) = self.window_at(x, y) {
+            return Hit::Window(index);
         }
         for index in 0..View::ALL.len() {
             if self.rail_item_rect(index).contains_point(x, y) {
@@ -2412,6 +2452,194 @@ impl Desktop {
             &self.glass[RIGHT_PANEL],
             &self.glass[BAR_PANEL],
         ]
+    }
+
+    /// Whether this index names a window that has not been closed. Every
+    /// lifecycle operation checks this first, so an index from a stale event, a
+    /// bad arithmetic or a caller's mistake is refused rather than reaching into
+    /// the array.
+    pub fn window_alive(&self, index: usize) -> bool {
+        index < WINDOW_COUNT && self.windows[index].alive
+    }
+
+    /// Whether this window is on the desktop and taking input.
+    pub fn window_shown(&self, index: usize) -> bool {
+        self.window_alive(index) && self.windows[index].shown
+    }
+
+    /// The window with the focus, or nothing when no window has it.
+    pub fn focused_window(&self) -> Option<usize> {
+        if self.window_shown(self.focused) {
+            Some(self.focused)
+        } else {
+            None
+        }
+    }
+
+    /// The window the pointer would land on at this point, if any: the top of
+    /// the stack first, and only windows that are shown and alive.
+    pub fn window_at(&self, x: i32, y: i32) -> Option<usize> {
+        for position in (0..WINDOW_COUNT).rev() {
+            let index = self.order[position];
+            if self.window_shown(index) && self.windows[index].rect.contains_point(x, y) {
+                return Some(index);
+            }
+        }
+        None
+    }
+
+    /// Gives the focus to a window that is shown. Returns false and changes
+    /// nothing for an index that is not a live, shown window.
+    pub fn focus_window(&mut self, index: usize, damage: &mut Damage) -> bool {
+        if !self.window_shown(index) {
+            return false;
+        }
+        if self.focused == index {
+            return true;
+        }
+        let was = self.focused;
+        self.focused = index;
+        self.windows[index].repaint = true;
+        damage.add(self.window_box(index));
+        if self.window_alive(was) {
+            self.windows[was].repaint = true;
+            damage.add(self.window_box(was));
+        }
+        raise_to_top(&mut self.order, index);
+        true
+    }
+
+    /// Hides a window: it stays where it is, keeps its place in the stack, and
+    /// stops being drawn and taking input. The focus moves to the topmost window
+    /// still shown, so hiding the focused window never leaves the focus pointing
+    /// at something invisible.
+    pub fn hide_window(&mut self, index: usize, damage: &mut Damage) -> bool {
+        if !self.window_shown(index) {
+            return false;
+        }
+        damage.add(self.window_box(index));
+        self.windows[index].shown = false;
+        self.windows[index].repaint = true;
+        if self.focused == index {
+            self.focus_topmost(damage);
+        }
+        true
+    }
+
+    /// Shows a window again and gives it the focus, which is what a user means by
+    /// restoring one.
+    pub fn show_window(&mut self, index: usize, damage: &mut Damage) -> bool {
+        if !self.window_alive(index) {
+            return false;
+        }
+        if self.windows[index].shown {
+            return self.focus_window(index, damage);
+        }
+        self.windows[index].shown = true;
+        self.windows[index].repaint = true;
+        damage.add(self.window_box(index));
+        self.focus_window(index, damage);
+        true
+    }
+
+    /// Moves a window by a step, kept on the screen so its edges stay reachable,
+    /// and damages only the strips that changed.
+    pub fn move_window(&mut self, index: usize, dx: i32, dy: i32, damage: &mut Damage) -> bool {
+        if !self.window_shown(index) {
+            return false;
+        }
+        let before = self.windows[index].rect;
+        let mut after = Rect::new(before.x + dx, before.y + dy, before.w, before.h);
+        after.x = after.x.clamp(0, (self.layout.screen.w - after.w).max(0));
+        after.y = after.y.clamp(0, (self.layout.screen.h - after.h).max(0));
+        if after == before {
+            return true;
+        }
+        self.windows[index].rect = after;
+        for strip in moved_strips(before, after) {
+            damage.add(strip);
+        }
+        true
+    }
+
+    /// Changes a window's size. The glass is rebuilt from the frame under it, so
+    /// the window is marked for repaint, and both the old and the new box are
+    /// damaged: a smaller window leaves its old edge behind, and a larger one
+    /// needs the ground it now covers.
+    pub fn resize_window(&mut self, index: usize, w: i32, h: i32, damage: &mut Damage) -> bool {
+        if !self.window_shown(index) {
+            return false;
+        }
+        let before = self.windows[index].rect;
+        let w = w.clamp(MIN_WINDOW_W, self.layout.screen.w.max(MIN_WINDOW_W));
+        let h = h.clamp(MIN_WINDOW_H, self.layout.screen.h.max(MIN_WINDOW_H));
+        if w == before.w && h == before.h {
+            return true;
+        }
+        damage.add(self.window_box(index));
+        self.windows[index].rect = Rect::new(before.x, before.y, w, h);
+        self.windows[index].repaint = true;
+        damage.add(self.window_box(index));
+        true
+    }
+
+    /// Closes a window: it is gone from the stack, it takes no input, and the
+    /// focus moves to the topmost window still shown. Closing a window that is
+    /// already closed is refused, not repeated.
+    pub fn close_window(&mut self, index: usize, damage: &mut Damage) -> bool {
+        if !self.window_alive(index) {
+            return false;
+        }
+        if self.windows[index].shown {
+            damage.add(self.window_box(index));
+        }
+        self.windows[index].alive = false;
+        self.windows[index].shown = false;
+        self.windows[index].repaint = true;
+        if let Some(drag) = self.drag {
+            if drag.window == index {
+                self.drag = None;
+            }
+        }
+        // Out of the stack: what is left keeps its order, and a closed window is
+        // never returned by window_at() or drawn.
+        let mut next = [NO_WINDOW; WINDOW_COUNT];
+        let mut at = 0;
+        for position in 0..WINDOW_COUNT {
+            let candidate = self.order[position];
+            if candidate != index && self.windows[candidate].alive {
+                next[at] = candidate;
+                at += 1;
+            }
+        }
+        self.order = next;
+        if self.focused == index {
+            self.focus_topmost(damage);
+        }
+        true
+    }
+
+    /// Gives the focus to the topmost window that is still shown, or to nothing.
+    fn focus_topmost(&mut self, damage: &mut Damage) {
+        let was = self.focused;
+        let mut alive = [false; WINDOW_COUNT];
+        let mut shown = [false; WINDOW_COUNT];
+        for index in 0..WINDOW_COUNT {
+            alive[index] = self.windows[index].alive;
+            shown[index] = self.windows[index].shown;
+        }
+        self.focused = match next_focus(self.order, alive, shown) {
+            Some(index) => index,
+            None => NO_WINDOW,
+        };
+        if self.window_alive(was) {
+            self.windows[was].repaint = true;
+            damage.add(self.window_box(was));
+        }
+        if self.focused != NO_WINDOW {
+            self.windows[self.focused].repaint = true;
+            damage.add(self.window_box(self.focused));
+        }
     }
 
     /// Where a window is, right now.
