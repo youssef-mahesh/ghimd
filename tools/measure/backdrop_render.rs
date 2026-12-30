@@ -1,10 +1,10 @@
 // Copy to crates/glass/examples/backdrop.rs to run it: `cargo test` builds every
 // example, and this one resolves the glass crate differently under the workspace
-// build than under `cargo build -p lubb-glass`, so it is kept out of the tree.
+// build than under `cargo build -p ghimd-glass`, so it is kept out of the tree.
 
 //! Bakes one backdrop to a file, so a scene can be looked at without booting.
 //!
-//!     cargo run --release -p lubb-glass --example backdrop --target x86_64-unknown-linux-gnu -- horizon /tmp/horizon.ppm
+//!     cargo run --release -p ghimd-glass --example backdrop --target x86_64-unknown-linux-gnu -- horizon /tmp/horizon.ppm
 //!
 //! The scenes are procedural and cost nothing to render here, and what comes out
 //! is byte for byte what the kernel paints into its backplate: same function,

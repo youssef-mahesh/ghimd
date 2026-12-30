@@ -52,6 +52,139 @@ dependencies = [
 ]
 
 [[package]]
+name = "ghimd-abi"
+version = "0.1.0"
+
+[[package]]
+name = "ghimd-desktop"
+version = "0.1.0"
+dependencies = [
+ "ghimd-abi",
+ "ghimd-gfx",
+ "ghimd-glass",
+ "ghimd-kit",
+ "ghimd-motion",
+ "ghimd-tokens",
+ "ghimd-type",
+ "ghimd-widgets",
+]
+
+[[package]]
+name = "ghimd-elf"
+version = "0.1.0"
+
+[[package]]
+name = "ghimd-font"
+version = "0.1.0"
+
+[[package]]
+name = "ghimd-gallery"
+version = "0.1.0"
+dependencies = [
+ "ghimd-desktop",
+ "ghimd-kit",
+]
+
+[[package]]
+name = "ghimd-gfx"
+version = "0.1.0"
+dependencies = [
+ "ghimd-abi",
+ "ghimd-tokens",
+]
+
+[[package]]
+name = "ghimd-glass"
+version = "0.1.0"
+dependencies = [
+ "ghimd-gfx",
+ "ghimd-tokens",
+]
+
+[[package]]
+name = "ghimd-kit"
+version = "0.1.0"
+dependencies = [
+ "ghimd-abi",
+ "ghimd-gfx",
+ "ghimd-glass",
+ "ghimd-motion",
+ "ghimd-tokens",
+ "ghimd-type",
+ "ghimd-widgets",
+]
+
+[[package]]
+name = "ghimd-motion"
+version = "0.1.0"
+dependencies = [
+ "ghimd-tokens",
+]
+
+[[package]]
+name = "ghimd-prog-desktop"
+version = "0.1.0"
+dependencies = [
+ "ghimd-abi",
+ "ghimd-desktop",
+ "ghimd-font",
+ "ghimd-gfx",
+ "ghimd-glass",
+ "ghimd-kit",
+ "ghimd-motion",
+ "ghimd-scene",
+ "ghimd-std",
+ "ghimd-tokens",
+ "ghimd-type",
+ "ghimd-widgets",
+]
+
+[[package]]
+name = "ghimd-scene"
+version = "0.1.0"
+dependencies = [
+ "ghimd-abi",
+ "ghimd-desktop",
+ "ghimd-gfx",
+ "ghimd-glass",
+ "ghimd-kit",
+ "ghimd-tokens",
+]
+
+[[package]]
+name = "ghimd-std"
+version = "0.1.0"
+
+[[package]]
+name = "ghimd-tokens"
+version = "0.1.0"
+dependencies = [
+ "ghimd-abi",
+]
+
+[[package]]
+name = "ghimd-type"
+version = "0.1.0"
+dependencies = [
+ "fontdue",
+ "ghimd-font",
+ "ghimd-gfx",
+ "ghimd-tokens",
+ "rustybuzz",
+]
+
+[[package]]
+name = "ghimd-widgets"
+version = "0.1.0"
+dependencies = [
+ "ghimd-gfx",
+ "ghimd-glass",
+ "ghimd-motion",
+ "ghimd-tokens",
+ "ghimd-type",
+]
+
+[[package]]
 name = "hashbrown"
 version = "0.15.5"
 source = "registry+https://github.com/rust-lang/crates.io-index"
@@ -67,139 +200,6 @@ name = "libm"
 version = "0.2.16"
 source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "b6d2cec3eae94f9f509c767b45932f1ada8350c4bdb85af2fcab4a3c14807981"
-
-[[package]]
-name = "lubb-abi"
-version = "0.1.0"
-
-[[package]]
-name = "lubb-desktop"
-version = "0.1.0"
-dependencies = [
- "lubb-abi",
- "lubb-gfx",
- "lubb-glass",
- "lubb-kit",
- "lubb-motion",
- "lubb-tokens",
- "lubb-type",
- "lubb-widgets",
-]
-
-[[package]]
-name = "lubb-elf"
-version = "0.1.0"
-
-[[package]]
-name = "lubb-font"
-version = "0.1.0"
-
-[[package]]
-name = "lubb-gallery"
-version = "0.1.0"
-dependencies = [
- "lubb-desktop",
- "lubb-kit",
-]
-
-[[package]]
-name = "lubb-gfx"
-version = "0.1.0"
-dependencies = [
- "lubb-abi",
- "lubb-tokens",
-]
-
-[[package]]
-name = "lubb-glass"
-version = "0.1.0"
-dependencies = [
- "lubb-gfx",
- "lubb-tokens",
-]
-
-[[package]]
-name = "lubb-kit"
-version = "0.1.0"
-dependencies = [
- "lubb-abi",
- "lubb-gfx",
- "lubb-glass",
- "lubb-motion",
- "lubb-tokens",
- "lubb-type",
- "lubb-widgets",
-]
-
-[[package]]
-name = "lubb-motion"
-version = "0.1.0"
-dependencies = [
- "lubb-tokens",
-]
-
-[[package]]
-name = "lubb-prog-desktop"
-version = "0.1.0"
-dependencies = [
- "lubb-abi",
- "lubb-desktop",
- "lubb-font",
- "lubb-gfx",
- "lubb-glass",
- "lubb-kit",
- "lubb-motion",
- "lubb-scene",
- "lubb-std",
- "lubb-tokens",
- "lubb-type",
- "lubb-widgets",
-]
-
-[[package]]
-name = "lubb-scene"
-version = "0.1.0"
-dependencies = [
- "lubb-abi",
- "lubb-desktop",
- "lubb-gfx",
- "lubb-glass",
- "lubb-kit",
- "lubb-tokens",
-]
-
-[[package]]
-name = "lubb-std"
-version = "0.1.0"
-
-[[package]]
-name = "lubb-tokens"
-version = "0.1.0"
-dependencies = [
- "lubb-abi",
-]
-
-[[package]]
-name = "lubb-type"
-version = "0.1.0"
-dependencies = [
- "fontdue",
- "lubb-font",
- "lubb-gfx",
- "lubb-tokens",
- "rustybuzz",
-]
-
-[[package]]
-name = "lubb-widgets"
-version = "0.1.0"
-dependencies = [
- "lubb-gfx",
- "lubb-glass",
- "lubb-motion",
- "lubb-tokens",
- "lubb-type",
-]
 
 [[package]]
 name = "rustybuzz"

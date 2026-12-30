@@ -1,14 +1,17 @@
-# Lubb system (لُبّ) — the desktop half
+# Ghimd (غِمد) — the system
 
-This is the half of Lubb that draws. It builds one thing: `build/program.elf`,
+Ghimd is the system: the desktop, the layers under it, and the programs that run
+on it. Its kernel is **[lubb](https://github.com/youssef-mahesh/lubb)** (لُبّ),
+which lives in its own repository and loads what this tree builds.
+
+This is the half of the system that draws. It builds one thing: `build/program.elf`,
 the ELF image the kernel loads into an address space of its own and enters in
 ring 3. The program owns the frame loop; the kernel paints nothing.
 
-The kernel is the other half, in
-**[lubb](https://github.com/youssef-mahesh/lubb)**, and it is what boots this
-program. Nothing here knows the kernel's source, and nothing in the kernel knows
-this tree's layout: the two meet at `build/program.elf` and at the ABI crate
-they both carry.
+The kernel is **[lubb](https://github.com/youssef-mahesh/lubb)**, and it is what
+boots this program. Nothing here knows the kernel's source, and nothing in the
+kernel knows this tree's layout: the two meet at `build/program.elf` and at the
+ABI crate they both carry.
 
 This repository is private while it is being built.
 
@@ -28,7 +31,7 @@ This repository is private while it is being built.
 
 Then, in the kernel repository:
 
-    cp ../lubb-system/build/program.elf build/program.elf
+    cp ../ghimd/build/program.elf build/program.elf
     ./build.sh && ./run.sh
 
 ### The hash pair

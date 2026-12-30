@@ -4,7 +4,7 @@
 //! other people from the same document. If our parser and it disagree on a
 //! table, one of us is wrong and the numbers say which.
 
-use lubb_font::{rasterise, Font};
+use ghimd_font::{rasterise, Font};
 
 fn font() -> Vec<u8> {
     std::fs::read("../../assets/fonts/IBMPlexSans-Regular.ttf").expect("the font")

@@ -1,5 +1,5 @@
 [package]
-name = "lubb-motion"
+name = "ghimd-motion"
 version.workspace = true
 edition.workspace = true
 license.workspace = true
@@ -10,4 +10,4 @@ name = "motion"
 path = "src/lib.rs"
 
 [dependencies]
-tokens = { path = "../tokens", package = "lubb-tokens" }
+tokens = { path = "../tokens", package = "ghimd-tokens" }

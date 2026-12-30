@@ -1,5 +1,5 @@
 [package]
-name = "lubb-prog-desktop"
+name = "ghimd-prog-desktop"
 version.workspace = true
 edition.workspace = true
 license.workspace = true
@@ -12,15 +12,15 @@ test = false
 bench = false
 
 [dependencies]
-abi = { package = "lubb-abi", path = "../../crates/abi" }
-tokens = { package = "lubb-tokens", path = "../../crates/tokens" }
-gfx = { package = "lubb-gfx", path = "../../crates/gfx" }
-glass = { package = "lubb-glass", path = "../../crates/glass" }
-motion = { package = "lubb-motion", path = "../../crates/motion" }
-ty = { package = "lubb-type", path = "../../crates/type" }
-widgets = { package = "lubb-widgets", path = "../../crates/widgets" }
-kit = { package = "lubb-kit", path = "../../kit" }
-desktop = { package = "lubb-desktop", path = "../../desktop" }
-scene = { package = "lubb-scene", path = "../../crates/scene" }
-font = { package = "lubb-font", path = "../../crates/font" }
-std = { package = "lubb-std", path = "../../crates/std" }
+abi = { package = "ghimd-abi", path = "../../crates/abi" }
+tokens = { package = "ghimd-tokens", path = "../../crates/tokens" }
+gfx = { package = "ghimd-gfx", path = "../../crates/gfx" }
+glass = { package = "ghimd-glass", path = "../../crates/glass" }
+motion = { package = "ghimd-motion", path = "../../crates/motion" }
+ty = { package = "ghimd-type", path = "../../crates/type" }
+widgets = { package = "ghimd-widgets", path = "../../crates/widgets" }
+kit = { package = "ghimd-kit", path = "../../kit" }
+desktop = { package = "ghimd-desktop", path = "../../desktop" }
+scene = { package = "ghimd-scene", path = "../../crates/scene" }
+font = { package = "ghimd-font", path = "../../crates/font" }
+std = { package = "ghimd-std", path = "../../crates/std" }

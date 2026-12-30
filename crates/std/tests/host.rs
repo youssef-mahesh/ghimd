@@ -6,7 +6,7 @@
 //! from Linux would notice if it were wrong.
 
 use core::alloc::Layout;
-use lubb_std::heap::Heap;
+use ghimd_std::heap::Heap;
 use std::ptr::NonNull;
 
 /// A page source for the host: real memory, handed out in one piece, so the

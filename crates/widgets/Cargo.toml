@@ -1,5 +1,5 @@
 [package]
-name = "lubb-widgets"
+name = "ghimd-widgets"
 version.workspace = true
 edition.workspace = true
 license.workspace = true
@@ -10,8 +10,8 @@ name = "widgets"
 path = "src/lib.rs"
 
 [dependencies]
-tokens = { path = "../tokens", package = "lubb-tokens" }
-gfx = { path = "../gfx", package = "lubb-gfx" }
-motion = { path = "../motion", package = "lubb-motion" }
-glass = { path = "../glass", package = "lubb-glass" }
-ty = { path = "../type", package = "lubb-type" }
+tokens = { path = "../tokens", package = "ghimd-tokens" }
+gfx = { path = "../gfx", package = "ghimd-gfx" }
+motion = { path = "../motion", package = "ghimd-motion" }
+glass = { path = "../glass", package = "ghimd-glass" }
+ty = { path = "../type", package = "ghimd-type" }

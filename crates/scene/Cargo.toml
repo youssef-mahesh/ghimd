@@ -1,5 +1,5 @@
 [package]
-name = "lubb-scene"
+name = "ghimd-scene"
 version.workspace = true
 edition.workspace = true
 license.workspace = true
@@ -10,9 +10,9 @@ name = "scene"
 path = "src/lib.rs"
 
 [dependencies]
-abi = { package = "lubb-abi", path = "../abi" }
-desktop = { package = "lubb-desktop", path = "../../desktop" }
-glass = { package = "lubb-glass", path = "../glass" }
-gfx = { package = "lubb-gfx", path = "../gfx" }
-tokens = { package = "lubb-tokens", path = "../tokens" }
-kit = { package = "lubb-kit", path = "../../kit" }
+abi = { package = "ghimd-abi", path = "../abi" }
+desktop = { package = "ghimd-desktop", path = "../../desktop" }
+glass = { package = "ghimd-glass", path = "../glass" }
+gfx = { package = "ghimd-gfx", path = "../gfx" }
+tokens = { package = "ghimd-tokens", path = "../tokens" }
+kit = { package = "ghimd-kit", path = "../../kit" }

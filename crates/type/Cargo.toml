@@ -1,5 +1,5 @@
 [package]
-name = "lubb-type"
+name = "ghimd-type"
 version.workspace = true
 edition.workspace = true
 license.workspace = true
@@ -10,9 +10,9 @@ name = "ty"
 path = "src/lib.rs"
 
 [dependencies]
-font = { package = "lubb-font", path = "../font" }
-tokens = { path = "../tokens", package = "lubb-tokens" }
-gfx = { path = "../gfx", package = "lubb-gfx" }
+font = { package = "ghimd-font", path = "../font" }
+tokens = { path = "../tokens", package = "ghimd-tokens" }
+gfx = { path = "../gfx", package = "ghimd-gfx" }
 
 [build-dependencies]
 fontdue = "0.9"

@@ -1,5 +1,5 @@
 [package]
-name = "lubb-gallery"
+name = "ghimd-gallery"
 version.workspace = true
 edition.workspace = true
 license.workspace = true
@@ -12,5 +12,5 @@ test = false
 bench = false
 
 [dependencies]
-kit = { package = "lubb-kit", path = "../kit" }
-desktop = { package = "lubb-desktop", path = "../desktop" }
+kit = { package = "ghimd-kit", path = "../kit" }
+desktop = { package = "ghimd-desktop", path = "../desktop" }
