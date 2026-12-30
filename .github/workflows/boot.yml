@@ -56,13 +56,20 @@ jobs:
       - name: the system
         uses: actions/checkout@v4
 
-      # The kernel lives in its own repository, and both are private. The token
-      # is a secret on this repository, used for this checkout and nothing else.
+      # The kernel lives in its own repository. The token is a secret on this
+      # repository, used for this checkout and nothing else.
       - name: the kernel
         uses: actions/checkout@v4
         with:
           repository: youssef-mahesh/lubb
           path: lubb
+
+      # Two files in crates/abi must be the same bytes in both trees: the handle
+      # table and the object rights. A program built against one definition of a
+      # handle and run against another is a security defect, so the difference
+      # fails here rather than at a boot. ADR 0003 in lubb records the decision.
+      - name: the ABI the two trees share is the same in both
+        run: ./tools/check-abi-parity.sh lubb
 
       - name: the tools a boot needs
         run: |
