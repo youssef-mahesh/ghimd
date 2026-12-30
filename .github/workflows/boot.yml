@@ -47,6 +47,7 @@ jobs:
 
       - name: build the kernel and the image
         run: |
+          mkdir -p lubb/build
           cp build/program.elf lubb/build/program.elf
           cd lubb
           ./build.sh
