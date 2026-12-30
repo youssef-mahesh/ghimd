@@ -104,9 +104,11 @@ jobs:
           # offset and a hash of the bytes. Boundary crossings, partial reads,
           # EOF and the empty file are all in this list.
           python3 tools/check-fixtures.py --log $log --fixtures lubb/build/fixtures
+          cases=$(grep -c "^fixture: " $log)
+          test "$cases" -ge 40 || { echo "only $cases fixture reads ran, expected at least 40"; exit 1; }
           rounds=$(grep -c "after the file calls" $log)
           test "$rounds" = "20" || { echo "the file sequence ran $rounds times, expected 20"; exit 1; }
-          echo "the stick answered: volume mounted, every fixture read matches its file byte for byte, $rounds rounds"
+          echo "the stick answered: volume mounted, $cases fixture reads match their files byte for byte, $rounds rounds"
 
       - name: keep the image the boot was proved on
         if: always()
