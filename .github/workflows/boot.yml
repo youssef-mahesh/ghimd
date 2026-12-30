@@ -105,6 +105,10 @@ jobs:
           # offset and a hash of the bytes. Boundary crossings, partial reads,
           # EOF and the empty file are all in this list.
           python3 tools/check-fixtures.py --log $log --fixtures lubb/build/fixtures
+          # The block device on its own: sectors outside the filesystem, hashed
+          # against the image, and the two out-of-range reads that must be
+          # refused rather than answered.
+          python3 tools/check-sectors.py --log $log --image lubb/build/lubb-usb.img
           cases=$(grep -c "^fixture: " $log)
           test "$cases" -ge 40 || { echo "only $cases fixture reads ran, expected at least 40"; exit 1; }
           rounds=$(grep -c "after the file calls" $log)
