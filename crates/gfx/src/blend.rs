@@ -52,6 +52,24 @@ impl Blend for Color {
     }
 }
 
+/// `top` over `below`, where `top`'s linear-light channels are already known.
+///
+/// A shadow is one colour for a whole call and only its alpha changes, so three
+/// of the nine table lookups a pixel does can be done once for the call. The
+/// expression is the same one `Color::over` evaluates, in the same order, on
+/// the same table entries, so the bytes that reach the surface are identical -
+/// this is not a cheaper blend, it is the same blend with less repeated work.
+pub fn over_prepared(top: [u32; 3], below: Color, alpha: u8) -> Color {
+    let weight = alpha as u32;
+    let rest = 255 - weight;
+    Color {
+        r: to_srgb(mix(top[0], to_linear(below.r), weight, rest)),
+        g: to_srgb(mix(top[1], to_linear(below.g), weight, rest)),
+        b: to_srgb(mix(top[2], to_linear(below.b), weight, rest)),
+        a: 255,
+    }
+}
+
 /// The source-over formula in linear light:
 /// `top * weight + bottom * (1 - weight)`.
 fn mix(top: u32, bottom: u32, top_weight: u32, bottom_weight: u32) -> u32 {

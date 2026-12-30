@@ -484,7 +484,11 @@ impl Shadow {
             self.width as i32 * step,
             self.height as i32 * step,
         );
-        let area = bounds.intersect(clip);
+        // Intersected with the target as well as the clip: the loops below
+        // address pixels without a bounds check, so the rectangle they walk
+        // has to be inside the surface and not merely inside what was asked
+        // for. A shadow that overhangs the screen edge lands here.
+        let area = bounds.intersect(clip).intersect(target.bounds());
         let mut work = ShadowWork {
             clip: (clip.w.max(0) as u64) * (clip.h.max(0) as u64),
             ..ShadowWork::default()
@@ -498,6 +502,17 @@ impl Shadow {
         // The expansion, when there is one: one lookup and one blend a pixel.
         if let Some(alpha) = self.alpha.as_ref() {
             let full_width = self.width * step as usize;
+            // The shadow is one colour for the whole call; only the level
+            // changes. Its three linear-light channels are therefore the same
+            // lookup for every pixel, and `over_prepared` takes them ready-made
+            // - the same expression, in the same order, on the same table
+            // entries, so the pixels come out identical.
+            let shade = tokens::tokens::color::SHADOW;
+            let top = [
+                gfx::blend::to_linear(shade.r),
+                gfx::blend::to_linear(shade.g),
+                gfx::blend::to_linear(shade.b),
+            ];
             for y in area.y..area.bottom() {
                 let row = (y - self.origin_y) as usize * full_width;
                 for x in area.x..area.right() {
@@ -507,8 +522,29 @@ impl Shadow {
                         continue;
                     }
                     let level = (mask as u32 * st::ALPHA as u32 / 255) as u8;
-                    target.blend(x, y, tokens::tokens::color::SHADOW.with_alpha(level));
                     work.blended += 1;
+                    // The same three arms as `Surface::blend`, in the same
+                    // order, with the address worked out once for the read and
+                    // the write instead of twice, and no bounds check: `area`
+                    // is inside the target's own bounds by construction above.
+                    if level == 0 {
+                        continue;
+                    }
+                    let pixel = target.pointer_at(x, y);
+                    if level == 255 {
+                        let encoded = target.format.encode(shade);
+                        // SAFETY: the pointer is inside the surface, which
+                        // `area` was intersected with.
+                        unsafe { pixel.write_volatile(encoded) };
+                        continue;
+                    }
+                    // SAFETY: as above; this is the read half of the same
+                    // address the write below uses.
+                    let below = target.format.decode(unsafe { pixel.read_volatile() });
+                    let mixed = gfx::blend::over_prepared(top, below, level);
+                    let encoded = target.format.encode(mixed);
+                    // SAFETY: as above.
+                    unsafe { pixel.write_volatile(encoded) };
                 }
             }
             return work;
