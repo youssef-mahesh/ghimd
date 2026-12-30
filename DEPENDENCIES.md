@@ -8,9 +8,10 @@ in the crate, not from a badge, a README or memory. Re-generate when
 **Headline: nothing from crates.io is linked into the shipped program.** The only
 registry crates in the tree are `fontdue` and `rustybuzz`, and they are
 **build-dependencies** of `crates/type`: they run on the build machine to
-rasterise the typeface into an atlas. `cargo tree --edges normal` returns no
-registry crate at all. The image the kernel loads (`build/program.elf`) contains
-this project's code, the atlas they produced, and the font files.
+rasterise the typeface into an atlas. The image the kernel loads
+(`build/program.elf`) contains this project's code, the atlas they produced, and
+the font files. The commands and their output are in §6, because the sentence
+above is the one that decides whether a notice obligation reaches the artifact.
 
 ---
 
@@ -119,3 +120,51 @@ done
 cargo tree --edges normal | grep -v '^ghimd'   # empty: no registry crate at runtime
 cargo tree -p ghimd-type --edges build         # fontdue, rustybuzz
 ```
+
+## 7. Evidence: nothing registry-side reaches the program
+
+Run at `815a75c` with the workspace's pinned nightly. The first two are the claim;
+the third shows where the 17 actually are.
+
+    $ cargo tree -p ghimd-prog-desktop --edges normal --prefix none | sort -u
+    ghimd-abi v0.1.0 (/workspace/src/ghimd/crates/abi)
+    ghimd-desktop v0.1.0 (/workspace/src/ghimd/desktop)
+    ghimd-font v0.1.0 (/workspace/src/ghimd/crates/font)
+    ghimd-gfx v0.1.0 (/workspace/src/ghimd/crates/gfx)
+    ghimd-glass v0.1.0 (/workspace/src/ghimd/crates/glass)
+    ghimd-kit v0.1.0 (/workspace/src/ghimd/kit)
+    ghimd-motion v0.1.0 (/workspace/src/ghimd/crates/motion)
+    ghimd-prog-desktop v0.1.0 (/workspace/src/ghimd/prog/desktop)
+    ghimd-scene v0.1.0 (/workspace/src/ghimd/crates/scene)
+    ghimd-std v0.1.0 (/workspace/src/ghimd/crates/std)
+    ghimd-tokens v0.1.0 (/workspace/src/ghimd/crates/tokens)
+    ghimd-type v0.1.0 (/workspace/src/ghimd/crates/type)
+    ghimd-widgets v0.1.0 (/workspace/src/ghimd/crates/widgets)
+
+Every line is this project. No registry crate appears, so the program image links
+none.
+
+    $ cargo tree --workspace --edges normal --prefix none | grep -v '^ghimd-'
+    (no output)
+
+The same holds for the whole workspace, not only the program: the only registry
+edges in this tree are build edges.
+
+    $ cargo tree -p ghimd-type --target x86_64-unknown-linux-gnu --edges normal,build --prefix none
+    allocator-api2 v0.2.22        core_maths v0.1.1       libm v0.2.16
+    bitflags v2.13.2              equivalent v1.0.3       rustybuzz v0.14.1
+    bytemuck v1.25.2              foldhash v0.1.5         smallvec v1.16.7
+    fontdue v0.9.5                hashbrown v0.15.5       ttf-parser v0.21.1
+    unicode-bidi-mirroring v0.2.0 ttf-parser v0.25.1      unicode-ccc v0.2.0
+    unicode-properties v0.1.5     unicode-script v0.5.9
+
+Seventeen, and the count in §2 is the same seventeen. They are resolved for the
+build machine (`--target x86_64-unknown-linux-gnu`) because that is the only
+machine they are ever compiled for.
+
+**What that means for the artifact.** The obligations that reach
+`build/program.elf`, and through it the kernel image and the ISO, are the font
+licence (the faces are embedded bytes) and this project's own MIT notice. None of
+the 17 reaches it, so none of their notices has to travel in the image. If a
+future change turns one of them into a normal dependency, this section is the one
+that changes first, and the artifact needs a `NOTICE`.
