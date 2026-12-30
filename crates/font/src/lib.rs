@@ -13,7 +13,11 @@
 //! here is invented: the field offsets are the specification's, and the
 //! cross-check against the host's own font library is what says they are right.
 //!
-//! Deliberately not here: hinting (the bytecode interpreter), kerning, ligatures,
+//! Kerning is read from the font's own GPOS pair positioning (OpenType
+//! specification, chapter on the GPOS table, lookups of type 2 in both formats),
+//! because IBM Plex has no `kern` table: its pairs live in GPOS.
+//!
+//! Deliberately not here: hinting (the bytecode interpreter), ligatures,
 //! composite glyphs, colour, variable axes, CFF outlines. A glyph with more
 //! points than the fixed buffer holds is refused rather than truncated, because
 //! a half-drawn letter is worse than a missing one.
@@ -44,6 +48,29 @@ fn be_u32(data: &[u8], at: usize) -> Option<u32> {
         *data.get(at + 2)?,
         *data.get(at + 3)?,
     ]))
+}
+
+/// How many bytes a value record of this format takes: two for each of the
+/// eight low bits the specification defines.
+fn value_size(format: u16) -> usize {
+    let mut bits = format & 0x00ff;
+    let mut count = 0;
+    while bits != 0 {
+        count += (bits & 1) as usize;
+        bits >>= 1;
+    }
+    count * 2
+}
+
+/// The x advance a value record carries, if its format has one. The fields come
+/// in bit order, so x advance (bit 2) sits after x placement and y placement
+/// when those are present.
+fn x_advance(data: &[u8], at: usize, format: u16) -> Option<i32> {
+    if format & 0x0004 == 0 {
+        return None;
+    }
+    let before = (format & 0x0003).count_ones() as usize;
+    Some(be_i16(data, at + before * 2)? as i32)
 }
 
 /// Where one table lives in the file.
@@ -86,6 +113,7 @@ pub struct Font<'a> {
     cmap: Table,
     loca: Table,
     glyf: Table,
+    gpos: Table,
 }
 
 impl<'a> Font<'a> {
@@ -107,6 +135,7 @@ impl<'a> Font<'a> {
         let mut cmap = Table::default();
         let mut loca = Table::default();
         let mut glyf = Table::default();
+        let mut gpos = Table::default();
         for index in 0..tables {
             let record = 12 + index * 16;
             let name = be_u32(data, record)?;
@@ -125,6 +154,7 @@ impl<'a> Font<'a> {
                 b"cmap" => cmap = table,
                 b"loca" => loca = table,
                 b"glyf" => glyf = table,
+                b"GPOS" => gpos = table,
                 _ => {}
             }
         }
@@ -154,6 +184,7 @@ impl<'a> Font<'a> {
             cmap,
             loca,
             glyf,
+            gpos,
         })
     }
 
@@ -244,6 +275,237 @@ impl<'a> Font<'a> {
         // that rounds toward zero would drift a pixel a line.
         let exact = units * px / self.units_per_em as f32;
         Some((exact + if exact >= 0.0 { 0.5 } else { -0.5 }) as i32)
+    }
+
+    /// The kerning a pair of glyphs gets from the font's GPOS pair positioning,
+    /// in font units. Negative pulls the second glyph toward the first.
+    ///
+    /// The OpenType specification, GPOS: the script list picks a script and its
+    /// default language system, the feature list turns that system's feature
+    /// indices into lookups, and only the lookups a `kern` feature names are
+    /// consulted. Each such lookup is type 2, pair positioning; its subtables
+    /// are tried in order and the first that covers the pair decides it.
+    pub fn kerning(&self, left: u16, right: u16) -> i32 {
+        let mask = self.kern_lookups();
+        if mask == 0 {
+            return 0;
+        }
+        let list = self.gpos.offset + be_u16(self.data, self.gpos.offset + 8).unwrap_or(0) as usize;
+        let count = be_u16(self.data, list).unwrap_or(0) as usize;
+        let mut total = 0;
+        for index in 0..count.min(64) {
+            if mask & (1u64 << index) == 0 {
+                continue;
+            }
+            let lookup = list + be_u16(self.data, list + 2 + index * 2).unwrap_or(0) as usize;
+            if be_u16(self.data, lookup).unwrap_or(0) != 2 {
+                continue;
+            }
+            let subtables = be_u16(self.data, lookup + 4).unwrap_or(0) as usize;
+            for sub in 0..subtables {
+                let at = lookup + be_u16(self.data, lookup + 6 + sub * 2).unwrap_or(0) as usize;
+                if let Some(value) = self.pair_value(at, left, right) {
+                    total += value;
+                    break;
+                }
+            }
+        }
+        total
+    }
+
+    /// The kerning of a pair in pixels at this size, rounded to the pixel grid.
+    pub fn kerning_px(&self, left: u16, right: u16, px: f32) -> i32 {
+        let units = self.kerning(left, right) as f32;
+        let exact = units * px / self.units_per_em as f32;
+        (exact + if exact >= 0.0 { 0.5 } else { -0.5 }) as i32
+    }
+
+    /// The kerning of two characters, in pixels at this size. Zero when either
+    /// has no glyph: a pair cannot be kerned if it cannot be drawn.
+    pub fn kerning_char_px(&self, left: char, right: char, px: f32) -> i32 {
+        match (self.glyph(left), self.glyph(right)) {
+            (Some(left), Some(right)) => self.kerning_px(left, right, px),
+            _ => 0,
+        }
+    }
+
+    /// Which lookups the `kern` feature of the chosen script and language
+    /// system names, as a bit per lookup index. Zero when the font has no GPOS
+    /// or no such feature.
+    fn kern_lookups(&self) -> u64 {
+        if self.gpos.offset == 0 {
+            return 0;
+        }
+        let base = self.gpos.offset;
+        let scripts = base + be_u16(self.data, base + 4).unwrap_or(0) as usize;
+        let features = base + be_u16(self.data, base + 6).unwrap_or(0) as usize;
+        // Latin first, then the default script, then nothing: a font whose
+        // Latin text is not under either tag is not one this claims to kern.
+        let mut langsys = 0usize;
+        let count = be_u16(self.data, scripts).unwrap_or(0) as usize;
+        for index in 0..count {
+            let record = scripts + 2 + index * 6;
+            let tag = be_u32(self.data, record).unwrap_or(0);
+            if tag != 0x6c61_746e && tag != 0x4446_4c54 {
+                continue;
+            }
+            let script = scripts + be_u16(self.data, record + 4).unwrap_or(0) as usize;
+            let default = be_u16(self.data, script).unwrap_or(0) as usize;
+            if default != 0 {
+                langsys = script + default;
+                if tag == 0x6c61_746e {
+                    break;
+                }
+            }
+        }
+        if langsys == 0 {
+            return 0;
+        }
+        let mut mask = 0u64;
+        let indices = be_u16(self.data, langsys + 4).unwrap_or(0) as usize;
+        for index in 0..indices {
+            let feature = be_u16(self.data, langsys + 6 + index * 2).unwrap_or(0) as usize;
+            let record = features + 2 + feature * 6;
+            if be_u32(self.data, record).unwrap_or(0) != 0x6b65_726e {
+                continue;
+            }
+            let table = features + be_u16(self.data, record + 4).unwrap_or(0) as usize;
+            let lookups = be_u16(self.data, table + 2).unwrap_or(0) as usize;
+            for lookup in 0..lookups.min(64) {
+                let index = be_u16(self.data, table + 4 + lookup * 2).unwrap_or(0) as usize;
+                if index < 64 {
+                    mask |= 1u64 << index;
+                }
+            }
+        }
+        mask
+    }
+
+    /// One pair positioning subtable's value for a pair, in font units, or
+    /// `None` when the subtable does not cover it.
+    fn pair_value(&self, sub: usize, left: u16, right: u16) -> Option<i32> {
+        let format = be_u16(self.data, sub)?;
+        let coverage = sub + be_u16(self.data, sub + 2)? as usize;
+        let first = be_u16(self.data, sub + 4)?;
+        let second = be_u16(self.data, sub + 6)?;
+        match format {
+            // Format 1: a pair set per covered first glyph.
+            1 => {
+                let sets = be_u16(self.data, sub + 8)? as usize;
+                let index = self.coverage_index(coverage, left)? as usize;
+                if index >= sets {
+                    return None;
+                }
+                let set = sub + be_u16(self.data, sub + 10 + index * 2)? as usize;
+                let pairs = be_u16(self.data, set)? as usize;
+                let record = value_size(first) + value_size(second);
+                for pair in 0..pairs {
+                    let at = set + 2 + pair * (2 + record);
+                    if be_u16(self.data, at)? == right {
+                        return x_advance(self.data, at + 2, first);
+                    }
+                }
+                None
+            }
+            // Format 2: a class per glyph, and a matrix of values per class pair.
+            2 => {
+                let class1 = sub + be_u16(self.data, sub + 8)? as usize;
+                let class2 = sub + be_u16(self.data, sub + 10)? as usize;
+                let count1 = be_u16(self.data, sub + 12)? as usize;
+                let count2 = be_u16(self.data, sub + 14)? as usize;
+                self.coverage_index(coverage, left)?;
+                let first_class = self.class_of(class1, left) as usize;
+                let second_class = self.class_of(class2, right) as usize;
+                if first_class >= count1 || second_class >= count2 {
+                    return None;
+                }
+                let record = value_size(first) + value_size(second);
+                let at = sub + 16 + (first_class * count2 + second_class) * record;
+                x_advance(self.data, at, first)
+            }
+            _ => None,
+        }
+    }
+
+    /// Where a glyph sits in a coverage table: the index the pair sets are
+    /// keyed by. Format 1 lists the glyphs, format 2 gives ranges.
+    fn coverage_index(&self, base: usize, glyph: u16) -> Option<u16> {
+        match be_u16(self.data, base)? {
+            1 => {
+                let count = be_u16(self.data, base + 2)? as usize;
+                for index in 0..count {
+                    if be_u16(self.data, base + 4 + index * 2)? == glyph {
+                        return Some(index as u16);
+                    }
+                }
+                None
+            }
+            2 => {
+                let count = be_u16(self.data, base + 2)? as usize;
+                for index in 0..count {
+                    let range = base + 4 + index * 6;
+                    let start = be_u16(self.data, range)?;
+                    let end = be_u16(self.data, range + 2)?;
+                    if glyph >= start && glyph <= end {
+                        let first = be_u16(self.data, range + 4)?;
+                        return Some(first + (glyph - start));
+                    }
+                }
+                None
+            }
+            _ => None,
+        }
+    }
+
+    /// A glyph's class from a class definition table. A glyph the table does
+    /// not name is class 0, which is what the specification says.
+    fn class_of(&self, base: usize, glyph: u16) -> u16 {
+        let format = match be_u16(self.data, base) {
+            Some(format) => format,
+            None => return 0,
+        };
+        match format {
+            1 => {
+                let start = be_u16(self.data, base + 2).unwrap_or(0);
+                let count = be_u16(self.data, base + 4).unwrap_or(0) as usize;
+                if glyph < start || (glyph - start) as usize >= count {
+                    return 0;
+                }
+                be_u16(self.data, base + 6 + (glyph - start) as usize * 2).unwrap_or(0)
+            }
+            2 => {
+                let count = be_u16(self.data, base + 2).unwrap_or(0) as usize;
+                for index in 0..count {
+                    let range = base + 4 + index * 6;
+                    let start = be_u16(self.data, range).unwrap_or(0);
+                    let end = be_u16(self.data, range + 2).unwrap_or(0);
+                    if glyph >= start && glyph <= end {
+                        return be_u16(self.data, range + 4).unwrap_or(0);
+                    }
+                }
+                0
+            }
+            _ => 0,
+        }
+    }
+
+    /// The width of a line in pixels at this size, with the font's own kerning
+    /// between the glyphs it can kern.
+    pub fn measure_kerned_px(&self, text: &str, px: f32) -> i32 {
+        let mut total = 0.0f32;
+        let mut previous: Option<u16> = None;
+        for character in text.chars() {
+            let glyph = match self.glyph(character) {
+                Some(glyph) => glyph,
+                None => continue,
+            };
+            if let Some(left) = previous {
+                total += self.kerning(left, glyph) as f32 * px / self.units_per_em as f32;
+            }
+            total += self.advance(glyph).unwrap_or(0) as f32 * px / self.units_per_em as f32;
+            previous = Some(glyph);
+        }
+        (total + if total >= 0.0 { 0.5 } else { -0.5 }) as i32
     }
 
     /// The width of a line in pixels at this size: the sum of its advances.

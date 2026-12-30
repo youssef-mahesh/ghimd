@@ -93,8 +93,9 @@ fn file_font() -> Option<&'static font::Font<'static>> {
 
 /// Draws `text` from the font file: the pen in 1/64 of a pixel so a line does
 /// not lose a pixel a glyph to rounding, each glyph's outline rasterised at this
-/// size and blended as coverage. No hinting and no kerning yet - the atlas has
-/// both, which is why the file only takes the sizes where they matter least.
+/// size and blended as coverage, and the font's own GPOS pair kerning applied
+/// between glyphs. No hinting: that is what the atlas still does, and why the
+/// file only takes the sizes where hinting matters least.
 fn draw_file(
     target: &Surface,
     x: i32,
@@ -109,11 +110,17 @@ fn draw_file(
     const BASELINE: i32 = 72;
     let mut pen = (x as i64) << 6;
     let mut coverage = [0u8; BOX * BOX];
+    let mut previous: Option<u16> = None;
     for character in text.chars() {
         let glyph = match loaded.glyph(character) {
             Some(glyph) => glyph,
             None => continue,
         };
+        if let Some(left) = previous {
+            let kern = loaded.kerning(left, glyph) as f32 * px / loaded.units_per_em as f32;
+            pen += (kern * 64.0) as i64;
+        }
+        previous = Some(glyph);
         let advance = loaded.advance(glyph).unwrap_or(0) as f32 * px / loaded.units_per_em as f32;
         if character != ' ' {
             if let Some(outline) = loaded.outline(glyph) {
@@ -161,6 +168,13 @@ fn draw_file(
 
 /// How wide `text` is with this style, kerning included.
 pub fn width(text: &str, style: Style) -> i32 {
+    // SAFETY: the threshold is written once at startup.
+    let threshold = unsafe { FILE_THRESHOLD };
+    if style.size_px() >= threshold {
+        if let Some(loaded) = file_font() {
+            return loaded.measure_kerned_px(text, style.size_px() as f32);
+        }
+    }
     let face = style.face();
     let mut pen: i64 = 0;
     let mut previous: Option<char> = None;
