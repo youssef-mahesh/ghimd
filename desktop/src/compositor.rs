@@ -271,6 +271,40 @@ pub struct Compositor {
     /// the damage area: a region that touches a window grows to the window's
     /// own box, and that growth is the frame's cost.
     composed: usize,
+    /// What the last present did, counted and timed by operation rather than as
+    /// one number. A frame that takes 100 ms says nothing about which of these
+    /// to look at; the point of the split is to be able to say "this one".
+    pub stages: Stages,
+    /// The clock this compositor times itself with, given by the program: the
+    /// compositor has no clock of its own and must not pretend to have one.
+    pub tick: Option<fn() -> u64>,
+}
+
+/// One present, split by operation.
+#[derive(Clone, Copy, Default)]
+pub struct Stages {
+    /// Copying the backplate into the desktop's canvas, per region.
+    pub backplate: u64,
+    /// The glass layers' blits over the desktop.
+    pub layers: u64,
+    /// The desktop's own paint callback: text, panels, everything it draws.
+    pub content: u64,
+    /// Window surfaces onto the screen, and the desktop's canvas onto it.
+    pub blit: u64,
+    /// Window shadows.
+    pub shadow: u64,
+    /// The pointer.
+    pub cursor: u64,
+    /// The overlay callback and the overlay regions.
+    pub overlay: u64,
+    /// What the whole present cost.
+    pub total: u64,
+    /// Damage regions composed this frame, and the pixels they add up to.
+    pub regions: usize,
+    pub pixels: u64,
+    /// Surface blits and the pixels they moved.
+    pub blits: usize,
+    pub blit_pixels: u64,
 }
 
 impl Window {
@@ -305,6 +339,8 @@ impl Compositor {
             entry: 255,
             cursor: Cursor::HIDDEN,
             composed: 0,
+            stages: Stages::default(),
+            tick: None,
         }
     }
 
@@ -730,9 +766,17 @@ impl Compositor {
         overlay: &mut dyn FnMut(&Surface, Rect),
     ) {
         self.composed = 0;
+        let mut st = Stages::default();
+        self.stages = st;
         if damage.is_empty() {
             return;
         }
+        let clock = self.tick;
+        let now = || match clock {
+            Some(read) => read(),
+            None => 0,
+        };
+        let frame = now();
         let bounds = screen.bounds();
         // Bottom of the stack first, so the window on top is painted last. The
         // desktop is slot zero and takes the same road as any other window: it
@@ -743,38 +787,40 @@ impl Compositor {
             if whole.is_empty() {
                 continue;
             }
-            // A region is the size of the work and no bigger. It used to grow
-            // to the box of any window it touched, because a window's shadow
-            // falls outside its rectangle and a shadow painted outside the
-            // region would be painted away by the next region to own those
-            // pixels. The caller now damages a window's shadow with the window,
-            // so the growth is not only unnecessary, it is the whole cost of a
-            // drag: a 120x70 move grew from 275,064 damaged pixels to 324,156
-            // composed ones, every one of them recomposed from the backplate.
-            self.composed += (whole.w.max(0) * whole.h.max(0)) as usize;
-            // The desktop first: compose it, put it on the screen, and draw
-            // its overlay there. The overlay is the desktop's own pixels, so
-            // it cannot come after the windows - a window on top of the
-            // desktop would have the desktop's hover highlight painted across
-            // it, which is exactly what happened the first time this ran.
+            let pixels = (whole.w.max(0) * whole.h.max(0)) as u64;
+            self.composed += pixels as usize;
+            st.regions += 1;
+            st.pixels += pixels;
             if let Some(root) = self.windows[0].as_ref() {
                 let canvas = root.canvas.view();
+                let t = now();
                 canvas.copy_rect(whole, &self.backplate, whole);
+                st.backplate += now() - t;
+                let t = now();
                 let view = canvas.view();
                 for layer in layers {
                     layer.blit(&view, whole);
                 }
+                st.layers += now() - t;
+                let t = now();
                 content(&view, whole);
+                st.content += now() - t;
             }
             // When the desktop's canvas is the screen, the pixels are already
             // where they are scanned out and this copy would be a buffer onto
             // itself. The compose above did the work in place.
             if let Some(root) = self.windows[0].as_ref() {
                 if !screen.shares_memory_with(&root.canvas) {
+                    let t = now();
                     Self::blit(screen, root, whole);
+                    st.blit += now() - t;
+                    st.blits += 1;
+                    st.blit_pixels += pixels;
                 }
             }
+            let t = now();
             overlay(screen, whole);
+            st.overlay += now() - t;
             // Then every window above it, in stack order. Two rectangles, said
             // out loud: a window's canvas is read from its own (0, 0) and
             // written where the window sits on the screen. The desktop needs
@@ -789,16 +835,24 @@ impl Compositor {
                 // canvas: it falls outside the window, on what is under it.
                 // Then the window covers the part of it that is its own.
                 if let Some(shadow) = window.shadow.as_ref() {
+                    let t = now();
                     Self::paint_shadow(screen, window, shadow, whole);
+                    st.shadow += now() - t;
                 }
                 if area.is_empty() {
                     continue;
                 }
+                let t = now();
                 Self::blit(screen, window, area);
+                st.blit += now() - t;
+                st.blits += 1;
+                st.blit_pixels += (area.w.max(0) * area.h.max(0)) as u64;
             }
             // The cursor is above the whole stack rather than above the
             // desktop, and it is drawn on the screen, never into a canvas.
+            let t = now();
             self.draw_cursor(screen, whole);
+            st.cursor += now() - t;
         }
         // Then the regions where only the layer above moved: the same cached
         // pixels, no content paint. The pixels come from the root's canvas,
@@ -809,15 +863,24 @@ impl Compositor {
             if whole.is_empty() {
                 continue;
             }
+            let pixels = (whole.w.max(0) * whole.h.max(0)) as u64;
+            st.regions += 1;
+            st.pixels += pixels;
             // A restore from a layer is not a restore of the screen. This copy
             // comes from the root's canvas, which holds the desktop's own
             // pixels and none of what is painted above them - so everything
             // above has to be put back by hand, in the same order as the
             // content loop, or this loop silently removes it.
+            let t = now();
             screen.copy_rect(whole, &canvas, whole);
+            st.blit += now() - t;
+            st.blits += 1;
+            st.blit_pixels += pixels;
             // The desktop's overlay goes on before the windows, for the same
             // reason as above.
+            let t = now();
             overlay(screen, whole);
+            st.overlay += now() - t;
             // The windows above the desktop are put back over it: a region
             // whose only damage is the overlay still has to show the window
             // that covers it, or the desktop reappears underneath.
@@ -832,15 +895,25 @@ impl Compositor {
                 // from a layer is what erased the shadow under every cursor
                 // move.
                 if let Some(shadow) = window.shadow.as_ref() {
+                    let t = now();
                     Self::paint_shadow(screen, window, shadow, whole);
+                    st.shadow += now() - t;
                 }
                 if area.is_empty() {
                     continue;
                 }
+                let t = now();
                 Self::blit(screen, window, area);
+                st.blit += now() - t;
+                st.blits += 1;
+                st.blit_pixels += (area.w.max(0) * area.h.max(0)) as u64;
             }
+            let t = now();
             self.draw_cursor(screen, whole);
+            st.cursor += now() - t;
         }
+        st.total = now() - frame;
+        self.stages = st;
         damage.clear();
     }
 

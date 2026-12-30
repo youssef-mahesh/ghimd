@@ -678,6 +678,102 @@ impl abi::service::InputService for PageInput {
 }
 
 /// The time stamp counter, which a program may read: how long a frame took.
+/// How many frames a stage distribution keeps. A frame time from one sample is
+/// a guess; 256 frames is a distribution with a median and a p95 in it.
+const STAGE_SAMPLES: usize = 256;
+
+/// One stage's recent samples, in hundredths of a millisecond.
+///
+/// The ring keeps the last `STAGE_SAMPLES` frames rather than every frame since
+/// boot, so the number follows what the machine is doing now instead of being
+/// averaged across a boot, an idle stretch and a drag.
+#[derive(Clone, Copy)]
+struct Dist {
+    samples: [u32; STAGE_SAMPLES],
+    len: usize,
+    head: usize,
+}
+
+impl Dist {
+    const fn new() -> Self {
+        Self {
+            samples: [0; STAGE_SAMPLES],
+            len: 0,
+            head: 0,
+        }
+    }
+
+    fn push(&mut self, value: u32) {
+        self.samples[self.head] = value;
+        self.head = (self.head + 1) % STAGE_SAMPLES;
+        if self.len < STAGE_SAMPLES {
+            self.len += 1;
+        }
+    }
+
+    /// The value below which `pct` percent of the samples fall, in
+    /// milliseconds. Sorted on demand, which is why it is only asked for when a
+    /// status line is printed and never inside a frame.
+    fn percentile(&self, pct: u32) -> f32 {
+        if self.len == 0 {
+            return 0.0;
+        }
+        let mut sorted = [0u32; STAGE_SAMPLES];
+        sorted[..self.len].copy_from_slice(&self.samples[..self.len]);
+        let values = &mut sorted[..self.len];
+        for i in 1..values.len() {
+            let mut j = i;
+            while j > 0 && values[j - 1] > values[j] {
+                values.swap(j - 1, j);
+                j -= 1;
+            }
+        }
+        let index = ((values.len() as u32 - 1) * pct / 100) as usize;
+        values[index] as f32 / 100.0
+    }
+}
+
+/// The stages of the compositor's present, in the order they run, plus what the
+/// frame actually moved. A frame time says how long; these say what of.
+const STAGE_BACKPLATE: usize = 0;
+const STAGE_LAYERS: usize = 1;
+const STAGE_CONTENT: usize = 2;
+const STAGE_BLIT: usize = 3;
+const STAGE_SHADOW: usize = 4;
+const STAGE_CURSOR: usize = 5;
+const STAGE_OVERLAY: usize = 6;
+const STAGE_TOTAL: usize = 7;
+const STAGE_COUNT: usize = 8;
+
+#[derive(Clone, Copy)]
+struct StageDist {
+    stages: [Dist; STAGE_COUNT],
+    /// Pixels the compositor composed, surface blits it made, and the regions
+    /// those came from: the work the times above are the cost of.
+    pixels_sum: u64,
+    pixels_max: u64,
+    blits_sum: u64,
+    regions_sum: u64,
+    damage_sum: i64,
+    frames: u64,
+    empty: u64,
+}
+
+impl StageDist {
+    const fn new() -> Self {
+        Self {
+            stages: [Dist::new(); STAGE_COUNT],
+            pixels_sum: 0,
+            pixels_max: 0,
+            blits_sum: 0,
+            regions_sum: 0,
+            damage_sum: 0,
+            frames: 0,
+            empty: 0,
+        }
+    }
+}
+
 fn rdtsc() -> u64 {
     let low: u32;
     let high: u32;
@@ -1394,6 +1490,13 @@ pub extern "C" fn _start() -> ! {
     // is written once at the end of the frame, from one buffer to the other.
     let mut reported = false;
     let mut compositor = desktop::compositor::Compositor::new(backplate, canvas.view());
+    // The compositor has no clock of its own; it is handed this one so it can
+    // say what each of its operations cost instead of only what the frame cost.
+    compositor.tick = Some(rdtsc);
+    // Idle frames and drag frames are kept apart rather than averaged into one
+    // number: they are not the same workload, and the drag is the one a frame
+    // time is really about.
+    let mut stage_dists = [StageDist::new(); 2];
     let target = &canvas;
     crumb(5);
     let background_started = rdtsc();
@@ -1927,6 +2030,36 @@ pub extern "C" fn _start() -> ! {
                     overlay_ticks = overlay_ticks.wrapping_add(rdtsc().wrapping_sub(started));
                 },
             );
+            {
+                let stages = compositor.stages;
+                let slot = &mut stage_dists[dragging as usize];
+                let centi = |ticks: u64| -> u32 {
+                    (ticks as f64 * 100.0 / per_millisecond as f64) as u32
+                };
+                // A frame the compositor returned from with nothing to do is
+                // counted, not sampled: it is a fact about the frame rate and
+                // nothing about what composing costs.
+                slot.frames += 1;
+                slot.damage_sum += desktop.stats.damage_area;
+                if stages.pixels == 0 {
+                    slot.empty += 1;
+                } else {
+                slot.stages[STAGE_BACKPLATE].push(centi(stages.backplate));
+                slot.stages[STAGE_LAYERS].push(centi(stages.layers));
+                slot.stages[STAGE_CONTENT].push(centi(stages.content));
+                slot.stages[STAGE_BLIT].push(centi(stages.blit));
+                slot.stages[STAGE_SHADOW].push(centi(stages.shadow));
+                slot.stages[STAGE_CURSOR].push(centi(stages.cursor));
+                slot.stages[STAGE_OVERLAY].push(centi(stages.overlay));
+                slot.stages[STAGE_TOTAL].push(centi(stages.total));
+                slot.pixels_sum += stages.pixels;
+                if slot.pixels_max < stages.pixels {
+                    slot.pixels_max = stages.pixels;
+                }
+                slot.blits_sum += stages.blits as u64;
+                slot.regions_sum += stages.regions as u64;
+                }
+            }
             desktop.stats.paint_ms = (paint_ticks as f64 / per_millisecond as f64) as f32;
             desktop.stats.overlay_ms = (overlay_ticks as f64 / per_millisecond as f64) as f32;
             if dragging && desktop.stats.drag_paint_ms < desktop.stats.paint_ms {
@@ -2033,7 +2166,7 @@ pub extern "C" fn _start() -> ! {
                 (now.wrapping_sub(loop_start) as f64 / per_millisecond as f64) as f32,
             );
         }
-        if frames % 256 == 0 {
+        if frames % 128 == 0 {
             let mut line = gfx::fmt::Buf::new();
             line.push_str("program: frames ")
                 .push_u64(frames)
@@ -2118,6 +2251,57 @@ pub extern "C" fn _start() -> ! {
                 .push_fixed2(desktop.stats.update_max_ms)
                 .push_str(" ms\n");
             debug_write(stages.as_str().as_bytes());
+            // Short labels on purpose: a serial line holds about two hundred
+            // characters, and the tail of a long line is where the numbers that
+            // matter were being cut off.
+            let names = ["idle", "drag"];
+            let labels = ["b", "l", "c", "bl", "sh", "cu", "ov", "t"];
+            for slot in 0..2 {
+                let stages = &stage_dists[slot];
+                for (which, pct) in [("med", 50u32), ("p95", 95u32)] {
+                    let mut line = gfx::fmt::Buf::new();
+                    line.push_str("desktop: stage ")
+                        .push_str(names[slot])
+                        .push_str(" ")
+                        .push_str(which)
+                        .push_str(" ");
+                    for index in 0..STAGE_COUNT {
+                        if index > 0 {
+                            line.push_str("/");
+                        }
+                        line.push_str(labels[index]);
+                    }
+                    line.push_str(" ");
+                    for index in 0..STAGE_COUNT {
+                        if index > 0 {
+                            line.push_str("/");
+                        }
+                        line.push_fixed2(stages.stages[index].percentile(pct));
+                    }
+                    line.push_str(" ms\n");
+                    debug_write(line.as_str().as_bytes());
+                }
+                let frames = stages.frames.max(1);
+                let mut work = gfx::fmt::Buf::new();
+                work.push_str("desktop: stage ")
+                    .push_str(names[slot])
+                    .push_str(" work frames ")
+                    .push_u64(stages.frames.saturating_sub(stages.empty))
+                    .push_str("/")
+                    .push_u64(stages.frames)
+                    .push_str(" px ")
+                    .push_u64(stages.pixels_sum / frames)
+                    .push_str("/")
+                    .push_u64(stages.pixels_max)
+                    .push_str(" blits ")
+                    .push_u64(stages.blits_sum / frames)
+                    .push_str(" regions ")
+                    .push_u64(stages.regions_sum / frames)
+                    .push_str(" damaged ")
+                    .push_u64((stages.damage_sum / frames as i64).max(0) as u64)
+                    .push_str("\n");
+                debug_write(work.as_str().as_bytes());
+            }
             let mut drag = gfx::fmt::Buf::new();
             drag.push_str("desktop: drag worst update/windows/present/copy ")
                 .push_fixed2(desktop.stats.drag_update_ms)
