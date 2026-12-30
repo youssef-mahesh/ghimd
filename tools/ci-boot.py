@@ -86,7 +86,16 @@ def boot(args) -> tuple:
         "-accel", accel,
         "-drive", "if=pflash,format=raw,unit=0,readonly=on,file=" + os.path.join(args.ovmf, "OVMF_CODE_4M.fd"),
         "-drive", "if=pflash,format=raw,unit=1,file=" + args.vars,
-        "-drive", "file=%s,format=raw,media=disk,index=0" % args.image,
+        # A stick, or a plain disk. The two are different code paths in the
+        # kernel: a disk on AHCI and a disk on a USB controller, and only one of
+        # them is what somebody's real machine will have.
+        *(
+            ["-device", "qemu-xhci,id=xhci",
+             "-drive", "if=none,id=stick,format=raw,file=%s" % args.image,
+             "-device", "usb-storage,bus=xhci.0,drive=stick"]
+            if args.usb
+            else ["-drive", "file=%s,format=raw,media=disk,index=0" % args.image]
+        ),
         "-serial", "file:" + args.serial,
         "-display", "none",
         "-monitor", "stdio",
@@ -217,6 +226,8 @@ def main() -> int:
     parser.add_argument("--ovmf", default="/usr/share/OVMF")
     parser.add_argument("--qemu", default="qemu-system-x86_64")
     parser.add_argument("--iso", default="", help="the bootable ISO the firmware starts from")
+    parser.add_argument("--usb", action="store_true",
+                        help="attach the image as a USB stick on a qemu-xhci controller")
     parser.add_argument("--cpu", default="", help="the processor model the guest is given")
     parser.add_argument("--mouse", action="store_true", help="inject mouse movement before the dump")
     parser.add_argument("--qemu-dir", default="")

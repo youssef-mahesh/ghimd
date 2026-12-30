@@ -66,6 +66,32 @@ jobs:
             --iso lubb/build/kernel.iso \
             --check expected/boot.txt
 
+      # The same image, but the disk is a stick on a USB controller instead of a
+      # plain disk on AHCI. That is the path a real machine takes, and it is a
+      # different driver in the kernel: the volume has to be found, the bulk-only
+      # transport has to carry a command, and the filesystem has to be read
+      # through it. The desktop's own file calls are in the log, so the check is
+      # that the volume answered and that nothing reported a defect - a transfer
+      # that is never completed is silent otherwise.
+      - name: boot with the image as a stick, and read a file through it
+        run: |
+          python3 tools/ci-boot.py --usb \
+            --image lubb/build/lubb-usb.img \
+            --iso lubb/build/kernel.iso \
+            --serial build/usb-serial.log \
+            --log build/usb-serial.txt \
+            --dump build/usb-frame.ppm \
+            --timeout 180
+          grep -q "file: the disk that answered is usb" build/usb-serial.txt
+          grep -q "file: mounted for programs" build/usb-serial.txt
+          grep -q "file: read returned 0X0000000000000040" build/usb-serial.txt
+          if grep -q "usb: DEFECT" build/usb-serial.txt; then
+            echo "the stick reported a defect:"
+            grep "usb: DEFECT" build/usb-serial.txt
+            exit 1
+          fi
+          echo "the stick answered: volume mounted, file read through it"
+
       - name: keep the image the boot was proved on
         if: always()
         uses: actions/upload-artifact@v4
@@ -84,6 +110,7 @@ jobs:
           path: |
             build/ci-frame.ppm
             build/ci-serial.txt
+            build/usb-serial.txt
           if-no-files-found: warn
 
   # The same image, booted by a QEMU that is not the one the runner ships.
