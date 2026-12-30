@@ -16,7 +16,9 @@
 
 #![cfg_attr(not(test), no_std)]
 
+pub mod fs;
 pub mod heap;
+pub mod io;
 // The system heap and its global allocator exist only in the system: a host
 // test that linked them would be a host test whose own allocations went to
 // syscall 37, which is not a syscall on the host.
