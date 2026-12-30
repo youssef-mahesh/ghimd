@@ -186,20 +186,36 @@ jobs:
 
       - name: it must fault, with the fault a real machine reported
         run: |
-          set +e
-          python3 tools/ci-boot.py \
-            --image lubb/build/lubb-usb.img \
-            --iso lubb/build/kernel.iso \
-            --check expected/boot.txt
-          status=$?
-          set -e
-          if [ "$status" -eq 0 ]; then
-            echo "the kernel from before the fix booted on this QEMU, so the newer-QEMU job is not covering the fault it claims to"
+          # The fault is a processor's answer to SYSRET, so the model is the
+          # variable. Every model is tried and the job reports which ones fault:
+          # a boot that faults at the address a real machine reported is the
+          # reproduction, and a boot that comes up is the model that does not.
+          reproduced=""
+          for model in qemu64 max Skylake-Client EPYC Haswell; do
+            echo "== processor model $model"
+            set +e
+            python3 tools/ci-boot.py \
+              --image lubb/build/lubb-usb.img \
+              --iso lubb/build/kernel.iso \
+              --cpu "$model" \
+              --serial "build/serial-$model.log" \
+              --log "build/serial-$model.txt" \
+              --dump "build/frame-$model.ppm" \
+              --check expected/boot.txt
+            status=$?
+            set -e
+            if grep -q "fault: address 0XFFFFFFFF800215D1" "build/serial-$model.txt"; then
+              echo "model $model: the old kernel faults at 0XFFFFFFFF800215D1"
+              reproduced="$reproduced $model"
+            elif [ "$status" -eq 0 ]; then
+              echo "model $model: the old kernel boots here, so this model is not the one"
+            else
+              echo "model $model: failed, but not at the address a real machine reported"
+              tail -5 "build/serial-$model.txt"
+            fi
+          done
+          if [ -z "$reproduced" ]; then
+            echo "no processor model reproduced the fault, so the newer-QEMU job is not covering what it claims to"
             exit 1
           fi
-          if ! grep -q "fault: address 0XFFFFFFFF800215D1" build/ci-serial.txt; then
-            echo "the boot failed, but not at the address a real machine reported:"
-            tail -20 build/ci-serial.txt
-            exit 1
-          fi
-          echo "reproduced: the old kernel faults at 0XFFFFFFFF800215D1 on this QEMU, and the new one does not"
+          echo "reproduced on:$reproduced"

@@ -91,6 +91,11 @@ def boot(args) -> tuple:
         "-display", "none",
         "-monitor", "stdio",
     ]
+    if args.cpu:
+        # The processor the guest is told it has. A fault that depends on what
+        # the CPU does rather than on what the firmware hands over only shows up
+        # when the model changes, so the model is a knob a job can turn.
+        command[1:1] = ["-cpu", args.cpu]
     if args.iso:
         # The firmware is pointed at the bootable ISO, and the USB image is
         # attached as the disk it is. Two reasons, both learned the hard way:
@@ -193,6 +198,7 @@ def main() -> int:
     parser.add_argument("--ovmf", default="/usr/share/OVMF")
     parser.add_argument("--qemu", default="qemu-system-x86_64")
     parser.add_argument("--iso", default="", help="the bootable ISO the firmware starts from")
+    parser.add_argument("--cpu", default="", help="the processor model the guest is given")
     parser.add_argument("--qemu-dir", default="")
     parser.add_argument("--qemu-lib", default="")
     parser.add_argument("--accel", default="auto")
