@@ -49,6 +49,12 @@ jobs:
         run: |
           mkdir -p lubb/build
           cp build/program.elf lubb/build/program.elf
+          # The font the desktop asks for by name. It is the system's asset, and
+          # the kernel's image script takes whatever font the build leaves at
+          # this path - so the system puts it there. Without it the image boots
+          # and the desktop draws itself in the built-in font, which is a
+          # different screen and a different checksum.
+          cp assets/fonts/IBMPlexSans-Regular.ttf lubb/build/PLEX.TTF
           cd lubb
           ./build.sh
           ./tools/make-usb-image.sh
