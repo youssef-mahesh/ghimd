@@ -109,6 +109,11 @@ jobs:
           # against the image, and the two out-of-range reads that must be
           # refused rather than answered.
           python3 tools/check-sectors.py --log $log --image lubb/build/lubb-usb.img
+          # The two out-of-range reads must have reached the device and been
+          # refused by it, not quietly dropped by the driver: that is the
+          # difference between error behaviour and no behaviour.
+          refusals=$(grep -c "usb: the device refused a command" $log)
+          test "$refusals" -ge 2 || { echo "the out-of-range reads were not refused by the device: $refusals refusals"; exit 1; }
           cases=$(grep -c "^fixture: " $log)
           test "$cases" -ge 40 || { echo "only $cases fixture reads ran, expected at least 40"; exit 1; }
           rounds=$(grep -c "after the file calls" $log)
