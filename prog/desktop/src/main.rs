@@ -257,7 +257,7 @@ struct PageStorage {
 
 /// One label, built once at startup, held for as long as the program runs: the
 /// panel takes a `&'static str` and there is no allocator here to build one.
-const STORAGE_LABEL_LEN: usize = 96;
+const STORAGE_LABEL_LEN: usize = 192;
 static mut STORAGE_LABEL: [u8; STORAGE_LABEL_LEN] = [0; STORAGE_LABEL_LEN];
 
 impl PageStorage {
@@ -283,6 +283,30 @@ impl PageStorage {
             .push_str(".")
             .push_u64(tenths(kernel) % 10)
             .push_str(" MiB");
+        // The file the kernel read off that volume, straight out of the machine
+        // page: eight bytes a slot, FILE_LENGTH of them. Nothing here knows what
+        // a filesystem is, which is the point of the handoff.
+        let length = page.read(abi::machine::FILE_LENGTH) as usize;
+        if length > 0 {
+            let mut file = [0u8; abi::machine::FILE_SLOTS * 8];
+            for slot in 0..abi::machine::FILE_SLOTS {
+                let value = page.read(abi::machine::FILE_CONTENT + slot);
+                for byte in 0..8 {
+                    file[slot * 8 + byte] = ((value >> (byte * 8)) & 0xff) as u8;
+                }
+            }
+            text.push_str(", file \"");
+            for byte in file[..length.min(file.len())].iter() {
+                let byte = *byte;
+                if byte == b'\n' {
+                    break;
+                }
+                if byte >= 0x20 && byte < 0x7f {
+                    text.push_str(unsafe { core::str::from_utf8_unchecked(&[byte]) });
+                }
+            }
+            text.push_str("\"");
+        }
         let words = text.as_str().as_bytes();
         // SAFETY: one write, at startup, before the desktop exists to read it,
         // and the slice handed out lives as long as the program does.
