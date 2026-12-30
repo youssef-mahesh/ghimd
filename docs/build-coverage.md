@@ -66,29 +66,52 @@ it takes a deliberate edit to stop being covered.
 | --- | --- |
 | `design` | the visual guide and `tools/design-lint.py --strict` |
 | `workspace (bare)` | every member of both workspaces for `x86_64-unknown-none`, minus the two host-only tools |
-| `workspace (host)` | every member of both workspaces for `x86_64-unknown-linux-gnu`, minus the two bare-only members, then `cargo test --workspace` in both |
+| `workspace (host)` | every member of both workspaces for `x86_64-unknown-linux-gnu`, minus the two bare-only members, then `cargo test --workspace` in both, then the gallery render checked against `gallery/reference.sha256` |
 | `boot` | `build.sh` for both halves, the ISO and the USB image, the notices inside them, the frame against `expected/boot.txt`, and the file path through a USB stick |
 | `newer-qemu` | the same image on a different emulator |
-| `reproduce-the-old-fault` | the historical `SYSRET` fault, when the runner has `/dev/kvm` |
+| `the-runner` | probes whether the runner has `/dev/kvm`, and writes the answer to the job summary |
+| `reproduce-the-old-fault` | the historical `SYSRET` fault; **skipped** (grey, not green) when `the-runner` says the runner cannot do it |
 
 The two workspace legs run in parallel and share a compiler cache keyed on the
 lockfiles (`actions/cache`, not a third-party action, because the licence policy
 prefers not to add one for something the runner already provides).
 
+## The gallery render, and its reference
+
+`tools/check-gallery.sh` renders the gallery and compares the 13 PNGs with the
+hashes in `gallery/reference.sha256`. The render is **deterministic** - three runs
+on one machine produced byte-identical files - so the check is a hash comparison
+rather than "the process exited 0". That is the difference between noticing that
+a colour moved and noticing that nothing was painted at all.
+
+A deliberate change to the look changes the hashes. That is the point: updating
+the reference is `./tools/check-gallery.sh --write` followed by a commit, so the
+change is a diff somebody reviews, the same way `expected/boot.txt` works for the
+frame the kernel draws. The script also fails when the render writes a different
+number of images from the one the reference names, so a new or vanished sheet is
+not a silent pass.
+
 ## What this still does not prove
 
-- **`gallery` is compiled and its update call is tested, but it is not rendered
-  in CI.** A panic that only happens during a render would still reach a person
-  first. Adding a render step is a four-second job that writes 13 PNGs; it is
-  worth doing when someone is next in this file.
-- **`reproduce-the-old-fault` can be green without reproducing anything.** On a
-  runner without `/dev/kvm` it says so and exits 0. That is honest in the log and
-  dishonest in the tick; a job that cannot run its check should be skipped, not
-  passed.
+- **The render is checked on one machine.** Determinism across two machines has
+  not been measured; if the atlas ever picks up a difference from a different
+  host, this check will say so loudly on a runner, which is the right place to
+  find out.
 - **Nothing here builds for a third target.** `x86_64-unknown-none` and
   `x86_64-unknown-linux-gnu` are the only two the project has ever built for, and
   the day one of them stops being the host's native target, the cache key and the
   `--target` flags are the first things to look at.
+- **The reproduction job probably never ran its check.** It runs inside an
+  `ubuntu:25.10` container, and a container does not see the host's `/dev/kvm`
+  unless the job asks for it (`container.options: --device=/dev/kvm`, which
+  fails the job outright on a runner that has no KVM). So the old version's "no
+  `/dev/kvm`, exit 0" was almost certainly the only branch it ever took, and the
+  probe is the thing that finally says so. Making it actually run is a decision,
+  not an edit: either the device flag on a runner with nested virtualisation, or
+  the job moved out of the container at the cost of the newer QEMU that the
+  container was chosen for.
+- **A skipped job is easy to read past.** The summary line says which happened,
+  but the tick in the list is grey either way.
 
 ## The regression this was written for
 
