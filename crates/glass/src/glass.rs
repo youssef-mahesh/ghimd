@@ -644,7 +644,7 @@ fn stamp() -> u64 {
     0
 }
 
-pub struct Glass {
+pub struct Glass { this_is_a_deliberate_syntax_error_for_a_ci_proof
     format: PixelFormat,
     /// The downsampled, blurred copy of what is behind the panel.
     blur: Surface,
