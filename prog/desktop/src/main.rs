@@ -14,7 +14,32 @@
 
 use core::arch::asm;
 
+use abi::arena::Arena;
+
 use abi::service::{ClockService, DisplayService, Entry, InputService, NetworkService, StorageService};
+
+/// A window call: number in rax, the two arguments in rdi and rsi, the answer
+/// back in rax. The numbers are the kernel's, and they are the same ones the
+/// kernel's own test programs use: 41 attaches a window's surface to this
+/// space, 44 says how many windows exist.
+fn window_call(number: u64, first: u64, second: u64) -> i64 {
+    let answer: u64;
+    unsafe {
+        asm!(
+            "syscall",
+            inout("rax") number => answer,
+            inout("rdi") first => _,
+            inout("rsi") second => _,
+            out("rcx") _,
+            out("r11") _,
+            out("rdx") _,
+            out("r8") _,
+            out("r9") _,
+            out("r10") _,
+        );
+    }
+    answer as i64
+}
 
 /// DEBUG_WRITE, number 60: pointer in rdi, length in rsi.
 fn debug_write(text: &[u8]) {
@@ -1126,6 +1151,136 @@ pub extern "C" fn _start() -> ! {
         debug_write(line.as_str().as_bytes());
     }
     debug_write(b"program: the windows are built\n");
+    // A window from another program. The kernel holds the surface; it is mapped
+    // here read-only, so this desktop can read the other program's frame and
+    // cannot change it - the pixels cross, the ability to write them does not.
+    // Around those pixels: the same rim, corner, hairline, shadow, light and
+    // label as the two windows above, because a window that looks different
+    // because it came from another process is a window that has not been
+    // integrated.
+    let foreign_started = rdtsc();
+    let mut foreign_rect = abi::surface::Rect::new(0, 0, 0, 0);
+    let mut foreign = false;
+    if window_call(44, 0, 0) > 0 {
+        let at = window_call(41, 0, 0);
+        if at > 0 {
+            const CLIENT_W: usize = 320;
+            const CLIENT_H: usize = 200;
+            const PAD: usize = 16;
+            const HEADER: usize = 232;
+            const MARGIN: usize = 22;
+            const W: usize = CLIENT_W + 2 * PAD;
+            const H: usize = HEADER + CLIENT_H + PAD;
+            let rect = abi::surface::Rect::new(760, 120, W as i32, H as i32);
+            // SAFETY: the kernel mapped this surface read-only into this space;
+            // reading it is what the mapping allows, and writing it would fault.
+            let client = unsafe {
+                abi::Surface::from_buffer(at as usize as *mut u32, CLIENT_W, CLIENT_H, format)
+            };
+            let canvas_words = arena.words(W * H);
+            let backdrop_words = arena.words((W / scene::WINDOW_DOWN) * (H / scene::WINDOW_DOWN));
+            let band_words = arena.words((W + 2 * MARGIN) * (H + 2 * MARGIN));
+            let (shadow_width, shadow_height) = glass::glass::shadow_size(W as i32, H as i32);
+            let shadow_bytes = arena.bytes(shadow_width * shadow_height, 1);
+            let alpha_bytes = arena.bytes(shadow_width * shadow_height * 16, 1);
+            if let (Some(canvas_words), Some(backdrop_words), Some(band_words), Some(shadow_bytes), Some(alpha_bytes)) = (canvas_words, backdrop_words, band_words, shadow_bytes, alpha_bytes) {
+                let surface = unsafe {
+                    abi::Surface::from_buffer(canvas_words.as_mut_ptr(), W, H, format)
+                };
+                let backdrop = unsafe {
+                    abi::Surface::from_buffer(
+                        backdrop_words.as_mut_ptr(),
+                        W / scene::WINDOW_DOWN,
+                        H / scene::WINDOW_DOWN,
+                        format,
+                    )
+                };
+                // The slot this window will occupy: the two above are 1 and 2,
+                // and add_window below returns 3, which is the number the
+                // backdrop and the bevel band have to be built against.
+                let slot = 3;
+                compositor.window_backdrop(slot, &screen, rect, &backdrop);
+                let raw = unsafe {
+                    abi::Surface::from_buffer(
+                        band_words.as_mut_ptr(),
+                        W + 2 * MARGIN,
+                        H + 2 * MARGIN,
+                        format,
+                    )
+                };
+                raw.copy_rect(
+                    abi::surface::Rect::new(0, 0, (W + 2 * MARGIN) as i32, (H + 2 * MARGIN) as i32),
+                    &screen,
+                    abi::surface::Rect::new(
+                        rect.x - MARGIN as i32,
+                        rect.y - MARGIN as i32,
+                        (W + 2 * MARGIN) as i32,
+                        (H + 2 * MARGIN) as i32,
+                    ),
+                );
+                compositor.stamp_below(slot, &raw, (rect.x - MARGIN as i32, rect.y - MARGIN as i32));
+                let band = raw.with_origin(-(MARGIN as i32), -(MARGIN as i32));
+                let label = desktop::WindowLabel {
+                    title: "Nafidha",
+                    subtitle: "a window from another program",
+                    rows: [
+                        ("size", "320 x 200"),
+                        ("frame", "shared, read only"),
+                        ("drawn by", "not this desktop"),
+                        ("glass", "this desktop's"),
+                    ],
+                };
+                desktop::paint_window(
+                    &surface,
+                    abi::surface::Rect::new(0, 0, W as i32, H as i32),
+                    scene::WINDOW_RADIUS,
+                    &backdrop,
+                    (0, 0),
+                    1.0,
+                    0.0,
+                    desktop.window_lift(0),
+                    desktop.scene_light(),
+                    Some((&band, desktop.panel_tint(1))),
+                    &label,
+                );
+                // The other program's frame, inside this desktop's frame.
+                surface.copy_rect(
+                    abi::surface::Rect::new(PAD as i32, HEADER as i32, CLIENT_W as i32, CLIENT_H as i32),
+                    &client,
+                    abi::surface::Rect::new(0, 0, CLIENT_W as i32, CLIENT_H as i32),
+                );
+                let mut shadow = glass::glass::Shadow::new(shadow_bytes, shadow_width, shadow_height, rect)
+                    .with_alpha(alpha_bytes);
+                shadow.build(&gfx::shape::Shape::RoundedRect {
+                    rect,
+                    radius: scene::WINDOW_RADIUS,
+                });
+                if compositor
+                    .add_window(rect, surface, (rect.x, rect.y), scene::WINDOW_RADIUS, shadow)
+                    .is_some()
+                {
+                    foreign = true;
+                    foreign_rect = rect;
+                } else {
+                    debug_write(b"program: DEFECT, no room for the program's window\n");
+                }
+            }
+        }
+    }
+    let foreign_ms = rdtsc().wrapping_sub(foreign_started);
+    {
+        let mut line = gfx::fmt::Buf::new();
+        line.push_str("program: the program's window ")
+            .push_str(if foreign { "is in the stack at " } else { "is NOT in the stack, " })
+            .push_u64(foreign_rect.x as u64)
+            .push_str(", ")
+            .push_u64(foreign_rect.y as u64)
+            .push_str(", ")
+            .push_u64(foreign_ms)
+            .push_str(" ms\n");
+        debug_write(line.as_str().as_bytes());
+    }
+
     // One frame, composed where it is scanned out: the desktop, its panels,
     // their shadows, and the two windows on top of them. This is the call the
     // kernel makes every frame; the program makes it once.
@@ -1134,6 +1289,9 @@ pub extern "C" fn _start() -> ! {
         let mut damage = desktop::compositor::Damage::new();
         for index in 0..2 {
             damage.add(desktop.window_rect(index).inset(-24));
+        }
+        if foreign {
+            damage.add(foreign_rect.inset(-24));
         }
         // Only the windows: the desktop itself is already on the screen, put
         // there by the blit above. A whole-screen compose here reads the
