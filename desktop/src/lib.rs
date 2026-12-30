@@ -2660,7 +2660,11 @@ impl Desktop {
         let mut at = 0;
         for position in 0..WINDOW_COUNT {
             let candidate = self.order[position];
-            if candidate != index && self.windows[candidate].alive {
+            // A slot can already hold NO_WINDOW from an earlier close, and that
+            // is not an index into the windows: reading it as one is an index out
+            // of bounds, which is the panic the integration test found the first
+            // time a second window was closed.
+            if candidate < WINDOW_COUNT && candidate != index && self.windows[candidate].alive {
                 next[at] = candidate;
                 at += 1;
             }
