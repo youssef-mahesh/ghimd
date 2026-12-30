@@ -100,9 +100,13 @@ jobs:
           image_seek=$(python3 tools/fat32-hash.py --image lubb/build/lubb-usb.img --name 'LIMINE~1.CON' --offset 46 --length 11)
           test "$read_hash" = "$image_hash" || { echo "the bytes read are not the file's bytes: $read_hash against $image_hash"; exit 1; }
           test "$seek_hash" = "$image_seek" || { echo "the bytes after the seek are not the file's: $seek_hash against $image_seek"; exit 1; }
+          # Every fixture read, against the file it came from: the count at that
+          # offset and a hash of the bytes. Boundary crossings, partial reads,
+          # EOF and the empty file are all in this list.
+          python3 tools/check-fixtures.py --log $log --fixtures lubb/build/fixtures
           rounds=$(grep -c "after the file calls" $log)
           test "$rounds" = "20" || { echo "the file sequence ran $rounds times, expected 20"; exit 1; }
-          echo "the stick answered: volume mounted, file read, $rounds rounds, and the bytes are the image's"
+          echo "the stick answered: volume mounted, every fixture read matches its file byte for byte, $rounds rounds"
 
       - name: keep the image the boot was proved on
         if: always()
