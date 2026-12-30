@@ -124,6 +124,16 @@ jobs:
             --dump build/usb-frame.ppm \
             --timeout 180
           log=build/usb-serial.txt
+          # The log can hold NUL bytes - the serial line carries whatever the
+          # firmware and the kernel wrote, and a reader that treats it as binary
+          # silently prints nothing for `grep -o`. That is what made this step
+          # fail with an empty hash against a correct one: the boot was fine and
+          # the assertion could not read the log. Strip them once, here, so every
+          # grep below reads the same text.
+          if grep -qU $'\x00' $log; then
+            tr -d '\000' < $log > $log.text
+            log=$log.text
+          fi
           grep -q "file: the disk that answered is usb" $log
           grep -q "usb: device discovered on port " $log
           grep -q "usb: mass storage initialised: interface class 8 subclass 6 protocol 0x50" $log
