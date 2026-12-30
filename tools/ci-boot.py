@@ -196,6 +196,12 @@ def measure(text: str, dump: str) -> dict:
                         found["windows"] = int(parts[index - 1].strip(",;"))
                     except ValueError:
                         pass
+                if part == "screen" and index + 2 < len(parts) and parts[index + 2].strip(",;") == "px":
+                    found["on_screen_px"] = int(parts[index + 1])
+        if "canvas and screen differ at " in line:
+            parts = line.split("canvas and screen differ at ")
+            if len(parts) > 1:
+                found["canvas_screen_differ"] = int(parts[1].split()[0])
     if os.path.exists(dump):
         found["frame_fnv1a"] = fnv1a(ppm_pixels(dump))
     return found
@@ -232,7 +238,8 @@ def main() -> int:
     if "frame_fnv1a" in measured:
         print("frame %s: fnv1a %s (recorded, not asserted - the desktop animates)" % (args.dump, measured["frame_fnv1a"]))
     if args.write:
-        missing = [key for key in ("windows", "screen_checksum") if key not in measured]
+        keys = ("windows", "on_screen_px", "canvas_screen_differ")
+        missing = [key for key in keys if key not in measured]
         if missing:
             # Writing a file with holes in it would make every later check pass
             # by having nothing to compare, which is worse than no check at all.
@@ -240,11 +247,13 @@ def main() -> int:
             return 1
         with open(args.write, "w") as f:
             f.write("# What a boot must produce. A change here is a change someone reviews.\n")
-            f.write("# screen_checksum is the kernel's own hash of the frame it drew, from the serial log.\n")
-            f.write("# The dumped frame is hashed and printed on every run, but it is not asserted: the\n")
-            f.write("# desktop animates, so the pixels at a given wall-clock moment are not a stable\n")
-            f.write("# number, while the kernel's checksum of the frame it drew is.\n")
-            for key in ("windows", "screen_checksum"):
+            f.write("# on_screen_px is counted by the program from the display's memory after the\n")
+            f.write("# frame was copied there; canvas_screen_differ is how many pixels the frame in\n")
+            f.write("# the canvas and the frame on the display disagree about, and it must be zero.\n")
+            f.write("# The kernel's checksum and the dumped frame's hash are printed every run and\n")
+            f.write("# not asserted: both include the clock and the frame-rate readout, which are\n")
+            f.write("# built from ticks spent getting to the first frame and change from boot to boot.\n")
+            for key in keys:
                 if key in measured:
                     f.write("%s %s\n" % (key, measured[key]))
         print("wrote %s" % args.write)

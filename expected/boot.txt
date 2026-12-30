@@ -1,7 +1,14 @@
 # What a boot must produce. A change here is a change someone reviews.
-# screen_checksum is the kernel's own hash of the frame it drew, from the serial log.
-# The dumped frame is hashed and printed on every run, but it is not asserted: the
-# desktop animates, so the pixels at a given wall-clock moment are not a stable
-# number, while the kernel's checksum of the frame it drew is.
+# on_screen_px is counted by the program from the display's own memory after the
+# frame was copied there: a frame that never arrived, or a window that drew
+# nothing, changes it.
+# canvas_screen_differ is how many pixels the frame in the canvas and the frame on
+# the display disagree about. It must be zero, because one copy is what puts the
+# frame up.
+# The kernel's checksum and the dumped frame's hash are printed on every run and
+# not asserted here: both include the desktop's clock and its frame-rate readout,
+# which are built from ticks spent getting to the first frame, so the same build
+# gives a different number from one boot to the next.
 windows 2
-screen_checksum 1065749405
+on_screen_px 1022530
+canvas_screen_differ 0

@@ -914,6 +914,103 @@ fn print_histogram(
     line.write();
 }
 
+/// Where the loader maps the screen: the memory the display scans out.
+const SCREEN: usize = 0x0000_0000_5400_0000;
+/// The canvas the frame is composed into, in this program's own arena.
+const SURFACE: usize = 0x0000_0000_5800_0000;
+
+/// Prints the numbers the boot check asserts, read from the screen itself.
+///
+/// Called once, after the first frame has been copied onto the display: the
+/// frame is composed into the canvas and copied to the screen in one pass, so a
+/// number read before that copy would describe a frame that is not there yet.
+fn report_frame(
+    screen_width: usize,
+    screen_height: usize,
+    screen_stride: usize,
+    dest: abi::surface::Rect,
+    window_count: usize,
+    rim: f32,
+    top: usize,
+    arena_used: usize,
+) {
+    let _ = (screen_width, screen_height);
+    let mut on_screen = 0u64;
+    let mut screen_sum = 0u64;
+    // The screen is read the same way the machine page is: a volatile load a
+    // word, not a slice. A `&[u32]` over it would promise that nothing writes
+    // it, and the program has just finished writing it through the surface -
+    // the compositor's canvas is this same memory. That is the shape that cost
+    // an afternoon in `desktop.update`; there is no reason to keep a second
+    // copy of it here.
+    // The screen is read here, after the frame has been copied onto it. The
+    // frame is composed into the canvas and reaches the display in one copy at
+    // the end of the frame, so reading the display's memory before that copy
+    // reads the frame before it arrived.
+    let stride_words = screen_stride / 4;
+    for y in dest.y as usize..(dest.y + dest.h) as usize {
+        for x in dest.x as usize..(dest.x + dest.w) as usize {
+            // SAFETY: the loader mapped the screen for this program with its
+            // real pitch, and a volatile load is how memory another writer has
+            // touched is read.
+            let word =
+                unsafe { core::ptr::read_volatile((SCREEN as *const u32).add(y * stride_words + x)) };
+            screen_sum = screen_sum.wrapping_add(
+                (word as u64) ^ (((y as i32 - dest.y) * 1280 + (x as i32 - dest.x)) as u64 & 0xffff),
+            );
+            if word != 0 {
+                on_screen += 1;
+            }
+        }
+    }
+    // What the copy put on the screen, against what the canvas holds: they must
+    // be the same pixels, and where they are not says which part of the frame
+    // the copy missed.
+    let mut differing = 0u64;
+    let mut first = (usize::MAX, usize::MAX);
+    for y in dest.y as usize..(dest.y + dest.h) as usize {
+        for x in dest.x as usize..(dest.x + dest.w) as usize {
+            // SAFETY: as above, two mapped buffers read a word at a time.
+            let canvas_word =
+                unsafe { core::ptr::read_volatile((SURFACE as *const u32).add(y * 1280 + x)) };
+            let screen_word =
+                unsafe { core::ptr::read_volatile((SCREEN as *const u32).add(y * stride_words + x)) };
+            if canvas_word != screen_word {
+                differing += 1;
+                if first.0 == usize::MAX {
+                    first = (x, y);
+                }
+            }
+        }
+    }
+    {
+        let mut line = gfx::fmt::Buf::new();
+        line.push_str("program: canvas and screen differ at ")
+            .push_u64(differing)
+            .push_str(" pixels, first ")
+            .push_u64(first.0 as u64)
+            .push_str(",")
+            .push_u64(first.1 as u64)
+            .push_str("\n");
+        debug_write(line.as_str().as_bytes());
+    }
+    let mut line = gfx::fmt::Buf::new();
+    line.push_str("desktop: ")
+        .push_u64(window_count as u64)
+        .push_str(" windows, rim ")
+        .push_u64(rim as u64)
+        .push_str(", top ")
+        .push_u64(top as u64)
+        .push_str(", on screen ")
+        .push_u64(on_screen)
+        .push_str(" px, screen checksum ")
+        .push_u64(screen_sum & 0xffff_ffff)
+        .push_str(", arena used ")
+        .push_u64(arena_used as u64)
+        .push_str("\n");
+    debug_write(line.as_str().as_bytes());
+}
+
 #[no_mangle]
 pub extern "C" fn _start() -> ! {
     // The tick this program began at: the first frame's distance from power-on
@@ -964,7 +1061,6 @@ pub extern "C" fn _start() -> ! {
     }
     // The surface: written at its first byte, its last byte, and its middle,
     // to show the region is there and that the size is what it says.
-    const SURFACE: usize = 0x0000_0000_5800_0000;
     const SURFACE_BYTES: usize = 1280 * 800 * 4;
     let mut surface_sum = 0u64;
     for at in [0usize, SURFACE_BYTES / 2, SURFACE_BYTES - 4] {
@@ -1082,7 +1178,6 @@ pub extern "C" fn _start() -> ! {
     // The screen itself, mapped as device memory by the loader: the same
     // buffer the display scans out. What is painted here is on the display
     // until something paints over it.
-    const SCREEN: usize = 0x0000_0000_5400_0000;
     // The screen is created at the size it really is when the composition is
     // being scaled into it, so that a write to the last row of the scaled box
     // is a write inside the surface. At 1:1 it stays the design size, which is
@@ -1291,11 +1386,15 @@ pub extern "C" fn _start() -> ! {
             .push_str(" ticks to open, read and parse\n");
         debug_write(line.as_str().as_bytes());
     }
-    let mut compositor = desktop::compositor::Compositor::new(
-        backplate,
-        if one_to_one { screen.view() } else { canvas.view() },
-    );
-    let target = if one_to_one { &screen } else { &canvas };
+    // The composition target is always the canvas, never the screen. Composing
+    // into the framebuffer means every pixel is written into the memory the
+    // display is reading at that moment, so a frame is on screen half drawn:
+    // the tearing is the display catching the composition in the act. The
+    // canvas is a buffer of its own, the frame is finished there, and the screen
+    // is written once at the end of the frame, from one buffer to the other.
+    let mut reported = false;
+    let mut compositor = desktop::compositor::Compositor::new(backplate, canvas.view());
+    let target = &canvas;
     crumb(5);
     let background_started = rdtsc();
     compositor.build_background(target, &desktop.scene());
@@ -1359,16 +1458,6 @@ pub extern "C" fn _start() -> ! {
     let blit_ms = rdtsc().wrapping_sub(blit_started);
     crumb(42);
     debug_write(b"desktop: the screen was painted\n");
-    let blit_started = rdtsc();
-    {
-        let bounds = target.bounds();
-        for layer in desktop.layers() {
-            layer.blit(target, bounds);
-        }
-    }
-    let blit_ms = rdtsc().wrapping_sub(blit_started);
-    crumb(42);
-    debug_write(b"desktop: the screen was painted\n");
     // The windows, bottom of the stack first, each built from the frame the
     // desktop has just been blitted into: a window is not in its own backdrop,
     // which is the whole of what a window's glass needs. The slots and the
@@ -1385,7 +1474,7 @@ pub extern "C" fn _start() -> ! {
                 index,
                 &mut windows[index],
                 &desktop,
-                &screen,
+                target,
                 format,
                 &mut compositor,
                 0,
@@ -1590,46 +1679,6 @@ pub extern "C" fn _start() -> ! {
             .push_str("\n");
         debug_write(line.as_str().as_bytes());
     }
-    let mut on_screen = 0u64;
-    let mut screen_sum = 0u64;
-    // The screen is read the same way the machine page is: a volatile load a
-    // word, not a slice. A `&[u32]` over it would promise that nothing writes
-    // it, and the program has just finished writing it through the surface -
-    // the compositor's canvas is this same memory. That is the shape that cost
-    // an afternoon in `desktop.update`; there is no reason to keep a second
-    // copy of it here.
-    let stride_words = screen_stride / 4;
-    for y in dest.y as usize..(dest.y + dest.h) as usize {
-        for x in dest.x as usize..(dest.x + dest.w) as usize {
-            // SAFETY: the loader mapped the screen for this program with its
-            // real pitch, and a volatile load is how memory another writer has
-            // touched is read. Row by row, because a row of a real screen is
-            // usually wider than the 1280 this desktop draws.
-            let word =
-                unsafe { core::ptr::read_volatile((SCREEN as *const u32).add(y * stride_words + x)) };
-            screen_sum = screen_sum.wrapping_add(
-                (word as u64) ^ (((y as i32 - dest.y) * 1280 + (x as i32 - dest.x)) as u64 & 0xffff),
-            );
-            if word != 0 {
-                on_screen += 1;
-            }
-        }
-    }
-    let mut line = gfx::fmt::Buf::new();
-    line.push_str("desktop: ")
-        .push_u64(window_count as u64)
-        .push_str(" windows, rim ")
-        .push_u64(rim as u64)
-        .push_str(", top ")
-        .push_u64(order[0] as u64)
-        .push_str(", on screen ")
-        .push_u64(on_screen)
-        .push_str(" px, screen checksum ")
-        .push_u64(screen_sum & 0xffff_ffff)
-        .push_str(", arena used ")
-        .push_u64(arena.used() as u64)
-        .push_str("\n");
-    debug_write(line.as_str().as_bytes());
     // The frame loop is the program's. Every turn it asks the machine what has
     // changed - the clock, the counters and the pointer, all read out of the
     // page the kernel keeps current - lets the desktop decide what that
@@ -1746,7 +1795,7 @@ pub extern "C" fn _start() -> ! {
             match foreign.as_ref() {
                 None => {
                     if let Some(built) =
-                        build_foreign(&arena, &mut compositor, &desktop, &screen, format)
+                        build_foreign(&arena, &mut compositor, &desktop, &canvas, format)
                     {
                         damage.add(built.1.inset(-24));
                         foreign = Some(built);
@@ -1825,12 +1874,10 @@ pub extern "C" fn _start() -> ! {
         // one rescales only what moved.
         let mut regions = [abi::surface::Rect::new(0, 0, 0, 0); 32];
         let mut region_count = 0usize;
-        if !one_to_one {
-            for region in damage.regions(canvas.bounds()) {
-                if region_count < regions.len() {
-                    regions[region_count] = region;
-                    region_count += 1;
-                }
+        for region in damage.regions(canvas.bounds()) {
+            if region_count < regions.len() {
+                regions[region_count] = region;
+                region_count += 1;
             }
         }
         {
@@ -1847,10 +1894,45 @@ pub extern "C" fn _start() -> ! {
                 },
             );
         }
-        // The scaled copy, on every frame that changed anything: the desktop
-        // composes into its own canvas, and this is what puts it on a screen
-        // that is not 1280x800.
-        if !one_to_one {
+        // What reaches the screen, once, after the frame is finished in the
+        // canvas: one rectangle at 1:1, and the scaled regions when the screen
+        // is another size. This is the only moment the display's own memory is
+        // written, which is what stops it showing a frame half composed.
+        if one_to_one {
+            let mut union = abi::surface::Rect::new(0, 0, 0, 0);
+            for region in regions.iter().take(region_count) {
+                union = union.union(*region);
+            }
+            // The first frame is the whole screen, not the damage: the
+            // background was composed into the canvas before the loop started,
+            // and the damage of the first frame covers only the windows and the
+            // cursor. Copying only the damage leaves the rest of the display
+            // holding whatever was there before this program ran.
+            let union = if reported {
+                union.intersect(screen.bounds())
+            } else {
+                screen.bounds()
+            };
+            if !union.is_empty() {
+                screen.copy_rect(union, &canvas, union);
+            }
+            // The first frame, once it is on the screen: the numbers the boot
+            // check asserts are read from the display's own memory, so they are
+            // read after the frame has been copied there and not before.
+            if !reported {
+                reported = true;
+                report_frame(
+                    screen_width,
+                    screen_height,
+                    screen_stride,
+                    dest,
+                    window_count,
+                    rim,
+                    order[0],
+                    arena.used(),
+                );
+            }
+        } else {
             for region in regions.iter().take(region_count) {
                 scale_rect(&canvas, &screen, dest, *region);
             }
@@ -1861,6 +1943,28 @@ pub extern "C" fn _start() -> ! {
         // between a glyph cut at build time and one rasterised from the font is
         // visible rather than argued about.
         crumb(53);
+        // A rate, every hundred and twenty-eight frames, from the tick this
+        // program started at. The histogram at eighteen hundred frames is four
+        // minutes away at the rate this used to run, which is longer than any
+        // boot check - so a number that only appears at the end is a number
+        // nobody measures.
+        if frames % 128 == 0 {
+            let elapsed = rdtsc().wrapping_sub(program_start);
+            let ms = elapsed / machine.read(abi::machine::TICKS_PER_MILLISECOND).max(1);
+            let mut line = gfx::fmt::Buf::new();
+            line.push_str("program: frame ")
+                .push_u64(frames)
+                .push_str(" at ")
+                .push_u64(ms)
+                .push_str(" ms, ")
+                .push_fixed2(if ms > 0 {
+                    (frames as f32 * 1000.0) / ms as f32
+                } else {
+                    0.0
+                })
+                .push_str(" fps\n");
+            debug_write(line.as_str().as_bytes());
+        }
         // The histogram, once, when there are enough frames behind it to be a
         // rate rather than an anecdote.
         if frames == 1800 {
