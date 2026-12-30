@@ -30,7 +30,6 @@ jobs:
         uses: actions/checkout@v4
         with:
           repository: youssef-mahesh/lubb
-          token: ${{ secrets.KERNEL_TOKEN }}
           path: lubb
 
       - name: the tools a boot needs
