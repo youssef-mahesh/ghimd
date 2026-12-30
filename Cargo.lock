@@ -91,6 +91,10 @@ name = "lubb-elf"
 version = "0.1.0"
 
 [[package]]
+name = "lubb-font"
+version = "0.1.0"
+
+[[package]]
 name = "lubb-gallery"
 version = "0.1.0"
 dependencies = [
@@ -140,6 +144,7 @@ version = "0.1.0"
 dependencies = [
  "lubb-abi",
  "lubb-desktop",
+ "lubb-font",
  "lubb-gfx",
  "lubb-glass",
  "lubb-kit",

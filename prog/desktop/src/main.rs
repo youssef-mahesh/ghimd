@@ -41,6 +41,153 @@ fn window_call(number: u64, first: u64, second: u64) -> i64 {
     answer as i64
 }
 
+/// FILE_OPEN 30, FILE_READ 31, FILE_CLOSE 32, FILE_SEEK 34: the kernel's file
+/// interface, called the way a program calls anything.
+fn file_call(number: u64, first: u64, second: u64, third: u64) -> i64 {
+    let answer: u64;
+    unsafe {
+        asm!(
+            "syscall",
+            inout("rax") number => answer,
+            inout("rdi") first => _,
+            inout("rsi") second => _,
+            inout("rdx") third => _,
+            out("rcx") _,
+            out("r11") _,
+            out("r8") _,
+            out("r9") _,
+            out("r10") _,
+        );
+    }
+    answer as i64
+}
+
+/// A font from the filesystem: opened by name, sized by seeking to its end,
+/// read into the program's own arena, and parsed. Nothing about this font is in
+/// the image - the file on the disk is the whole of it.
+fn load_font(arena: &Bump) -> Option<font::Font<'static>> {
+    let name = b"PLEX.TTF";
+    let descriptor = file_call(30, name.as_ptr() as u64, name.len() as u64, 0);
+    if descriptor < 0 {
+        debug_write(b"font: PLEX.TTF is not on the volume\n");
+        return None;
+    }
+    let size = file_call(34, descriptor as u64, 0, 2);
+    if size <= 0 || size > 4 * 1024 * 1024 {
+        debug_write(b"font: the file has no size this can read\n");
+        file_call(32, descriptor as u64, 0, 0);
+        return None;
+    }
+    if file_call(34, descriptor as u64, 0, 0) < 0 {
+        file_call(32, descriptor as u64, 0, 0);
+        return None;
+    }
+    let buffer = arena.bytes(size as usize, 4)?;
+    let mut done = 0usize;
+    while done < size as usize {
+        let got = file_call(
+            31,
+            descriptor as u64,
+            buffer[done..].as_mut_ptr() as u64,
+            (size as usize - done) as u64,
+        );
+        if got <= 0 {
+            break;
+        }
+        done += got as usize;
+    }
+    file_call(32, descriptor as u64, 0, 0);
+    let mut line = gfx::fmt::Buf::new();
+    line.push_str("font: read ")
+        .push_u64(done as u64)
+        .push_str(" bytes of PLEX.TTF from the volume\n");
+    debug_write(line.as_str().as_bytes());
+    let data: &'static [u8] = unsafe { core::slice::from_raw_parts(buffer.as_ptr(), done) };
+    font::Font::parse(data)
+}
+
+/// What the font says about itself and about two characters, printed so the
+/// host can be asked the same questions about the same file.
+fn describe_font(loaded: &font::Font) {
+    let mut line = gfx::fmt::Buf::new();
+    line.push_str("font: units per em ")
+        .push_u64(loaded.units_per_em as u64)
+        .push_str(", ascender ")
+        .push_u64(loaded.ascender as u64)
+        .push_str(", descender -")
+        .push_u64((-loaded.descender) as u64)
+        .push_str(", line gap ")
+        .push_u64(loaded.line_gap as u64)
+        .push_str(", glyphs ")
+        .push_u64(loaded.num_glyphs as u64)
+        .push_str("\n");
+    debug_write(line.as_str().as_bytes());
+    let mut line = gfx::fmt::Buf::new();
+    line.push_str("font: \"Lubb 08\" at 16 px is ")
+        .push_u64(loaded.measure_px("Lubb 08", 16.0) as u64)
+        .push_str(" px, at 64 px ")
+        .push_u64(loaded.measure_px("Lubb 08", 64.0) as u64)
+        .push_str(" px\n");
+    debug_write(line.as_str().as_bytes());
+    let glyph = match loaded.glyph('A') {
+        Some(glyph) => glyph,
+        None => {
+            debug_write(b"font: DEFECT, A has no glyph\n");
+            return;
+        }
+    };
+    let advance = loaded.advance(glyph).unwrap_or(0);
+    let outline = match loaded.outline(glyph) {
+        Some(outline) => outline,
+        None => {
+            debug_write(b"font: DEFECT, A has no outline\n");
+            return;
+        }
+    };
+    let mut line = gfx::fmt::Buf::new();
+    line.push_str("font: A glyph ")
+        .push_u64(glyph as u64)
+        .push_str(", advance ")
+        .push_u64(advance as u64)
+        .push_str(", contours ")
+        .push_u64(outline.contours as u64)
+        .push_str(", points ")
+        .push_u64(outline.count as u64)
+        .push_str(", box ")
+        .push_u64(outline.bbox.0 as u64)
+        .push_str(" ")
+        .push_u64(outline.bbox.1 as u64)
+        .push_str(" ")
+        .push_u64(outline.bbox.2 as u64)
+        .push_str(" ")
+        .push_u64(outline.bbox.3 as u64)
+        .push_str("\n");
+    debug_write(line.as_str().as_bytes());
+    // The glyph drawn: 64 px, a pen at x 8, a baseline at y 80, in a box big
+    // enough for any capital. The host is asked for the same glyph at the same
+    // size through its own font library, and the two boxes are compared.
+    let mut coverage = [0u8; 96 * 96];
+    let scale = 64.0 / loaded.units_per_em as f32;
+    match font::rasterise(&outline, scale, 8.0, 80.0, 96, 96, &mut coverage) {
+        Some(ink) => {
+            let mut line = gfx::fmt::Buf::new();
+            line.push_str("font: A at 64 px, ink box ")
+                .push_u64(ink.left as u64)
+                .push_str(" ")
+                .push_u64(ink.top as u64)
+                .push_str(" ")
+                .push_u64(ink.right as u64)
+                .push_str(" ")
+                .push_u64(ink.bottom as u64)
+                .push_str(", area ")
+                .push_fixed2(ink.area)
+                .push_str("\n");
+            debug_write(line.as_str().as_bytes());
+        }
+        None => debug_write(b"font: DEFECT, A drew nothing\n"),
+    }
+}
+
 /// DEBUG_WRITE, number 60: pointer in rdi, length in rsi.
 fn debug_write(text: &[u8]) {
     unsafe {
@@ -1040,6 +1187,22 @@ pub extern "C" fn _start() -> ! {
     // When the composition is scaled, the desktop composes into its own
     // 1280x800 canvas and the scaled copy is what reaches the screen. At 1:1
     // it composes into the screen itself, which is what it has always done.
+    // The type on this screen comes out of a file now: opened by name on the
+    // volume, read into the arena, parsed here. What it says is printed so the
+    // host can be asked the same questions about the same bytes.
+    let font_started = rdtsc();
+    match load_font(&arena) {
+        Some(loaded) => describe_font(&loaded),
+        None => debug_write(b"font: DEFECT, no font was loaded\n"),
+    }
+    let font_ms = rdtsc().wrapping_sub(font_started);
+    {
+        let mut line = gfx::fmt::Buf::new();
+        line.push_str("font: the file took ")
+            .push_u64(font_ms)
+            .push_str(" ticks to open, read and parse\n");
+        debug_write(line.as_str().as_bytes());
+    }
     let mut compositor = desktop::compositor::Compositor::new(
         backplate,
         if one_to_one { screen.view() } else { canvas.view() },
