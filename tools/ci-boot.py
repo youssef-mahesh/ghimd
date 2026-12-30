@@ -132,6 +132,19 @@ def boot(args) -> tuple:
             with open(args.serial, "rb") as f:
                 log = f.read()
             if b"desktop: " in log and b"windows" in log:
+                # The mouse, when the check asks for it: movement injected
+                # through the monitor, which is the same path a hand on a
+                # PS/2 mouse takes. A pointer that never moves is a driver that
+                # never delivered a packet, and the kernel says which by
+                # printing the packets it decodes.
+                if args.mouse:
+                    for _ in range(6):
+                        try:
+                            process.stdin.write(b"mouse_move 30 15\n")
+                            process.stdin.flush()
+                        except (BrokenPipeError, ValueError):
+                            break
+                        time.sleep(0.25)
                 # One more second, so the frame the desktop reported is the frame
                 # that is on the screen when the dump is taken.
                 time.sleep(1.0)
@@ -199,6 +212,7 @@ def main() -> int:
     parser.add_argument("--qemu", default="qemu-system-x86_64")
     parser.add_argument("--iso", default="", help="the bootable ISO the firmware starts from")
     parser.add_argument("--cpu", default="", help="the processor model the guest is given")
+    parser.add_argument("--mouse", action="store_true", help="inject mouse movement before the dump")
     parser.add_argument("--qemu-dir", default="")
     parser.add_argument("--qemu-lib", default="")
     parser.add_argument("--accel", default="auto")

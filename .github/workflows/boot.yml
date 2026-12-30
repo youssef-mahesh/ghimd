@@ -59,12 +59,23 @@ jobs:
           ./build.sh
           ./tools/make-usb-image.sh
 
-      - name: boot it and check the frame
+      - name: boot it, move the mouse, and check the frame
         run: |
           python3 tools/ci-boot.py \
             --image lubb/build/lubb-usb.img \
             --iso lubb/build/kernel.iso \
+            --mouse \
             --check expected/boot.txt
+          # The pointer has to have moved, and the proof is the kernel's own
+          # line about the packets it decoded - not a screenshot somebody
+          # squints at. A mouse that is present but silent is the failure this
+          # catches.
+          if ! grep -q "ps2: mouse packet" build/ci-serial.txt; then
+            echo "the mouse never delivered a packet:"
+            grep -i "mouse\|ps2" build/ci-serial.txt | tail -10
+            exit 1
+          fi
+          grep "ps2: mouse packet" build/ci-serial.txt | tail -1
 
       # The image the boot was proved on, kept as an artefact of the run that
       # proved it. A release built from a laptop is a different file from the one
