@@ -8,6 +8,7 @@ use super::clock::{ClockService, WallClock};
 use super::display::{DisplayInfo, DisplayService};
 use super::input::{Events, InputService, KeyEvent, Modifiers, Pointer};
 use super::power::PowerService;
+use super::network::NetworkService;
 use super::storage::{Entry, EntryKind, StorageService};
 
 const ENTRIES: [Entry; 4] = [
@@ -103,6 +104,12 @@ impl ClockService for Mock {
 
     fn source(&self) -> &'static str {
         "mock clock"
+    }
+}
+
+impl NetworkService for Mock {
+    fn label(&self) -> &'static str {
+        "no network"
     }
 }
 

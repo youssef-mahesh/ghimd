@@ -14,6 +14,7 @@ pub mod display;
 pub mod input;
 pub mod mock;
 pub mod power;
+pub mod network;
 pub mod storage;
 
 pub use clock::{ClockService, WallClock};
@@ -21,4 +22,5 @@ pub use display::{DisplayInfo, DisplayService};
 pub use input::{Events, InputService, Key, KeyEvent, Modifiers, Pointer};
 pub use mock::Mock;
 pub use power::PowerService;
+pub use network::NetworkService;
 pub use storage::{Entry, EntryKind, StorageService};
