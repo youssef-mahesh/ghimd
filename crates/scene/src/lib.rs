@@ -248,7 +248,12 @@ pub fn panel<A: Arena>(arena: &A, rect: Rect) -> Result<GlassBuffers, &'static s
 pub fn buffers<A: Arena>(arena: &A) -> Result<Buffers, &'static str> {
     let short = "buffers: the heap ran out";
     let backplate = arena.words(SCREEN_WIDTH * SCREEN_HEIGHT).ok_or(short)?;
-    let canvas = make_canvas(arena, SCREEN_WIDTH, SCREEN_HEIGHT)?;
+    // No full-screen compose canvas is carved here. The program builds its own
+    // canvas surface over a fixed address and the compositor targets either
+    // that or the screen, so this buffer was 3.91 MiB of the heap allocated at
+    // every boot and read by nobody. One pixel keeps the field's shape without
+    // the cost; the measurement that found it is in docs/desktop-port.md.
+    let canvas = make_canvas(arena, 1, 1)?;
     let mut windows = [
         WindowBuffers {
             canvas: make_canvas(arena, 1, 1)?,
