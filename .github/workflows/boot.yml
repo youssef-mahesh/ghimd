@@ -1,0 +1,71 @@
+name: boot
+
+# Every push builds the system, builds the kernel, makes the image and boots it
+# headless. The job fails when the frame the desktop draws is not the frame this
+# repository says it draws, which is the one number that says the whole thing
+# still works - a kernel change, a program change or a crate change that breaks
+# the boot shows up here rather than on somebody's machine.
+
+on:
+  push:
+    branches: [master]
+  pull_request:
+  workflow_dispatch:
+
+concurrency:
+  group: boot-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  boot:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 30
+    steps:
+      - name: the system
+        uses: actions/checkout@v4
+
+      # The kernel lives in its own repository, and both are private. The token
+      # is a secret on this repository, used for this checkout and nothing else.
+      - name: the kernel
+        uses: actions/checkout@v4
+        with:
+          repository: youssef-mahesh/lubb
+          token: ${{ secrets.KERNEL_TOKEN }}
+          path: lubb
+
+      - name: the tools a boot needs
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y --no-install-recommends \
+            qemu-system-x86 ovmf mtools dosfstools fdisk xorriso
+
+      - name: rust
+        run: |
+          rustup show
+          rustup target add x86_64-unknown-none
+
+      - name: build the system
+        run: ./build.sh
+
+      - name: build the kernel and the image
+        run: |
+          cp build/program.elf lubb/build/program.elf
+          cd lubb
+          ./build.sh
+          ./tools/make-usb-image.sh
+
+      - name: boot it and check the frame
+        run: |
+          python3 tools/ci-boot.py \
+            --image lubb/build/lubb-usb.img \
+            --check expected/boot.txt
+
+      - name: keep the frame and the log
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: boot-frame
+          path: |
+            build/ci-frame.ppm
+            build/ci-serial.txt
+          if-no-files-found: warn
