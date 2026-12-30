@@ -309,6 +309,10 @@ pub struct Stages {
     /// the pixels they actually wrote.
     pub shadow_scanned: u64,
     pub shadow_painted: u64,
+    /// How many times a window's shadow was painted. One window painted twice
+    /// a frame costs twice as much as one window painted once, and the pixel
+    /// count alone cannot tell the two apart.
+    pub shadow_calls: usize,
 }
 
 impl Window {
@@ -844,6 +848,7 @@ impl Compositor {
                 if let Some(shadow) = window.shadow.as_ref() {
                     let t = now();
                     let work = Self::paint_shadow(screen, window, shadow, whole);
+                    st.shadow_calls += 1;
                     st.shadow_scanned += work.0;
                     st.shadow_painted += work.1;
                     st.shadow += now() - t;
@@ -906,6 +911,7 @@ impl Compositor {
                 if let Some(shadow) = window.shadow.as_ref() {
                     let t = now();
                     let work = Self::paint_shadow(screen, window, shadow, whole);
+                    st.shadow_calls += 1;
                     st.shadow_scanned += work.0;
                     st.shadow_painted += work.1;
                     st.shadow += now() - t;
