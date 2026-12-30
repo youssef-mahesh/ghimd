@@ -91,6 +91,17 @@ def boot(args) -> tuple:
         "-display", "none",
         "-monitor", "stdio",
     ]
+    if args.iso:
+        # The firmware is pointed at the bootable ISO, and the USB image is
+        # attached as the disk it is. Two reasons, both learned the hard way:
+        # a newer firmware looks for a boot entry on a plain disk, finds none and
+        # sits there silently for three minutes, while a bootable ISO it always
+        # finds; and the kernel's own volume lookup wants a disk, so the image has
+        # to be one. Booting the stick directly as a USB device gets the firmware
+        # to run but leaves the kernel without a volume - no font, and a desktop
+        # that quietly falls back to the built-in one.
+        command[-0:-0] = []
+        command[1:1] = ["-cdrom", args.iso]
     if args.qemu_dir:
         command[1:1] = ["-L", args.qemu_dir]
     print("booting: %s (accel %s)" % (args.image, accel))
@@ -137,9 +148,14 @@ def boot(args) -> tuple:
             process.wait()
     with open(args.serial, "rb") as f:
         log = f.read()
-    if process.returncode not in (0, None) and not log:
-        error = process.stderr.read().decode("utf-8", "replace") if process.stderr else ""
-        print("qemu exited %s: %s" % (process.returncode, error.strip()[:500]))
+    elapsed = time.time() - start
+    # Always say how it ended. A silent 180 seconds with nothing printed is the
+    # least useful failure there is, and it is the one this script used to give.
+    error = process.stderr.read().decode("utf-8", "replace") if process.stderr else ""
+    print("qemu exit %s after %.1fs, %d bytes on the serial line"
+          % (process.returncode, elapsed, len(log)))
+    if error.strip():
+        print("qemu said: %s" % error.strip()[:800])
     text = log.decode("utf-8", "replace")
     with open(args.log, "w") as f:
         f.write(text)
@@ -176,6 +192,7 @@ def main() -> int:
     parser.add_argument("--vars", default="build/OVMF_VARS.fd")
     parser.add_argument("--ovmf", default="/usr/share/OVMF")
     parser.add_argument("--qemu", default="qemu-system-x86_64")
+    parser.add_argument("--iso", default="", help="the bootable ISO the firmware starts from")
     parser.add_argument("--qemu-dir", default="")
     parser.add_argument("--qemu-lib", default="")
     parser.add_argument("--accel", default="auto")

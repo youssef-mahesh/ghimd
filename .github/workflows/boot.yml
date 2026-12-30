@@ -57,6 +57,7 @@ jobs:
         run: |
           python3 tools/ci-boot.py \
             --image lubb/build/lubb-usb.img \
+            --iso lubb/build/kernel.iso \
             --check expected/boot.txt
 
       - name: keep the frame and the log
