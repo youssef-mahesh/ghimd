@@ -59,6 +59,14 @@ jobs:
           ./build.sh
           ./tools/make-usb-image.sh
 
+      # A published artifact is what a licence obliges, not the repository that
+      # produced it. The ISO and the stick image redistribute Limine's binaries
+      # and the Plex faces, so their notices have to be inside them; this fails
+      # the build if either artifact has lost one. It runs before the boot,
+      # because a missing notice is cheaper to report than a missing frame.
+      - name: the artifacts carry their notices
+        run: ./lubb/tools/check-notices.sh lubb/build/kernel.iso lubb/build/lubb-usb.img
+
       - name: boot it and check the frame
         run: |
           python3 tools/ci-boot.py \

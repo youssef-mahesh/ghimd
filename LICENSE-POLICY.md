@@ -106,6 +106,14 @@ or to accept the licence change. It is never to copy quietly.
 | adapted code (a port with real changes) | the same line, plus "changed from the original: what changed" | whoever adapts it |
 | a crate's `NOTICE` file (Apache-2.0 dependencies) | `DEPENDENCIES.md` records that it exists and what it says; the build is build-time only, so nothing ships | whoever adds the dependency |
 
+**An obligation on a binary artifact is discharged inside the artifact, not in the
+repository that produced it.** A licence that asks for a notice to accompany a
+distribution is asking about the ISO, the stick image and the program the kernel
+embeds, not about the tree they were built from. Keeping the notice in `assets/`
+or in a vendored directory does not discharge it; copying it into the artifact
+does. lubb's build does that for the ISO and the USB image, and
+`tools/check-notices.sh` fails the build when either loses one.
+
 The test is not "is there a licence file somewhere". The test is: **someone who
 receives the binary can find, without asking, every notice that the licences in
 it require.** For this repository that is easy today, because nothing from
