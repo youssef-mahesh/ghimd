@@ -1314,135 +1314,16 @@ pub extern "C" fn _start() -> ! {
         debug_write(line.as_str().as_bytes());
     }
     debug_write(b"program: the windows are built\n");
-    // A window from another program. The kernel holds the surface; it is mapped
-    // here read-only, so this desktop can read the other program's frame and
-    // cannot change it - the pixels cross, the ability to write them does not.
-    // Around those pixels: the same rim, corner, hairline, shadow, light and
-    // label as the two windows above, because a window that looks different
-    // because it came from another process is a window that has not been
-    // integrated.
-    let foreign_started = rdtsc();
-    let mut foreign_rect = abi::surface::Rect::new(0, 0, 0, 0);
-    let mut foreign = false;
-    if window_call(44, 0, 0) > 0 {
-        let at = window_call(41, 0, 0);
-        if at > 0 {
-            const CLIENT_W: usize = 320;
-            const CLIENT_H: usize = 200;
-            const PAD: usize = 16;
-            const HEADER: usize = 232;
-            const MARGIN: usize = 22;
-            const W: usize = CLIENT_W + 2 * PAD;
-            const H: usize = HEADER + CLIENT_H + PAD;
-            let rect = abi::surface::Rect::new(760, 120, W as i32, H as i32);
-            // SAFETY: the kernel mapped this surface read-only into this space;
-            // reading it is what the mapping allows, and writing it would fault.
-            let client = unsafe {
-                abi::Surface::from_buffer(at as usize as *mut u32, CLIENT_W, CLIENT_H, format)
-            };
-            let canvas_words = arena.words(W * H);
-            let backdrop_words = arena.words((W / scene::WINDOW_DOWN) * (H / scene::WINDOW_DOWN));
-            let band_words = arena.words((W + 2 * MARGIN) * (H + 2 * MARGIN));
-            let (shadow_width, shadow_height) = glass::glass::shadow_size(W as i32, H as i32);
-            let shadow_bytes = arena.bytes(shadow_width * shadow_height, 1);
-            let alpha_bytes = arena.bytes(shadow_width * shadow_height * 16, 1);
-            if let (Some(canvas_words), Some(backdrop_words), Some(band_words), Some(shadow_bytes), Some(alpha_bytes)) = (canvas_words, backdrop_words, band_words, shadow_bytes, alpha_bytes) {
-                let surface = unsafe {
-                    abi::Surface::from_buffer(canvas_words.as_mut_ptr(), W, H, format)
-                };
-                let backdrop = unsafe {
-                    abi::Surface::from_buffer(
-                        backdrop_words.as_mut_ptr(),
-                        W / scene::WINDOW_DOWN,
-                        H / scene::WINDOW_DOWN,
-                        format,
-                    )
-                };
-                // The slot this window will occupy: the two above are 1 and 2,
-                // and add_window below returns 3, which is the number the
-                // backdrop and the bevel band have to be built against.
-                let slot = 3;
-                compositor.window_backdrop(slot, &screen, rect, &backdrop);
-                let raw = unsafe {
-                    abi::Surface::from_buffer(
-                        band_words.as_mut_ptr(),
-                        W + 2 * MARGIN,
-                        H + 2 * MARGIN,
-                        format,
-                    )
-                };
-                raw.copy_rect(
-                    abi::surface::Rect::new(0, 0, (W + 2 * MARGIN) as i32, (H + 2 * MARGIN) as i32),
-                    &screen,
-                    abi::surface::Rect::new(
-                        rect.x - MARGIN as i32,
-                        rect.y - MARGIN as i32,
-                        (W + 2 * MARGIN) as i32,
-                        (H + 2 * MARGIN) as i32,
-                    ),
-                );
-                compositor.stamp_below(slot, &raw, (rect.x - MARGIN as i32, rect.y - MARGIN as i32));
-                let band = raw.with_origin(-(MARGIN as i32), -(MARGIN as i32));
-                let label = desktop::WindowLabel {
-                    title: "Nafidha",
-                    subtitle: "a window from another program",
-                    rows: [
-                        ("size", "320 x 200"),
-                        ("frame", "shared, read only"),
-                        ("drawn by", "not this desktop"),
-                        ("glass", "this desktop's"),
-                    ],
-                };
-                desktop::paint_window(
-                    &surface,
-                    abi::surface::Rect::new(0, 0, W as i32, H as i32),
-                    scene::WINDOW_RADIUS,
-                    &backdrop,
-                    (0, 0),
-                    1.0,
-                    0.0,
-                    desktop.window_lift(0),
-                    desktop.scene_light(),
-                    Some((&band, desktop.panel_tint(1))),
-                    &label,
-                );
-                // The other program's frame, inside this desktop's frame.
-                surface.copy_rect(
-                    abi::surface::Rect::new(PAD as i32, HEADER as i32, CLIENT_W as i32, CLIENT_H as i32),
-                    &client,
-                    abi::surface::Rect::new(0, 0, CLIENT_W as i32, CLIENT_H as i32),
-                );
-                let mut shadow = glass::glass::Shadow::new(shadow_bytes, shadow_width, shadow_height, rect)
-                    .with_alpha(alpha_bytes);
-                shadow.build(&gfx::shape::Shape::RoundedRect {
-                    rect,
-                    radius: scene::WINDOW_RADIUS,
-                });
-                if compositor
-                    .add_window(rect, surface, (rect.x, rect.y), scene::WINDOW_RADIUS, shadow)
-                    .is_some()
-                {
-                    foreign = true;
-                    foreign_rect = rect;
-                } else {
-                    debug_write(b"program: DEFECT, no room for the program's window\n");
-                }
-            }
-        }
-    }
-    let foreign_ms = rdtsc().wrapping_sub(foreign_started);
-    {
-        let mut line = gfx::fmt::Buf::new();
-        line.push_str("program: the program's window ")
-            .push_str(if foreign { "is in the stack at " } else { "is NOT in the stack, " })
-            .push_u64(foreign_rect.x as u64)
-            .push_str(", ")
-            .push_u64(foreign_rect.y as u64)
-            .push_str(", ")
-            .push_u64(foreign_ms)
-            .push_str(" ms\n");
-        debug_write(line.as_str().as_bytes());
-    }
+    // A window from another program, if one exists: built on the first frame
+    // it does, and refreshed whenever that program presents a new frame. The
+    // kernel holds the surface; it is mapped here read-only, so this desktop can
+    // read the other program's frame and cannot change it.
+    let mut foreign: Option<(abi::Surface, abi::surface::Rect, usize)> = None;
+    let mut foreign_frames: u32 = 0;
+    let mut foreign_facts = match arena.words(3) {
+        Some(words) => words.as_mut_ptr() as usize,
+        None => 0,
+    };
 
     // One frame, composed where it is scanned out: the desktop, its panels,
     // their shadows, and the two windows on top of them. This is the call the
@@ -1453,8 +1334,8 @@ pub extern "C" fn _start() -> ! {
         for index in 0..2 {
             damage.add(desktop.window_rect(index).inset(-24));
         }
-        if foreign {
-            damage.add(foreign_rect.inset(-24));
+        if let Some((_, rect, _)) = foreign {
+            damage.add(rect.inset(-24));
         }
         // Only the windows: the desktop itself is already on the screen, put
         // there by the blit above. A whole-screen compose here reads the
@@ -1756,6 +1637,52 @@ pub extern "C" fn _start() -> ! {
             &mut damage,
             format,
         );
+
+        // The other program's window: built the first frame one exists, and
+        // refreshed when it says a new frame is ready. A client that ran before
+        // this frame and one that runs beside it look the same here, which is
+        // the point of the surface being shared rather than copied.
+        if window_call(44, 0, 0) > 0 {
+            match foreign.as_ref() {
+                None => {
+                    if let Some(built) =
+                        build_foreign(&arena, &mut compositor, &desktop, &screen, format)
+                    {
+                        damage.add(built.1.inset(-24));
+                        foreign = Some(built);
+                    }
+                }
+                Some((surface, rect, at)) => {
+                    let (rect, at) = (*rect, *at);
+                    if foreign_facts != 0 && window_call(43, 0, foreign_facts as u64) == 0 {
+                        // SAFETY: the kernel wrote three words into this
+                        // buffer: width, height and how many frames the program
+                        // has presented.
+                        let count =
+                            unsafe { core::ptr::read_volatile((foreign_facts + 8) as *const u32) };
+                        if count != foreign_frames {
+                            // SAFETY: the surface is mapped read-only into this
+                            // space; reading it is what the mapping allows.
+                            let client = unsafe {
+                                abi::Surface::from_buffer(at as *mut u32, CLIENT_W, CLIENT_H, format)
+                            };
+                            surface.copy_rect(
+                                abi::surface::Rect::new(
+                                    PAD as i32,
+                                    HEADER as i32,
+                                    CLIENT_W as i32,
+                                    CLIENT_H as i32,
+                                ),
+                                &client,
+                                abi::surface::Rect::new(0, 0, CLIENT_W as i32, CLIENT_H as i32),
+                            );
+                            foreign_frames = count;
+                            damage.add(rect);
+                        }
+                    }
+                }
+            }
+        }
         crumb(51);
         let pointer = input.pointer();
         // The buttons, when they change: a pointer that moves but never
@@ -1903,6 +1830,137 @@ pub extern "C" fn _start() -> ! {
             }
         }
     }
+}
+
+
+/// A window from another program: the kernel's surface, mapped read-only, put in
+/// the same glass as the desktop's own. The pixels are the other program's; the
+/// rim, corner, hairline, shadow, light and label are this desktop's, because a
+/// window that looks different because it came from another process is a window
+/// that has not been integrated.
+const CLIENT_W: usize = 320;
+const CLIENT_H: usize = 200;
+const PAD: usize = 16;
+const HEADER: usize = 232;
+const FRAME_MARGIN: usize = 22;
+
+fn build_foreign(
+    arena: &Bump,
+    compositor: &mut desktop::compositor::Compositor,
+    desktop: &desktop::Desktop,
+    screen: &abi::Surface,
+    format: abi::surface::PixelFormat,
+) -> Option<(abi::Surface, abi::surface::Rect, usize)> {
+    let at = window_call(41, 0, 0);
+    if at <= 0 {
+        return None;
+    }
+    const W: usize = CLIENT_W + 2 * PAD;
+    const H: usize = HEADER + CLIENT_H + PAD;
+    let rect = abi::surface::Rect::new(760, 120, W as i32, H as i32);
+    let canvas_words = arena.words(W * H)?;
+    let backdrop_words = arena.words((W / scene::WINDOW_DOWN) * (H / scene::WINDOW_DOWN))?;
+    let band_words = arena.words((W + 2 * FRAME_MARGIN) * (H + 2 * FRAME_MARGIN))?;
+    let (shadow_width, shadow_height) = glass::glass::shadow_size(W as i32, H as i32);
+    let shadow_bytes = arena.bytes(shadow_width * shadow_height, 1)?;
+    let alpha_bytes = arena.bytes(shadow_width * shadow_height * 16, 1)?;
+    let surface = unsafe { abi::Surface::from_buffer(canvas_words.as_mut_ptr(), W, H, format) };
+    let backdrop = unsafe {
+        abi::Surface::from_buffer(
+            backdrop_words.as_mut_ptr(),
+            W / scene::WINDOW_DOWN,
+            H / scene::WINDOW_DOWN,
+            format,
+        )
+    };
+    // The slot this window will occupy: the desktop's two are 1 and 2, and the
+    // backdrop and the bevel band have to be built against the number
+    // add_window will hand back.
+    let slot = 3;
+    compositor.window_backdrop(slot, screen, rect, &backdrop);
+    let raw = unsafe {
+        abi::Surface::from_buffer(
+            band_words.as_mut_ptr(),
+            W + 2 * FRAME_MARGIN,
+            H + 2 * FRAME_MARGIN,
+            format,
+        )
+    };
+    raw.copy_rect(
+        abi::surface::Rect::new(
+            0,
+            0,
+            (W + 2 * FRAME_MARGIN) as i32,
+            (H + 2 * FRAME_MARGIN) as i32,
+        ),
+        screen,
+        abi::surface::Rect::new(
+            rect.x - FRAME_MARGIN as i32,
+            rect.y - FRAME_MARGIN as i32,
+            (W + 2 * FRAME_MARGIN) as i32,
+            (H + 2 * FRAME_MARGIN) as i32,
+        ),
+    );
+    compositor.stamp_below(
+        slot,
+        &raw,
+        (rect.x - FRAME_MARGIN as i32, rect.y - FRAME_MARGIN as i32),
+    );
+    let band = raw.with_origin(-(FRAME_MARGIN as i32), -(FRAME_MARGIN as i32));
+    let label = desktop::WindowLabel {
+        title: "Nafidha",
+        subtitle: "a window from another program",
+        rows: [
+            ("size", "320 x 200"),
+            ("frame", "shared, read only"),
+            ("drawn by", "not this desktop"),
+            ("glass", "this desktop's"),
+        ],
+    };
+    desktop::paint_window(
+        &surface,
+        abi::surface::Rect::new(0, 0, W as i32, H as i32),
+        scene::WINDOW_RADIUS,
+        &backdrop,
+        (0, 0),
+        1.0,
+        0.0,
+        desktop.window_lift(0),
+        desktop.scene_light(),
+        Some((&band, desktop.panel_tint(1))),
+        &label,
+    );
+    // The other program's frame, inside this desktop's frame.
+    let client = unsafe { abi::Surface::from_buffer(at as usize as *mut u32, CLIENT_W, CLIENT_H, format) };
+    surface.copy_rect(
+        abi::surface::Rect::new(PAD as i32, HEADER as i32, CLIENT_W as i32, CLIENT_H as i32),
+        &client,
+        abi::surface::Rect::new(0, 0, CLIENT_W as i32, CLIENT_H as i32),
+    );
+    let mut shadow = glass::glass::Shadow::new(shadow_bytes, shadow_width, shadow_height, rect)
+        .with_alpha(alpha_bytes);
+    shadow.build(&gfx::shape::Shape::RoundedRect {
+        rect,
+        radius: scene::WINDOW_RADIUS,
+    });
+    if compositor
+        .add_window(rect, surface, (rect.x, rect.y), scene::WINDOW_RADIUS, shadow)
+        .is_none()
+    {
+        debug_write(b"program: DEFECT, no room for the program's window\n");
+        return None;
+    }
+    let mut line = gfx::fmt::Buf::new();
+    line.push_str("program: the program's window is in the stack at ")
+        .push_u64(rect.x as u64)
+        .push_str(", ")
+        .push_u64(rect.y as u64)
+        .push_str("\n");
+    debug_write(line.as_str().as_bytes());
+    // The compositor owns the canvas now; the caller gets a view of the same
+    // words so it can copy a new frame into it without asking the compositor.
+    let view = unsafe { abi::Surface::from_buffer(canvas_words.as_mut_ptr(), W, H, format) };
+    Some((view, rect, at as usize))
 }
 
 #[panic_handler]
