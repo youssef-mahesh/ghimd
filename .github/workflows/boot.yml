@@ -66,6 +66,20 @@ jobs:
             --iso lubb/build/kernel.iso \
             --check expected/boot.txt
 
+      # The image the boot was proved on, kept as an artefact of the run that
+      # proved it. A release built from a laptop is a different file from the one
+      # this workflow booted, and a downloadable image should be the one that
+      # passed, not one that resembles it.
+      - name: keep the image the boot was proved on
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: boot-image
+          path: |
+            lubb/build/lubb-usb.img
+            lubb/build/kernel.iso
+          if-no-files-found: warn
+
       - name: keep the frame and the log
         if: always()
         uses: actions/upload-artifact@v4
