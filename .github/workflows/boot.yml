@@ -182,6 +182,32 @@ jobs:
             build/usb-serial.txt
           if-no-files-found: warn
 
+  # The workspace, whole, for each target its members are meant for.
+  #
+  # This job exists because a member was broken and everything stayed green.
+  # `ghimd-gallery` did not compile: `Desktop::update` gained the network
+  # service and the gallery's call site still passed the old argument list, so
+  # the damage accumulator landed in the power slot. Nothing noticed, because
+  # `cargo test` skips it (the crate sets `test = false`, as does the desktop
+  # program) and the boot job builds the program rather than the workspace.
+  # A member that nothing builds is a member that is already broken; this is the
+  # job that says so, and it builds every member for the target it targets.
+  workspace:
+    name: the whole workspace builds
+    runs-on: ubuntu-24.04
+    timeout-minutes: 20
+    steps:
+      - name: the system
+        uses: actions/checkout@v4
+
+      - name: rust
+        run: |
+          rustup show
+          rustup target add x86_64-unknown-none
+
+      - name: every member, for its target
+        run: ./tools/build-workspace.sh
+
   # The same image, booted by a QEMU that is not the one the runner ships.
   #
   # This job exists because a real machine failed a kernel that two other

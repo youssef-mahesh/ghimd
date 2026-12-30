@@ -545,6 +545,7 @@ fn desktop() {
     let mut clock = Mock::new();
     clock.millis = 4_120;
     let storage = Mock::new();
+    let network = Mock::new();
     let display = Mock::new();
     let mut power = Mock::new();
     input.pointer.x = 470;
@@ -620,7 +621,7 @@ fn desktop() {
     let mut now = 4_120;
     for frame in 0..90u64 {
         input.millis = now;
-        desktop.update(&mut input, &clock, &storage, &display, &mut power, &mut damage);
+        desktop.update(&mut input, &clock, &storage, &network, &display, &mut power, &mut damage);
         desktop.stats.frame_ms = 4.71;
         desktop.stats.interval_ms = 16.67;
         desktop.stats.damaged = 3;
