@@ -441,7 +441,13 @@ impl Shadow {
     /// casts it, so it is drawn before that surface. The mask is a quarter
     /// scale, so it is sampled bilinearly back up: a blurred silhouette
     /// upsampled in blocks would show the blocks.
-    pub fn paint(&self, target: &Surface, clip: Rect) {
+    /// Paints the shadow into `clip`, and reports what it cost: the pixels it
+    /// looked at and the pixels it wrote.
+    ///
+    /// A shadow that scans a hundred thousand pixels to paint eight thousand of
+    /// them is paying for the lookup and not for the blend, and a stopwatch on
+    /// the whole call cannot say which. The two counts are what say it.
+    pub fn paint(&self, target: &Surface, clip: Rect) -> (u64, u64) {
         let step = gt::DOWNSAMPLE;
         let bounds = Rect::new(
             self.origin_x,
@@ -451,8 +457,10 @@ impl Shadow {
         );
         let area = bounds.intersect(clip);
         if area.is_empty() {
-            return;
+            return (0, 0);
         }
+        let scanned = (area.w.max(0) as u64) * (area.h.max(0) as u64);
+        let mut painted = 0u64;
         // The expansion, when there is one: one lookup and one blend a pixel.
         if let Some(alpha) = self.alpha.as_ref() {
             let full_width = self.width * step as usize;
@@ -465,9 +473,10 @@ impl Shadow {
                     }
                     let level = (mask as u32 * st::ALPHA as u32 / 255) as u8;
                     target.blend(x, y, tokens::tokens::color::SHADOW.with_alpha(level));
+                    painted += 1;
                 }
             }
-            return;
+            return (scanned, painted);
         }
         let width = self.width;
         let height = self.height;
@@ -503,10 +512,11 @@ impl Shadow {
                 }
                 let alpha = (mask * st::ALPHA as u32 / 255) as u8;
                 target.blend(x, y, tokens::tokens::color::SHADOW.with_alpha(alpha));
+                painted += 1;
             }
         }
+        (scanned, painted)
     }
-
 }
 
 /// The buffers one panel's glass needs. They are the caller's: the kernel puts
@@ -863,7 +873,7 @@ impl Glass {
 
     /// The shadow is the panel's, and painting it is the shadow's own job.
     pub fn paint_shadow(&self, target: &Surface, clip: Rect) {
-        self.shadow.paint(target, clip);
+        let _ = self.shadow.paint(target, clip);
     }
 
     pub fn blit(&self, target: &Surface, clip: Rect) {

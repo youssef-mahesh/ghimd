@@ -755,6 +755,8 @@ struct StageDist {
     blits_sum: u64,
     regions_sum: u64,
     damage_sum: i64,
+    shadow_scanned: u64,
+    shadow_painted: u64,
     frames: u64,
     empty: u64,
 }
@@ -768,6 +770,8 @@ impl StageDist {
             blits_sum: 0,
             regions_sum: 0,
             damage_sum: 0,
+            shadow_scanned: 0,
+            shadow_painted: 0,
             frames: 0,
             empty: 0,
         }
@@ -2056,6 +2060,8 @@ pub extern "C" fn _start() -> ! {
                 if slot.pixels_max < stages.pixels {
                     slot.pixels_max = stages.pixels;
                 }
+                slot.shadow_scanned += stages.shadow_scanned;
+                slot.shadow_painted += stages.shadow_painted;
                 slot.blits_sum += stages.blits as u64;
                 slot.regions_sum += stages.regions as u64;
                 }
@@ -2297,6 +2303,10 @@ pub extern "C" fn _start() -> ! {
                     .push_u64(stages.blits_sum / frames)
                     .push_str(" regions ")
                     .push_u64(stages.regions_sum / frames)
+                    .push_str(" sh_scan ")
+                    .push_u64(stages.shadow_scanned / frames)
+                    .push_str(" sh_paint ")
+                    .push_u64(stages.shadow_painted / frames)
                     .push_str(" damaged ")
                     .push_u64((stages.damage_sum / frames as i64).max(0) as u64)
                     .push_str("\n");

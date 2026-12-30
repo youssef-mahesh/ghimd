@@ -305,6 +305,10 @@ pub struct Stages {
     /// Surface blits and the pixels they moved.
     pub blits: usize,
     pub blit_pixels: u64,
+    /// What the shadows cost beyond their time: the pixels they looked at and
+    /// the pixels they actually wrote.
+    pub shadow_scanned: u64,
+    pub shadow_painted: u64,
 }
 
 impl Window {
@@ -411,12 +415,11 @@ impl Compositor {
     /// area. The hole is the window's rectangle deflated by its corner radius,
     /// so the four corner notches, which the window does not cover, keep the
     /// shadow they should have.
-    fn paint_shadow(screen: &Surface, window: &Window, shadow: &Shadow, clip: Rect) {
+    fn paint_shadow(screen: &Surface, window: &Window, shadow: &Shadow, clip: Rect) -> (u64, u64) {
         let hole = window.rect.inset(window.radius);
         let hole = hole.intersect(clip);
         if hole.is_empty() {
-            shadow.paint(screen, clip);
-            return;
+            return shadow.paint(screen, clip);
         }
         // Four rectangles around the hole, never overlapping: the same
         // decomposition the damage list uses, for the same reason - a bounding
@@ -427,11 +430,15 @@ impl Compositor {
             Rect::new(clip.x, hole.y, hole.x - clip.x, hole.h),
             Rect::new(hole.right(), hole.y, clip.right() - hole.right(), hole.h),
         ];
+        let mut work = (0u64, 0u64);
         for piece in pieces {
             if !piece.is_empty() {
-                shadow.paint(screen, piece);
+                let (scanned, painted) = shadow.paint(screen, piece);
+                work.0 += scanned;
+                work.1 += painted;
             }
         }
+        work
     }
 
     /// Puts one window's pixels on the screen for `area`, inside its corners.
@@ -836,7 +843,9 @@ impl Compositor {
                 // Then the window covers the part of it that is its own.
                 if let Some(shadow) = window.shadow.as_ref() {
                     let t = now();
-                    Self::paint_shadow(screen, window, shadow, whole);
+                    let work = Self::paint_shadow(screen, window, shadow, whole);
+                    st.shadow_scanned += work.0;
+                    st.shadow_painted += work.1;
                     st.shadow += now() - t;
                 }
                 if area.is_empty() {
@@ -896,7 +905,9 @@ impl Compositor {
                 // move.
                 if let Some(shadow) = window.shadow.as_ref() {
                     let t = now();
-                    Self::paint_shadow(screen, window, shadow, whole);
+                    let work = Self::paint_shadow(screen, window, shadow, whole);
+                    st.shadow_scanned += work.0;
+                    st.shadow_painted += work.1;
                     st.shadow += now() - t;
                 }
                 if area.is_empty() {
