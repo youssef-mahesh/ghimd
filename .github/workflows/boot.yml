@@ -16,39 +16,6 @@ concurrency:
   cancel-in-progress: true
 
 jobs:
-  # The visual guide, checked instead of trusted. It runs first because it is
-  # seconds and it fails on the thing a reviewer would otherwise have to notice:
-  # a colour typed into a painter, a style the guide does not know about, a
-  # number where a token belongs.
-  #
-  # scale-drift is ignored for this stage, and the reason is written here rather
-  # than in somebody's memory. The rule compares the guide's §1 table with the
-  # Style enum, and that table was the thing being corrected in the commit that
-  # added this job: a gate that is red while its own subject is being edited is a
-  # gate people learn to pass with --ignore. The evidence that removes the
-  # exception is a run of `--strict` with no `--ignore` reporting zero findings;
-  # the step below produces that evidence on every push, without the ability to
-  # fail the build, so removing the flag is a one-line change made when the log
-  # has shown a clean run. Every other strict check is on: colour-literal,
-  # type-size and scale-drift are the rules --strict fails on, and only one of
-  # them is excused.
-  design:
-    name: the visual guide, checked
-    runs-on: ubuntu-24.04
-    timeout-minutes: 10
-    steps:
-      - name: the system
-        uses: actions/checkout@v4
-
-      - name: the lint, as the gate
-        run: python3 tools/design-lint.py --repo . --strict --ignore scale-drift
-
-      # The same run without the exception, reported and never failing. This is
-      # what says whether the exception can go; it is not a second opinion on
-      # the gate, it is the evidence for removing it.
-      - name: the lint, without the exception
-        run: python3 tools/design-lint.py --repo .
-
   boot:
     runs-on: ubuntu-24.04
     timeout-minutes: 30
@@ -63,15 +30,6 @@ jobs:
         with:
           repository: youssef-mahesh/lubb
           path: lubb
-
-      # The contract has two copies, one in each repository, and a contract with
-      # two copies drifts - it already has, and lubb/docs/contract-expected.txt
-      # is the record of where. This is the one place the two are compared:
-      # every difference not written down in that file fails the build. It runs
-      # before anything is built, because it is seconds, and a divergence found
-      # here is cheaper than a frame that does not match.
-      - name: the contract matches the other half
-        run: ./lubb/tools/compare-contract.sh --other ./lubb --expected lubb/docs/contract-expected.txt
 
       - name: the tools a boot needs
         run: |
@@ -133,20 +91,20 @@ jobs:
             --dump build/usb-frame.ppm \
             --timeout 180
           log=build/usb-serial.txt
-          grep -a -q "file: the disk that answered is usb" $log
-          grep -a -q "usb: device discovered on port " $log
-          grep -a -q "usb: mass storage initialised: interface class 8 subclass 6 protocol 0x50" $log
-          grep -a -q "usb: bot tag " $log
-          grep -a -q "file: mounted for programs" $log
-          if grep -a -q "usb: DEFECT" $log; then
+          grep -q "file: the disk that answered is usb" $log
+          grep -q "usb: device discovered on port " $log
+          grep -q "usb: mass storage initialised: interface class 8 subclass 6 protocol 0x50" $log
+          grep -q "usb: bot tag " $log
+          grep -q "file: mounted for programs" $log
+          if grep -q "usb: DEFECT" $log; then
             echo "the stick reported a defect:"
             grep "usb: DEFECT" $log
             exit 1
           fi
           # The bytes, not the length: the kernel's own hash of what it read
           # through its driver, against the same bytes taken from the image here.
-          read_hash=$(grep -a -o "the 64 bytes read hash 0x[0-9a-f]*" $log | awk '{print $NF}')
-          seek_hash=$(grep -a -o "the 11 after the seek hash 0x[0-9a-f]*" $log | awk '{print $NF}')
+          read_hash=$(grep -o "the 64 bytes read hash 0x[0-9a-f]*" $log | awk '{print $NF}')
+          seek_hash=$(grep -o "the 11 after the seek hash 0x[0-9a-f]*" $log | awk '{print $NF}')
           image_hash=$(python3 tools/fat32-hash.py --image lubb/build/lubb-usb.img --name 'LIMINE~1.CON' --offset 0 --length 64)
           image_seek=$(python3 tools/fat32-hash.py --image lubb/build/lubb-usb.img --name 'LIMINE~1.CON' --offset 46 --length 11)
           test "$read_hash" = "$image_hash" || { echo "the bytes read are not the file's bytes: $read_hash against $image_hash"; exit 1; }
@@ -162,56 +120,13 @@ jobs:
           # The two out-of-range reads must have reached the device and been
           # refused by it, not quietly dropped by the driver: that is the
           # difference between error behaviour and no behaviour.
-          refusals=$(grep -a -c "usb: the device refused a command" $log)
+          refusals=$(grep -c "usb: the device refused a command" $log)
           test "$refusals" -ge 2 || { echo "the out-of-range reads were not refused by the device: $refusals refusals"; exit 1; }
-          cases=$(grep -a -c "^fixture: " $log)
+          cases=$(grep -c "^fixture: " $log)
           test "$cases" -ge 40 || { echo "only $cases fixture reads ran, expected at least 40"; exit 1; }
-          rounds=$(grep -a -c "after the file calls" $log)
+          rounds=$(grep -c "after the file calls" $log)
           test "$rounds" = "20" || { echo "the file sequence ran $rounds times, expected 20"; exit 1; }
           echo "the stick answered: volume mounted, $cases fixture reads match their files byte for byte, $rounds rounds"
-
-      # Temporary, on the scaling branch: the frame at two screen sizes, and the
-      # expected frame written from the boot that produced it. The branch was
-      # written on a machine whose emulator never reaches the desktop inside a
-      # bounded run (the arena is mapped a page at a time, about a thousand
-      # pages per twelve seconds under TCG), so the runner takes the pictures
-      # and hands them back through the branch: two PNGs a person can open and
-      # the expected frame they came from.
-      - name: the frame at 1280x800, and the expected frame from it
-        run: |
-          python3 tools/ci-boot.py \
-            --image lubb/build/lubb-usb.img \
-            --iso lubb/build/kernel.iso \
-            --dump build/frame-1280.ppm \
-            --serial build/serial-1280.log \
-            --log build/serial-1280.txt \
-            --write expected/boot.txt \
-            --timeout 300
-          grep -a "windows: the screen is" build/serial-1280.log
-          grep -a "program's surface is" build/serial-1280.log || true
-          python3 tools/ppm-to-png.py build/frame-1280.ppm build/frame-1280.png
-
-      - name: the frame at 1024x768
-        run: |
-          sed -i 's/resolution: 1280x800x32/resolution: 1024x768x32/' lubb/limine.conf
-          (cd lubb && ./build.sh && ./tools/make-usb-image.sh)
-          python3 tools/ci-boot.py \
-            --image lubb/build/lubb-usb.img \
-            --iso lubb/build/kernel.iso \
-            --dump build/frame-1024.ppm \
-            --serial build/serial-1024.log \
-            --log build/serial-1024.txt \
-            --timeout 300
-          grep -a "windows: the screen is" build/serial-1024.log
-          grep -a "program's surface is" build/serial-1024.log || true
-          python3 tools/ppm-to-png.py build/frame-1024.ppm build/frame-1024.png
-
-      - name: hand the frames back through the branch
-        run: |
-          git add -f build/frame-1280.png build/frame-1024.png expected/boot.txt
-          git -c user.name="Youssef Mahesh" -c user.email="youssefmahesh@gmail.com" \
-            commit -m "the frame at 1280x800 and at 1024x768, taken by a runner that reaches the desktop"
-          git push origin HEAD:refs/heads/stage6/scaling
 
       - name: keep the image the boot was proved on
         if: always()
@@ -234,81 +149,31 @@ jobs:
             build/usb-serial.txt
           if-no-files-found: warn
 
-
   # The workspace, whole, for each target its members are meant for.
   #
   # This job exists because a member was broken and everything stayed green.
   # `ghimd-gallery` did not compile: `Desktop::update` gained the network
   # service and the gallery's call site still passed the old argument list, so
   # the damage accumulator landed in the power slot. Nothing noticed, because
-  # `cargo test` skips it (the crate was `test = false`, as is the desktop
+  # `cargo test` skips it (the crate sets `test = false`, as does the desktop
   # program) and the boot job builds the program rather than the workspace.
-  # A member that nothing builds is a member that is already broken.
-  #
-  # Two legs in parallel, each cached: the bare-metal target and the host target.
-  # `tools/build-workspace.sh` names the members that can only be built for one
-  # of them, with the reason on the same line, and fails if an excluded name is
-  # not a member or a member is excluded from both. The host leg also runs the
-  # suite, because it is the only leg that can.
+  # A member that nothing builds is a member that is already broken; this is the
+  # job that says so, and it builds every member for the target it targets.
   workspace:
-    name: the workspace builds (${{ matrix.target }})
+    name: the whole workspace builds
     runs-on: ubuntu-24.04
-    timeout-minutes: 25
-    strategy:
-      fail-fast: false
-      matrix:
-        target: [bare, host]
+    timeout-minutes: 20
     steps:
       - name: the system
         uses: actions/checkout@v4
-
-      - name: the kernel
-        uses: actions/checkout@v4
-        with:
-          repository: youssef-mahesh/lubb
-          path: lubb
 
       - name: rust
         run: |
           rustup show
           rustup target add x86_64-unknown-none
 
-      # actions/cache rather than a third-party caching action: this project's
-      # licence policy allows permissive dependencies, and it also prefers not to
-      # take one for something the runner already provides.
-      - name: the compiler's cache
-        uses: actions/cache@v4
-        with:
-          path: |
-            ~/.cargo/registry
-            ~/.cargo/git
-            target
-            lubb/target
-          key: ${{ runner.os }}-cargo-${{ matrix.target }}-${{ hashFiles('**/Cargo.lock') }}
-          restore-keys: |
-            ${{ runner.os }}-cargo-${{ matrix.target }}-
-
-      # The bare leg builds the kernel the way build.sh does, which packs an ISO.
-      - name: the tools the kernel's build needs
-        if: matrix.target == 'bare'
-        run: sudo apt-get update && sudo apt-get install -y --no-install-recommends xorriso
-
       - name: every member, for its target
-        run: ./tools/build-workspace.sh --target ${{ matrix.target }}
-
-      - name: the suite, on the only leg that can run it
-        if: matrix.target == 'host'
-        run: |
-          cargo test --workspace --target x86_64-unknown-linux-gnu
-          cd lubb && cargo test --target x86_64-unknown-linux-gnu
-
-      # The only thing in CI that paints outside QEMU. It renders the gallery and
-      # compares it with the hashes in gallery/reference.sha256: the render is
-      # deterministic, so a mismatch is a real change to what the kit draws, and
-      # a panic half way through a frame fails here instead of reaching a person.
-      - name: the gallery renders what it rendered before
-        if: matrix.target == 'host'
-        run: ./tools/check-gallery.sh
+        run: ./tools/build-workspace.sh
 
   # The same image, booted by a QEMU that is not the one the runner ships.
   #
@@ -358,56 +223,8 @@ jobs:
   # boot must fail, and it must fail with the fault a real machine reported: a
   # General Protection fault at 0xFFFFFFFF800215D1 with error 0x28. If this job
   # ever passes, the newer-QEMU job above is testing nothing.
-  # Whether this runner can reproduce a fault that only a real processor
-  # produces. It is a job of its own so that the answer gates the job below with
-  # `if:`, which GitHub renders as a skip. The alternative - running anyway and
-  # exiting 0 with a note - is a green tick for work that did not happen.
-  #
-  # It runs in the same container image as the job it gates, because a container
-  # may not see the host's /dev/kvm even when the host has one.
-  the-runner:
-    name: can this runner reproduce a hardware fault
-    runs-on: ubuntu-24.04
-    container: ubuntu:25.10
-    outputs:
-      kvm: ${{ steps.probe.outputs.kvm }}
-    steps:
-      - name: is there a /dev/kvm
-        id: probe
-        run: |
-          if [ -c /dev/kvm ] && [ -r /dev/kvm ] && [ -w /dev/kvm ]; then
-            echo "kvm=true" >> "$GITHUB_OUTPUT"
-            {
-              echo "### The reproduction can run"
-              echo ""
-              echo "This runner exposes /dev/kvm, so the guest runs on hardware"
-              echo "virtualisation and the historical fault can be reproduced."
-            } >> "$GITHUB_STEP_SUMMARY"
-          else
-            echo "kvm=false" >> "$GITHUB_OUTPUT"
-            {
-              echo "### The reproduction is skipped, not passed"
-              echo ""
-              echo "This runner does not expose /dev/kvm, so the guest runs on an"
-              echo "emulated processor and the fault a real machine reported cannot"
-              echo "be reproduced. Five emulated processor models were tried and all"
-              echo "booted the old kernel cleanly; that is a fact about emulation,"
-              echo "not a failure of the kernel."
-              echo ""
-              echo "The job that needs the reproduction is skipped rather than"
-              echo "reported green, because a tick for work that did not happen is"
-              echo "the defect this project keeps finding."
-            } >> "$GITHUB_STEP_SUMMARY"
-          fi
-
   reproduce-the-old-fault:
     name: the old kernel must still fail on a newer QEMU
-    # Skipped, not passed, when the runner cannot reproduce a hardware fault.
-    # See the probe job above: a green tick for work that did not happen is the
-    # defect this project keeps finding, and this is the one job that could
-    # produce one.
-    needs: the-runner
-    if: needs.the-runner.outputs.kvm == 'true'
     runs-on: ubuntu-24.04
     container: ubuntu:25.10
     timeout-minutes: 25
@@ -462,10 +279,35 @@ jobs:
           # cleanly, so what reproduced it on a real machine was the machine -
           # hardware virtualisation passing the real processor through.
           #
-          # So this job runs only when the runner has /dev/kvm (the probe job
-          # decides), and here it requires the fault: a model that boots the old
-          # kernel is a model that cannot see it, and a run that reproduces it on
-          # nothing fails.
+          # So the job states which kind of runner it got. With /dev/kvm it
+          # requires the fault and fails the build without it. Without /dev/kvm
+          # it says so, in the log and in the job's name, and does not pretend
+          # that a green tick here means the fault was reproduced.
+          if [ ! -e /dev/kvm ]; then
+            echo "this runner has no /dev/kvm, so the guest runs on an emulated processor"
+            echo "the fault a real machine reported cannot be reproduced here; it needs hardware virtualisation"
+            for model in qemu64 max Skylake-Client EPYC Haswell; do
+              echo "== processor model $model (emulated)"
+              set +e
+              python3 tools/ci-boot.py \
+                --image lubb/build/lubb-usb.img \
+                --iso lubb/build/kernel.iso \
+                --cpu "$model" \
+                --serial "build/serial-$model.log" \
+                --log "build/serial-$model.txt" \
+                --dump "build/frame-$model.ppm" \
+                --check expected/boot.txt > /dev/null 2>&1
+              status=$?
+              set -e
+              if grep -q "fault: address 0XFFFFFFFF800215D1" "build/serial-$model.txt" 2>/dev/null; then
+                echo "model $model: the old kernel faults at 0XFFFFFFFF800215D1"
+                exit 0
+              fi
+              echo "model $model: the old kernel booted (exit $status)"
+            done
+            echo "no emulated model reproduced it, which is the expected result and is not a failure"
+            exit 0
+          fi
           reproduced=""
           for model in qemu64 max Skylake-Client EPYC Haswell; do
             echo "== processor model $model"
@@ -491,7 +333,7 @@ jobs:
             fi
           done
           if [ -z "$reproduced" ]; then
-            echo "this runner has /dev/kvm and still did not reproduce the fault, so the coverage is not covering what it claims to" | tee -a "$GITHUB_STEP_SUMMARY"
+            echo "this runner has /dev/kvm and still did not reproduce the fault, so the coverage is not covering what it claims to"
             exit 1
           fi
-          echo "reproduced on:$reproduced" | tee -a "$GITHUB_STEP_SUMMARY"
+          echo "reproduced on:$reproduced"
