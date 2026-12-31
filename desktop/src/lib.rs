@@ -292,8 +292,22 @@ pub const WINDOW_START: [Rect; WINDOW_COUNT] = [
     // Below the panel's rows, not over them: a window that opens across the
     // overview's own detail column hides the numbers the desktop exists to
     // show. The detail column ends at y 440, so both windows are born under it.
-    Rect::new(180, 520, 420, 280),
-    Rect::new(560, 540, 380, 240),
+    //
+    // And beside each other, not across each other. The first pair was at x 180
+    // and x 560, which overlapped by forty pixels - and forty pixels is exactly
+    // a window's left edge, where its labels are: the window in front cut the
+    // words behind it in half ("version", "sh", "to", "was"). The values
+    // survived because they are right-aligned, so the panel looked almost right,
+    // which is the worst way for it to look wrong. A window in front of another
+    // is a stack; a window across half of another is a mistake.
+    //
+    // Now: the first window starts clear of the command bar's own field (which
+    // ends at x 180 - a window over it cut "Type a command" to "Type a co"),
+    // the second clears the first by a margin, and both end before the
+    // performance panel's column at x 956. The second window is narrower for
+    // that last reason: 300 wide, which its four rows still fit.
+    Rect::new(200, 520, 420, 280),
+    Rect::new(640, 540, 300, 240),
 ];
 
 /// How far a window's shadow reaches past its own rectangle, so damage that
@@ -961,7 +975,12 @@ impl Desktop {
         Rect::new(
             bar.x + space::LG,
             bar.y + (bar.h - Field::HEIGHT) / 2,
-            (bar.w / 2).max(320),
+            // A command field, not half the screen. It was half the bar, which
+            // put its right edge at x 656 and the hint and the key cap around
+            // it - right where the windows sit, so a window over the bar cut
+            // "CTRL K" to "L K" and would have cut the hint mid-word. The bar's
+            // own content now ends before the first window starts.
+            (bar.w / 4).max(320),
             Field::HEIGHT,
         )
     }
@@ -2373,7 +2392,10 @@ impl Desktop {
         let hint = if !self.notice.as_str().is_empty() {
             self.notice.as_str()
         } else {
-            "grid \u{00b7} power \u{00b7} overview \u{00b7} system \u{00b7} input"
+            // Four, not five: the fifth ran to x 650, past the first window's
+            // edge at 640, and the window cut it to "put". A hint that is
+            // clipped mid-word is a hint that reads as a defect.
+            "grid \u{00b7} power \u{00b7} overview \u{00b7} system"
         };
         text::draw(
             screen,

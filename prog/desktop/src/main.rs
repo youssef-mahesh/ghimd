@@ -1635,7 +1635,7 @@ pub extern "C" fn _start() -> ! {
         for index in 0..2 {
             damage.add(desktop.window_rect(index).inset(-24));
         }
-        if let Some((_, rect, _)) = foreign {
+        if let Some((_, rect, _, _, _)) = foreign {
             damage.add(rect.inset(-24));
         }
         // Only the windows: the desktop itself is already on the screen, put
