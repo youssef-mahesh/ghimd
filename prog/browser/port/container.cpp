@@ -610,6 +610,14 @@ ghimd_render_page(litehtml::document_container *container, const char *html, siz
                     number(line, at, sizeof(line), (long long) item->height());
                     put(line, at, " w ", sizeof(line));
                     number(line, at, sizeof(line), (long long) item->width());
+                    /* The box's place on the page as well as its size: a
+                     * question about where something is cannot be answered
+                     * from heights and widths alone, and this walk is the
+                     * only view of the render tree the kernel has. */
+                    put(line, at, " x ", sizeof(line));
+                    number(line, at, sizeof(line), (long long) item->pos().x);
+                    put(line, at, " y ", sizeof(line));
+                    number(line, at, sizeof(line), (long long) item->pos().y);
                     put(line, at, "\n", sizeof(line));
                     ghimd_say(line, at);
                     /* The one block the page needs to fill its hero: what the

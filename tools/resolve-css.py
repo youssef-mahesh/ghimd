@@ -187,6 +187,84 @@ class Resolver:
                 values.setdefault(name, value)
         values.update(self.inline)
         self.values = values
+
+        # The passes below this point rewrite declarations. Running them over
+        # the whole sheet also rewrites *selectors*, and the page's utility
+        # classes carry the constructs in their names: `pt-[clamp(5rem,9vw,9rem)]`
+        # became `pt-[115.20px]`, matched nothing, and the About section lost its
+        # 115 px of top padding - its heading drew at the bottom of the hero.
+        # So the sheet is cut into its blocks here, the at-rules are unwrapped,
+        # and every rewrite happens inside a block only.
+        css = self.structure(css)
+        out = []
+        at = 0
+        for match in re.finditer(r"\{([^{}]*)\}", css):
+            out.append(css[at:match.start() + 1])
+            out.append(self.value_passes(match.group(1)))
+            at = match.end() - 1
+        out.append(css[at:])
+        return "".join(out)
+
+    # -- the at-rules that have to be handled before the sheet is cut ------
+    def structure(self, css):
+        # @layer: Tailwind v4 wraps every utility in `@layer utilities{...}` and
+        # litehtml does not know the at-rule, so it drops the whole block - which
+        # is why `hidden`, `absolute` and `w-full` did nothing.
+        while True:
+            css = re.sub(r"@layer[^;{}]*;", "", css)
+            match = re.search(r"@layer[\s\w,-]*\{", css)
+            if match is None:
+                break
+            start = match.end() - 1
+            depth = 0
+            end = None
+            for index in range(start, len(css)):
+                if css[index] == "{":
+                    depth += 1
+                elif css[index] == "}":
+                    depth -= 1
+                    if depth == 0:
+                        end = index
+                        break
+            if end is None:
+                break
+            self.layers += 1
+            css = css[:match.start()] + css[start + 1:end] + css[end + 1:]
+
+        def do_range(match):
+            name, operator, value = match.group(1), match.group(2), float(match.group(3))
+            if operator in (">=", "=>"):
+                return "(%s:%gpx)" % ("min-" + name, value)
+            if operator in ("<=", "=<"):
+                return "(%s:%gpx)" % ("max-" + name, value)
+            if operator == ">":
+                return "(%s:%.2fpx)" % ("min-" + name, value + 0.02)
+            return "(%s:%.2fpx)" % ("max-" + name, value - 0.02)
+
+        css = re.sub(r"\(\s*(width|height)\s*(>=|<=|=>|=<|>|<)\s*([0-9.]+)px\s*\)",
+                     do_range, css)
+
+        return css
+
+    # -- one declaration block, with every construct resolved -------------
+    def value_passes(self, css):
+        # A gradient the engine cannot paint must not paint at all. litehtml
+        # has no gradients, and it does not skip the declaration either: it
+        # reads the shorthand and paints a solid box in the first colour it
+        # finds. `.hero-copy-scrim` is a radial gradient from rgba(0,0,0,.92)
+        # at its centre and it was painted as one solid rectangle over the whole
+        # copy block, which is why "Mahesh" and the paragraph measured 30% of
+        # their colour and read as grey text. This runs over whole declarations
+        # rather than a pattern, because a gradient's value has nested brackets
+        # and may end a block without a semicolon after it.
+        kept = []
+        for declaration in css.split(";"):
+            head = declaration.split(":", 1)[0].strip().lower()
+            if head.startswith("background") and "gradient(" in declaration:
+                self.gradients += 1
+                continue
+            kept.append(declaration)
+        css = ";".join(kept)
         def do_clamp(match):
             parts = [p.strip() for p in match.group(1).split(",")]
             values = [self.length(p) for p in parts]
@@ -295,66 +373,8 @@ class Resolver:
         css = re.sub(r"(?<![a-z-])(padding-inline|padding-block|margin-inline|margin-block)"
                      r"\s*:\s*([^;{}]+)", expand_shorthand, css)
 
-        def do_range(match):
-            name, operator, value = match.group(1), match.group(2), float(match.group(3))
-            if operator in (">=", "=>"):
-                return "(%s:%gpx)" % ("min-" + name, value)
-            if operator in ("<=", "=<"):
-                return "(%s:%gpx)" % ("max-" + name, value)
-            if operator == ">":
-                return "(%s:%.2fpx)" % ("min-" + name, value + 0.02)
-            return "(%s:%.2fpx)" % ("max-" + name, value - 0.02)
-
-        css = re.sub(r"\(\s*(width|height)\s*(>=|<=|=>|=<|>|<)\s*([0-9.]+)px\s*\)",
-                     do_range, css)
-
-        # @layer: Tailwind v4 wraps every utility in `@layer utilities{...}` and
-        # litehtml does not know the at-rule, so it drops the whole block - which
-        # is why `hidden`, `absolute` and `w-full` did nothing.
-        while True:
-            css = re.sub(r"@layer[^;{}]*;", "", css)
-            match = re.search(r"@layer[\s\w,-]*\{", css)
-            if match is None:
-                break
-            start = match.end() - 1
-            depth = 0
-            end = None
-            for index in range(start, len(css)):
-                if css[index] == "{":
-                    depth += 1
-                elif css[index] == "}":
-                    depth -= 1
-                    if depth == 0:
-                        end = index
-                        break
-            if end is None:
-                break
-            self.layers += 1
-            css = css[:match.start()] + css[start + 1:end] + css[end + 1:]
-
         # A declaration the engine cannot parse still wins the cascade against
         # the one above it. Removing it leaves the resolvable one in front.
-        # A gradient the engine cannot paint must not paint at all. litehtml
-        # has no gradients, and it does not skip the declaration either: it
-        # reads the shorthand and paints a solid box in the first colour it
-        # finds. `.hero-copy-scrim` is a radial gradient from rgba(0,0,0,.92)
-        # at its centre, and painted solid it covered the whole copy block -
-        # "Mahesh" and the paragraph came out at 30% of their colour, which
-        # reads as grey text. Same for the hero's fades. Dropping the
-        # declaration leaves the element with no background, which is closer
-        # to a gradient's job here than a black rectangle is.
-        def drop_gradient(match):
-            name = match.group(1)
-            value = match.group(2)
-            if "gradient(" not in value:
-                return match.group(0)
-            self.gradients += 1
-            return ""
-
-        css = re.sub(r"(?<![a-z-])(background(?:-image|-color)?)\s*:\s*"
-                     r"((?:[^;{}()]|\([^()]*(?:\([^()]*\)[^()]*)*\))*)\s*(?=;|\})",
-                     drop_gradient, css)
-
         def drop_unevaluable(match):
             self.dropped += 1
             return ""
@@ -430,7 +450,20 @@ def main():
              "   property in the stylesheet, which it ignores, so they ran together\n"
              "   as one word. The gap is 1.5rem = 24px at this root, half on each\n"
              "   side of a link, which is the same distance the site computes. */\n"
-             "nav a{margin-left:12px;margin-right:12px}\n")
+             "nav a{margin-left:12px;margin-right:12px}\n"
+             "/* The engine has no opacity, so an element the page sets to\n"
+             "   opacity 0 still painted: the aria-live status toast (transparent\n"
+             "   until it has something to say) showed as a pale rounded rectangle\n"
+             "   at the bottom of the hero. Invisible means not drawn. */\n"
+             ".opacity-0{display:none}\n"
+             "/* The copy block is xl:absolute xl:inset-0 in the page, which the\n"
+             "   workaround above turns back into a flow child so that its\n"
+             "   justify-end has free space to work with. A flow child's height is\n"
+             "   its content, so it sat flush against the bottom of the hero with\n"
+             "   its 13vh bottom padding clipped away. Given the hero's own height\n"
+             "   and that padding back, the block lands where the site puts it. */\n"
+             ".relative.z-30{height:" + "%.2f" % float(resolver.height) +
+             "px;padding-bottom:" + "%.2f" % (0.13 * float(resolver.height)) + "px}\n")
     last_style = text.rfind("</style>")
     if last_style != -1:
         text = text[:last_style] + extra + text[last_style:]
