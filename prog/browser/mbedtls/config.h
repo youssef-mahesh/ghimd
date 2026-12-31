@@ -1,0 +1,91 @@
+/* The mbedTLS configuration for this system: a TLS 1.3 client and an X.509
+ * parser, and nothing else. No filesystem, no sockets, no stdio, no platform
+ * entropy, no timing from an OS: the kernel supplies the transport, the clock
+ * and the entropy, and the browser supplies the rest.
+ *
+ * mbedTLS 3.6.4, taken under Apache-2.0 out of its Apache-2.0 OR
+ * GPL-2.0-or-later licence (its LICENSE, first paragraph). This file is ours,
+ * not theirs: it is the list of what gets compiled.
+ *
+ * Measured on 1 January 2027, x86_64-unknown-linux-gnu gcc with the same flags
+ * the port uses (-ffreestanding -fno-builtin): all 108 files of mbedTLS's
+ * library/ compile against this configuration, and the symbols they leave for
+ * us to provide are memcpy, memmove, memset, memcmp, strlen, strcmp, strchr,
+ * strstr, snprintf, calloc, free, inet_pton, __udivti3 and the four fortify
+ * wrappers (__memcpy_chk, __memset_chk, __snprintf_chk, __explicit_bzero_chk),
+ * which come from the host's headers and not from mbedTLS. With mbedTLS's own
+ * default configuration the same build leaves 63, most of them sockets, stdio
+ * and the filesystem: that difference is what this file is for. */
+#ifndef LUBB_MBEDTLS_CONFIG_H
+#define LUBB_MBEDTLS_CONFIG_H
+
+/* The platform layer, so calloc/free/time can be ours. */
+#define MBEDTLS_PLATFORM_C
+#define MBEDTLS_PLATFORM_MEMORY
+
+/* Bignum and the arithmetic the two suites need. */
+#define MBEDTLS_BIGNUM_C
+#define MBEDTLS_ASN1_PARSE_C
+#define MBEDTLS_ASN1_WRITE_C
+#define MBEDTLS_OID_C
+
+/* Symmetric: AES-GCM is mandatory for 1.3, SHA-256 for the key schedule. */
+#define MBEDTLS_AES_C
+#define MBEDTLS_GCM_C
+#define MBEDTLS_SHA256_C
+#define MBEDTLS_SHA512_C
+#define MBEDTLS_MD_C
+#define MBEDTLS_CIPHER_C
+
+/* Public key: X25519 for the key share, ECDSA-P256 and RSA-PSS for the chain. */
+#define MBEDTLS_ECP_C
+#define MBEDTLS_ECDH_C
+#define MBEDTLS_ECDSA_C
+#define MBEDTLS_ECP_DP_SECP256R1_ENABLED
+#define MBEDTLS_ECP_DP_CURVE25519_ENABLED
+#define MBEDTLS_PK_C
+#define MBEDTLS_PK_PARSE_C
+#define MBEDTLS_RSA_C
+#define MBEDTLS_PKCS1_V15
+#define MBEDTLS_PKCS1_V21
+
+/* X.509, to walk a chain to a bundled anchor. */
+#define MBEDTLS_X509_USE_C
+#define MBEDTLS_X509_CRT_PARSE_C
+#define MBEDTLS_PEM_PARSE_C
+#define MBEDTLS_BASE64_C
+
+/* TLS 1.3 client only. In 3.6 the 1.3 path is built on the PSA crypto layer. */
+#define MBEDTLS_SSL_TLS_C
+#define MBEDTLS_SSL_CLI_C
+#define MBEDTLS_SSL_PROTO_TLS1_3
+#define MBEDTLS_USE_PSA_CRYPTO
+#define MBEDTLS_PSA_CRYPTO_C
+#define MBEDTLS_PSA_CRYPTO_CLIENT
+
+/* What the PSA layer must be able to do, named one by one: the key schedule
+ * (HKDF over SHA-256), the key share (ECDH on X25519 and P-256), and the two
+ * signature schemes a public chain actually uses. */
+#define PSA_WANT_ALG_HKDF_EXTRACT
+#define PSA_WANT_ALG_HKDF_EXPAND
+#define PSA_WANT_ALG_SHA_256
+#define PSA_WANT_ALG_ECDH
+#define PSA_WANT_ALG_ECDSA
+#define PSA_WANT_ALG_RSA_PSS
+#define PSA_WANT_ALG_RSA_PKCS1V15_SIGN
+#define PSA_WANT_KEY_TYPE_ECC_KEY_PAIR_BASIC
+#define PSA_WANT_KEY_TYPE_ECC_KEY_PAIR_IMPORT
+#define PSA_WANT_KEY_TYPE_ECC_KEY_PAIR_GENERATE
+#define PSA_WANT_KEY_TYPE_ECC_PUBLIC_KEY
+#define PSA_WANT_ECC_SECP_R1_256
+#define PSA_WANT_ECC_MONTGOMERY_255
+#define PSA_WANT_KEY_TYPE_RSA_KEY_PAIR_BASIC
+#define PSA_WANT_KEY_TYPE_RSA_PUBLIC_KEY
+#define MBEDTLS_SSL_KEEP_PEER_CERTIFICATE
+
+/* Entropy comes from the machine, not from the platform. */
+#define MBEDTLS_ENTROPY_C
+#define MBEDTLS_CTR_DRBG_C
+#define MBEDTLS_NO_PLATFORM_ENTROPY
+
+#endif

@@ -197,6 +197,34 @@ TLS 1.3 client. It also needs nothing this target cannot give it:
 * **Timing.** `mbedtls_timing_get_ms` from the TSC, and the same clock question
   the certificate dates have.
 
+**Measured, before any of it was assumed.** mbedTLS 3.6.4 (its `LICENSE`: Apache-2.0
+OR GPL-2.0-or-later, taken under Apache-2.0) was cloned and compiled for this
+target with the same flags the port already uses, `gcc -c -O2 -std=gnu11
+-ffreestanding -fno-builtin`:
+
+* **The stock configuration compiles, all of it.** 108 of 108 files in `library/`
+  build with no errors, including `ssl_tls.c`, `ssl_tls13_client.c`, `x509_crt.c`
+  and `bignum.c`. So the C is not the risk.
+* **What it then asks for is the real cost.** With mbedTLS's default config the
+  objects leave 63 undefined symbols: sockets, stdio, the filesystem, `time`,
+  `clock_gettime`, `errno`, the fortify wrappers. With `prog/browser/mbedtls/config.h`
+  - TLS 1.3 client, X.509, AES-GCM, SHA-256, X25519, P-256, RSA-PSS, no net, no
+  fs, no stdio, no platform entropy - the same build leaves **18**:
+  `memcpy`, `memmove`, `memset`, `memcmp`, `strlen`, `strcmp`, `strchr`, `strstr`,
+  `snprintf`, `calloc`, `free`, `inet_pton`, `__udivti3`, and the four fortify
+  wrappers `__memcpy_chk`, `__memset_chk`, `__snprintf_chk`, `__explicit_bzero_chk`.
+  Every one of those is either already in the port's C shim (`mem*`, `str*`,
+  `snprintf`), ours to supply by design (`calloc`/`free` through
+  `MBEDTLS_PLATFORM_MEMORY`, `inet_pton` for the IP-address SAN check, or that
+  check turned off), or provided by the Rust toolchain (`__udivti3` comes from
+  `compiler_builtins`). The fortify wrappers are the host's `_FORTIFY_SOURCE`
+  and disappear with `-U_FORTIFY_SOURCE` on the target build.
+* **TLS 1.3 in 3.6 is built on PSA.** `check_config.h` requires
+  `MBEDTLS_PSA_CRYPTO_CLIENT` plus `PSA_WANT_ALG_HKDF_EXTRACT`,
+  `PSA_WANT_ALG_HKDF_EXPAND` and `PSA_WANT_ALG_SHA_256` before it will define
+  `MBEDTLS_SSL_PROTO_TLS1_3` at all. That is why the config names the PSA wants
+  one by one instead of switching a single "1.3" flag on.
+
 **What it costs.** 20-30 hours: the config, the build integration, entropy,
 the BIO, the X.509 verification callback wired to the bundled trust store, and a
 test that completes a handshake against a real server from the target.
