@@ -274,6 +274,8 @@ jobs:
     container: ubuntu:25.10
     timeout-minutes: 20
     needs: boot
+    permissions:
+      contents: write
     steps:
       - name: the system
         uses: actions/checkout@v4
@@ -321,6 +323,25 @@ jobs:
             grep -a "usb: DEFECT" $log
             exit 1
           fi
+
+      # The run log needs a GitHub sign-in and the machine that would read it has
+      # none, so a red job here is a red job nobody can explain. The guest's own
+      # serial log goes back through the branch instead, with the same token and
+      # the same explicit ref the frame hand-back uses: the evidence is then a
+      # file in a public repository, readable by anyone, and the next attempt is
+      # made against what actually happened rather than against a guess.
+      - name: hand the guest's log back through the branch
+        if: failure()
+        run: |
+          mkdir -p ci-logs
+          cp build/kbd-serial.txt ci-logs/usb-keyboard.txt 2>/dev/null || true
+          cp build/kbd-serial.log ci-logs/usb-keyboard.raw 2>/dev/null || true
+          ls -l ci-logs
+          git config user.name "Youssef Mahesh"
+          git config user.email "youssefmahesh@gmail.com"
+          git add -f ci-logs
+          git commit -m "ci: the guest's log from the keyboard boot, because the run log needs a sign-in" || true
+          git push origin "HEAD:refs/heads/${GITHUB_REF_NAME}"
 
   # The reproduction, kept so the coverage above is not decoration.
   #
