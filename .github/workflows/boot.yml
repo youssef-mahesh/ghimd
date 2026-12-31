@@ -170,76 +170,14 @@ jobs:
           test "$rounds" = "20" || { echo "the file sequence ran $rounds times, expected 20"; exit 1; }
           echo "the stick answered: volume mounted, $cases fixture reads match their files byte for byte, $rounds rounds"
 
-      - name: keep the image the boot was proved on
-        if: always()
-        uses: actions/upload-artifact@v4
-        with:
-          name: boot-image
-          path: |
-            lubb/build/lubb-usb.img
-            lubb/build/kernel.iso
-          if-no-files-found: warn
-
-      - name: keep the frame and the log
-        if: always()
-        uses: actions/upload-artifact@v4
-        with:
-          name: boot-frame
-          path: |
-            build/ci-frame.ppm
-            build/ci-serial.txt
-            build/usb-serial.txt
-          if-no-files-found: warn
-
-
-  # Temporary, on the scaling branch only: a frame needs a boot that reaches the
-  # desktop, and the machine this branch was written on never gets there (QEMU
-  # 6.2 with the OVMF beside it hangs right after the loader's first image, on
-  # master as well as here - so it is the sandbox, not the change). The runner
-  # does reach it, so the runner takes the picture and hands it back through the
-  # branch: two PNGs a person can look at, and the expected frame the boot check
-  # compares against, regenerated from the boot that produced them.
-  frame-capture:
-    name: the frame at two screen sizes
-    runs-on: ubuntu-24.04
-    timeout-minutes: 40
-    permissions:
-      contents: write
-    steps:
-      - name: the system
-        uses: actions/checkout@v4
-
-      - name: the kernel
-        uses: actions/checkout@v4
-        with:
-          repository: youssef-mahesh/lubb
-          path: lubb
-          ref: stage6/scaling
-
-      - name: the tools a boot needs
-        run: |
-          sudo apt-get update
-          sudo apt-get install -y --no-install-recommends \
-            qemu-system-x86 ovmf mtools dosfstools fdisk xorriso
-
-      - name: rust
-        run: |
-          rustup show
-          rustup target add x86_64-unknown-none
-
-      - name: build the system
-        run: ./build.sh
-
-      - name: build the kernel and the image
-        run: |
-          mkdir -p lubb/build
-          cp build/program.elf lubb/build/program.elf
-          cp assets/fonts/IBMPlexSans-Regular.ttf lubb/build/PLEX.TTF
-          cd lubb
-          ./build.sh
-          ./tools/make-usb-image.sh
-
-      - name: the frame at 1280x800, and the expected frame written from it
+      # Temporary, on the scaling branch: the frame at two screen sizes, and the
+      # expected frame written from the boot that produced it. The branch was
+      # written on a machine whose emulator never reaches the desktop inside a
+      # bounded run (the arena is mapped a page at a time, about a thousand
+      # pages per twelve seconds under TCG), so the runner takes the pictures
+      # and hands them back through the branch: two PNGs a person can open and
+      # the expected frame they came from.
+      - name: the frame at 1280x800, and the expected frame from it
         run: |
           python3 tools/ci-boot.py \
             --image lubb/build/lubb-usb.img \
@@ -250,7 +188,6 @@ jobs:
             --write expected/boot.txt \
             --timeout 300
           grep -a "windows: the screen is" build/serial-1280.log
-          grep -a "program: the screen is" build/serial-1280.log || true
           grep -a "program's surface is" build/serial-1280.log || true
           python3 tools/ppm-to-png.py build/frame-1280.ppm build/frame-1280.png
 
@@ -275,6 +212,28 @@ jobs:
           git -c user.name="Youssef Mahesh" -c user.email="youssefmahesh@gmail.com" \
             commit -m "the frame at 1280x800 and at 1024x768, taken by a runner that reaches the desktop"
           git push origin HEAD:refs/heads/stage6/scaling
+
+      - name: keep the image the boot was proved on
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: boot-image
+          path: |
+            lubb/build/lubb-usb.img
+            lubb/build/kernel.iso
+          if-no-files-found: warn
+
+      - name: keep the frame and the log
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: boot-frame
+          path: |
+            build/ci-frame.ppm
+            build/ci-serial.txt
+            build/usb-serial.txt
+          if-no-files-found: warn
+
 
   # The workspace, whole, for each target its members are meant for.
   #
