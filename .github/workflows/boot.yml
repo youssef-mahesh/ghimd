@@ -289,7 +289,10 @@ jobs:
       - name: the tools a boot needs
         run: |
           apt-get update
-          apt-get install -y --no-install-recommends qemu-system-x86 ovmf python3 ca-certificates
+          # git is here for the hand-back below: this is a bare container and the
+          # step that commits the guest's log ran without it, which is why the
+          # log never arrived.
+          apt-get install -y --no-install-recommends qemu-system-x86 ovmf python3 ca-certificates git
 
       - name: which QEMU this is
         run: qemu-system-x86_64 --version
@@ -332,16 +335,27 @@ jobs:
       # made against what actually happened rather than against a guess.
       - name: hand the guest's log back through the branch
         if: failure()
+        env:
+          GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
         run: |
           mkdir -p ci-logs
           cp build/kbd-serial.txt ci-logs/usb-keyboard.txt 2>/dev/null || true
           cp build/kbd-serial.log ci-logs/usb-keyboard.raw 2>/dev/null || true
           ls -l ci-logs
+          # Printed here as well as committed: if the hand-back itself fails, the
+          # step's own output still says what the guest said, and the run log
+          # needs a sign-in only for the part a person has to click.
+          if [ -f ci-logs/usb-keyboard.txt ]; then
+            echo "== the last 40 lines of the guest's log =="
+            tail -40 ci-logs/usb-keyboard.txt
+            echo "== the USB and input lines =="
+            grep -a -E "usb: |input: |machine: input|usb: DEFECT" ci-logs/usb-keyboard.txt | head -40 || true
+          fi
           git config user.name "Youssef Mahesh"
           git config user.email "youssefmahesh@gmail.com"
           git add -f ci-logs
           git commit -m "ci: the guest's log from the keyboard boot, because the run log needs a sign-in" || true
-          git push origin "HEAD:refs/heads/${GITHUB_REF_NAME}"
+          git push "https://x-access-token:${GITHUB_TOKEN}@github.com/${GITHUB_REPOSITORY}.git" "HEAD:refs/heads/${GITHUB_REF_NAME}"
 
   # The reproduction, kept so the coverage above is not decoration.
   #
