@@ -1,29 +1,41 @@
 # Rung two, part one: TLS
 
 The ladder in `docs/roadmap.md` puts TLS before JavaScript, and this is the plan
-for it: what a minimal TLS 1.3 client needs for the pages we care about, which
-permissive sources exist, what we validate and what we refuse to pretend to
-validate, and what it costs. It is a plan, not a stage: no code is written until
-it has been read.
+for it: what has to exist first, which library to take and why, what we validate
+and what we refuse to pretend to validate, and what it costs. It is a plan, not a
+stage: no code is written until it has been read.
+
+Two decisions are made here rather than left open. **mbedTLS under Apache-2.0**,
+because hand-written TLS is the one place in this project where a subtle bug is a
+security failure rather than a wrong picture. **smoltcp (0BSD) for the network**,
+for the same reason layout went to Taffy: a tested TCP implementation is better
+than one written here tonight.
 
 ## What has to exist before TLS can be tested at all
 
-TLS is a conversation over TCP, and there is no TCP yet. Stage three is the
-network: a NIC driver, ARP, IPv4, ICMP, UDP for DNS, TCP for the connection, and
-a DNS resolver. Until that exists, a TLS client has nothing to talk to except a
-loopback and a recorded transcript.
+Not a network: there is one. `kernel/src/drivers/net.rs` is 1,820 lines and it
+runs on the target - ARP, DHCP, ICMP, a TCP handshake, a DNS question and an
+HTTP 200 are all in `docs/stages.md` with the log lines that proved them. What
+does not exist is a *stack*. The limits, in that document's own words: one card
+and one driver (the 82574L), a polled receive path rather than an interrupt one,
+and a TCP side of "one handshake, one request and one 512-byte response, with no
+retransmission or segmentation beyond that".
 
-That ordering is not a technicality. A TLS implementation that has never
-completed a handshake with a real server is a pile of code with tests, and this
-project has already learned what that is worth: the keyboard driver was written
-and could not be proved until a machine that could run it existed.
+So rung two's first stage is not "build a network". It is "make the network a
+real one", which is smaller, better defined, and testable against the thing that
+already works:
 
-So rung two is two stages, in this order:
+* retransmission, with a timer and a backoff;
+* segmentation and reassembly at the peer's MSS, and a receive path that copes
+  with a segment arriving in two pieces;
+* a window that is not "the whole thing fits";
+* more than one connection at a time, because a page is never one;
+* interrupts instead of polling, or a stated reason why polling stays.
 
-1. **the network** - NIC, ARP, IPv4, ICMP, UDP, DNS, TCP;
-2. **TLS 1.3** - the handshake and the record layer, over that TCP.
+Only then is there something for TLS to sit on, and only then can a handshake be
+proved against a real server rather than against a transcript.
 
-## What a minimal TLS 1.3 client needs
+## What the client has to do, whether we write it or take it
 
 Not a subset of TLS 1.2 with pieces removed: 1.3 is a different handshake, and a
 client that speaks only 1.3 is smaller than one that speaks both.
@@ -96,7 +108,7 @@ named in the commit.
 
 | source | licence, read from the source | what it is for |
 | --- | --- | --- |
-| smoltcp | **0BSD** (`Cargo.toml`, `license = "0BSD"`) | a TCP/IP stack written for bare metal, in Rust, no heap. This is stage three's starting point, not a dependency to take blindly |
+| smoltcp | **0BSD** (`Cargo.toml`, `license = "0BSD"`) | a TCP/IP stack written for bare metal, in Rust, no heap - priced below |
 | rustls | Apache-2.0 OR MIT OR ISC (`LICENSE`) | a TLS 1.3 implementation in Rust; the question is whether its no-std mode fits a machine with an arena and no OS |
 | mbedTLS | Apache-2.0 OR GPL-2.0-or-later (`LICENSE`) - take it under Apache-2.0 | C, TLS 1.2 and 1.3, and an X.509 parser worth reading even if not taken |
 | BearSSL | MIT (`LICENSE.txt`) | TLS 1.2 only, but the cleanest small C implementation to read for structure |
@@ -109,26 +121,83 @@ assembly and its own licences; writing it means a handshake, a key schedule and
 two cipher suites, which is exactly the kind of code this project has learned to
 distrust unless a host comparison exists for it.
 
+## smoltcp, priced
+
+smoltcp is the same argument that took layout away from litehtml: 0BSD, written
+for bare metal, with a tested TCP implementation, and no reason to believe a
+hand-rolled one would be better than it. Whether it fits this kernel is a
+question with specifics, so here they are.
+
+**What it needs from us.** A `smoltcp::phy::Device` implementation over the
+82574L's descriptor rings - `receive` and `transmit` returning a buffer we own,
+which is a thin wrapper on the driver that already exists. An `Instant` from the
+TSC, in the milliseconds smoltcp asks for. A `poll()` driven from the timer
+interrupt or the frame loop. Sockets either with `alloc` (the kernel has an
+arena) or from fixed buffers with `managed`.
+
+**What it replaces.** The ARP, IPv4, ICMP, UDP and TCP in `net.rs`, which is most
+of its 1,820 lines. What stays ours: the driver itself, DHCP's client side if we
+keep our own, and the DNS question - smoltcp has a DNS socket, so that may go too.
+
+**What it costs.** 15-25 hours: the `Device` shim, the clock, the poll loop, a
+socket layer that the browser and any future program can share, and tests that
+compare its behaviour against what `net.rs` already proves (the same handshake,
+the same 512-byte response, plus the retransmission and segmentation cases that
+are the point of the change).
+
+**What could make it not fit.** If the kernel's allocator cannot give smoltcp
+stable buffers across a `poll`, or if the version's MSRV is above this toolchain
+- it declares `rust-version = "1.91"` and `edition = "2024"`, which is the first
+thing to check. If either blocks, the answer is to take the parts that do not
+need them, not to write a TCP stack from scratch by default.
+
+## mbedTLS, priced on this target
+
+mbedTLS is the choice: Apache-2.0 (dual-licensed with GPL-2.0-or-later, so take
+the Apache), C, built for embedded targets, and it has an X.509 parser and a
+TLS 1.3 client. It also needs nothing this target cannot give it:
+
+* **No assembly.** `MBEDTLS_HAVE_ASM` off, `MBEDTLS_AESNI_C` off: the C paths
+  for AES, SHA-256, X25519 and the bignum arithmetic are what run, which is the
+  same decision already taken for libwebp's SIMD variants.
+* **A config header**, which is how it is meant to be built and how libwebp and
+  Lexbor are already built here: one `mbedtls_config.h` naming only the modules
+  we want, compiled by the same `gcc -ffreestanding` the port uses (with the C++
+  caveat from tonight: the C++ units are the ones that must not be freestanding).
+* **An entropy source.** TLS needs real randomness. `RDRAND` if the CPU has it,
+  a TSC-jitter pool if not, and a stated fallback if neither - mbedTLS will run
+  with a weak entropy source and that would be a silent lie, so the config will
+  refuse to build without one.
+* **A transport.** `mbedtls_ssl_set_bio` over our TCP socket: two callbacks, send
+  and receive, and that is the whole coupling.
+* **Timing.** `mbedtls_timing_get_ms` from the TSC, and the same clock question
+  the certificate dates have.
+
+**What it costs.** 20-30 hours: the config, the build integration, entropy,
+the BIO, the X.509 verification callback wired to the bundled trust store, and a
+test that completes a handshake against a real server from the target.
+
 ## What it costs
 
 | step | hours |
 | --- | --- |
-| stage three: NIC, ARP, IPv4, ICMP, UDP, DNS | 30-50 |
-| stage three: TCP (handshake, retransmit, window, close) | 25-40 |
-| TLS 1.3 handshake and record layer | 25-35 |
-| the primitives: SHA-256, HKDF, AES-GCM, ChaCha20-Poly1305, X25519, and the RSA-PSS and ECDSA verifiers | 40-60 to write; 15-25 to take from a permissive source and test |
-| X.509 parsing and chain building | 15-25 |
-| the trust store, and the clock's honesty | 5-10 |
-| **total** | **140-220 hours** |
+| the network, made real: smoltcp's `Device`, clock, poll, sockets | 15-25 |
+| the network's missing behaviour if smoltcp does not fit: retransmission, segmentation, windows, several connections | 25-40 |
+| mbedTLS on this target: config, build, entropy, BIO | 20-30 |
+| X.509 verification, chain building and the trust store | 15-25 |
+| the clock's honesty in the UI | 5-10 |
+| **total** | **80-130** |
 
-That is not a weekend and the plan says so. It is also the largest single thing
-between this machine and a browser that can open a page on the internet, which is
-why it comes before JavaScript: a page that opens and renders without its scripts
-is worth more than a page that runs scripts and cannot be fetched.
+That is the honest size now that the premise is right: the network is a
+replacement of a working thing rather than a green field, and TLS is a library
+with a config rather than a hand-written protocol.
 
 ## The first step, when the time comes
 
-Stage three, and inside it the smallest thing that can be proved: a NIC driver
-that sends and receives one frame, with the runner's QEMU in user-mode networking
-as the other end. Everything above it - ARP, IP, TCP, TLS - is built on a frame
-that actually moved.
+Not a NIC driver: there is one, and it has moved frames. The first step is the
+smoltcp fit check, which is cheap and decides everything after it: take the
+crate, write the `Device` shim over the 82574L's rings, and make it complete the
+same handshake and the same 512-byte response that `net.rs` already proves. If
+that works, the network stage is a replacement with a test that says the new one
+is at least as good. If it does not, the doc says what blocked it before any
+behaviour is rewritten.
