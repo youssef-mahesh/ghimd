@@ -530,7 +530,11 @@ impl View {
 
     pub fn subtitle(self) -> &'static str {
         match self {
-            View::Overview => "what this machine is doing",
+            // "what this machine is doing" was one character too long for the
+            // header at a 1024-wide layout and wrapped: it read "doin" with the
+            // "g" on the next line. A subtitle that wraps is a subtitle that is
+            // the wrong length, so it is a shorter sentence, not a smaller type.
+            View::Overview => "what this machine does",
             View::System => "measured, not estimated",
             View::Input => "live, from the controller",
             View::Settings => "and the one thing that changes them",
