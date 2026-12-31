@@ -1,0 +1,295 @@
+/*
+ * litehtml's document_container, implemented for this machine.
+ *
+ * litehtml asks its embedder for everything it does not own: a font handle and
+ * its metrics, text measurement, and every drawing operation. This is that
+ * layer. The drawing goes through four functions in Rust, which paint into the
+ * same surface the kernel gave this program, so what litehtml draws is what the
+ * screen shows.
+ *
+ * What is deliberately thin here, and why it is written down rather than hidden:
+ *   - images: this browser has no image decoder, so load_image() does nothing and
+ *     get_image_size() answers zero. A page whose hero is a picture shows the
+ *     picture's box and no picture.
+ *   - borders: drawn as four solid edges, which is right for a solid border and
+ *     an approximation for anything else.
+ *   - gradients: the first stop's colour fills the box. A gradient is a gradient
+ *     later.
+ */
+
+#include <stddef.h>
+#include <litehtml.h>
+
+extern "C" {
+void ghimd_say(const char *text, size_t length);
+void ghimd_paint_rect(int x, int y, int width, int height, unsigned int rgba);
+void ghimd_paint_text(int x, int baseline, const char *text, size_t length, int px,
+                      unsigned int rgba);
+int ghimd_text_width(const char *text, size_t length, int px);
+}
+
+namespace {
+
+litehtml::position current_clip;
+
+unsigned int
+rgba_of(litehtml::web_color color)
+{
+    return ((unsigned int) color.red << 24) | ((unsigned int) color.green << 16)
+           | ((unsigned int) color.blue << 8) | (unsigned int) color.alpha;
+}
+
+}  // namespace
+
+class ghimd_container : public litehtml::document_container
+{
+public:
+    litehtml::uint_ptr create_font(const litehtml::font_description &descr,
+                                   const litehtml::document *,
+                                   litehtml::font_metrics *metrics) override
+    {
+        const int px = (int) descr.size;
+        if (metrics != nullptr) {
+            metrics->height = px * 4 / 3;
+            metrics->ascent = px;
+            metrics->descent = px / 3;
+            metrics->x_height = px / 2;
+            metrics->draw_spaces = true;
+        }
+        return (litehtml::uint_ptr) (long) px;
+    }
+
+    void delete_font(litehtml::uint_ptr) override {}
+
+    litehtml::pixel_t text_width(const char *text, litehtml::uint_ptr font) override
+    {
+        const int px = (int) (long) font;
+        size_t length = 0;
+        while (text[length] != '\0') {
+            length++;
+        }
+        return (litehtml::pixel_t) ghimd_text_width(text, length, px);
+    }
+
+    void draw_text(litehtml::uint_ptr, const char *text, litehtml::uint_ptr font,
+                   litehtml::web_color color, const litehtml::position &pos) override
+    {
+        const int px = (int) (long) font;
+        size_t length = 0;
+        while (text[length] != '\0') {
+            length++;
+        }
+        /* litehtml hands the baseline as pos.y, which is what the type code wants. */
+        ghimd_paint_text((int) pos.x, (int) pos.y, text, length, px, rgba_of(color));
+    }
+
+    litehtml::pixel_t pt_to_px(float pt) const override
+    {
+        return (litehtml::pixel_t) (pt * 4.0f / 3.0f);
+    }
+
+    litehtml::pixel_t get_default_font_size() const override { return 16; }
+
+    const char *get_default_font_name() const override { return "IBM Plex Sans"; }
+
+    void draw_list_marker(litehtml::uint_ptr, const litehtml::list_marker &marker) override
+    {
+        const int size = (int) (marker.pos.width > 0 ? marker.pos.width : 6);
+        ghimd_paint_rect((int) marker.pos.x, (int) marker.pos.y, size,
+                         (int) (marker.pos.height > 0 ? marker.pos.height : size),
+                         rgba_of(marker.color));
+    }
+
+    void load_image(const char *, const char *, bool) override {}
+
+    void get_image_size(const char *, const char *, litehtml::size &size) override
+    {
+        size.width = 0;
+        size.height = 0;
+    }
+
+    void draw_image(litehtml::uint_ptr, const litehtml::background_layer &, const std::string &,
+                    const std::string &) override
+    {
+        /* No decoder on this machine yet: the box is laid out, the picture is not
+         * painted. Said here rather than silently skipped. */
+    }
+
+    void draw_solid_fill(litehtml::uint_ptr, const litehtml::background_layer &layer,
+                         const litehtml::web_color &color) override
+    {
+        const litehtml::position &area = layer.border_box;
+        ghimd_paint_rect((int) area.x, (int) area.y, (int) area.width, (int) area.height,
+                         rgba_of(color));
+    }
+
+    void draw_linear_gradient(litehtml::uint_ptr, const litehtml::background_layer &layer,
+                              const litehtml::background_layer::linear_gradient &gradient) override
+    {
+        if (!gradient.color_points.empty()) {
+            draw_solid_fill(0, layer, gradient.color_points.front().color);
+        }
+    }
+
+    void draw_radial_gradient(litehtml::uint_ptr, const litehtml::background_layer &layer,
+                              const litehtml::background_layer::radial_gradient &gradient) override
+    {
+        if (!gradient.color_points.empty()) {
+            draw_solid_fill(0, layer, gradient.color_points.front().color);
+        }
+    }
+
+    void draw_conic_gradient(litehtml::uint_ptr, const litehtml::background_layer &layer,
+                             const litehtml::background_layer::conic_gradient &gradient) override
+    {
+        if (!gradient.color_points.empty()) {
+            draw_solid_fill(0, layer, gradient.color_points.front().color);
+        }
+    }
+
+    void draw_borders(litehtml::uint_ptr, const litehtml::borders &borders,
+                      const litehtml::position &draw_pos, bool) override
+    {
+        const litehtml::border *sides[4] = {&borders.left, &borders.top, &borders.right,
+                                            &borders.bottom};
+        for (int side = 0; side < 4; side++) {
+            const litehtml::border &edge = *sides[side];
+            if (edge.width <= 0) {
+                continue;
+            }
+            const int width = (int) edge.width;
+            switch (side) {
+                case 0:
+                    ghimd_paint_rect((int) draw_pos.x, (int) draw_pos.y, width,
+                                     (int) draw_pos.height, rgba_of(edge.color));
+                    break;
+                case 1:
+                    ghimd_paint_rect((int) draw_pos.x, (int) draw_pos.y,
+                                     (int) draw_pos.width, width, rgba_of(edge.color));
+                    break;
+                case 2:
+                    ghimd_paint_rect((int) (draw_pos.x + draw_pos.width - width),
+                                     (int) draw_pos.y, width, (int) draw_pos.height,
+                                     rgba_of(edge.color));
+                    break;
+                default:
+                    ghimd_paint_rect((int) draw_pos.x,
+                                     (int) (draw_pos.y + draw_pos.height - width),
+                                     (int) draw_pos.width, width, rgba_of(edge.color));
+                    break;
+            }
+        }
+    }
+
+    void set_caption(const char *) override {}
+    void set_base_url(const char *) override {}
+    void link(const std::shared_ptr<litehtml::document> &, const litehtml::element::ptr &) override {}
+    void on_anchor_click(const char *, const litehtml::element::ptr &) override {}
+    void on_mouse_event(const litehtml::element::ptr &, litehtml::mouse_event) override {}
+    void set_cursor(const char *) override {}
+
+    void transform_text(litehtml::string &text, litehtml::text_transform transform) override
+    {
+        if (transform == litehtml::text_transform_capitalize
+            || transform == litehtml::text_transform_uppercase) {
+            for (size_t at = 0; at < text.size(); at++) {
+                if (text[at] >= 'a' && text[at] <= 'z') {
+                    text[at] = (char) (text[at] - 'a' + 'A');
+                }
+            }
+        }
+    }
+
+    void import_css(litehtml::string &text, const litehtml::string &url,
+                    litehtml::string &baseurl) override
+    {
+        /* The page arrives as one file with its stylesheet inside it, because
+         * there is no fetch here yet. */
+        (void) url;
+        text.clear();
+        baseurl.clear();
+    }
+
+    void set_clip(const litehtml::position &pos, const litehtml::border_radiuses &) override
+    {
+        current_clip = pos;
+    }
+
+    void del_clip() override { current_clip = litehtml::position(); }
+
+    void get_viewport(litehtml::position &viewport) const override
+    {
+        viewport.x = 0;
+        viewport.y = 0;
+        viewport.width = viewport_width;
+        viewport.height = viewport_height;
+    }
+
+    litehtml::element::ptr create_element(const char *, const litehtml::string_map &,
+                                          const std::shared_ptr<litehtml::document> &) override
+    {
+        /* nullptr: litehtml builds its own element for every tag it knows, which
+         * is every tag a page uses. A container that answered here would be
+         * replacing its element classes, not extending them. */
+        return nullptr;
+    }
+
+    void get_media_features(litehtml::media_features &media) const override
+    {
+        media.type = litehtml::media_type_screen;
+        media.width = viewport_width;
+        media.height = viewport_height;
+        media.device_width = viewport_width;
+        media.device_height = viewport_height;
+        media.color = 8;
+        media.color_index = 256;
+        media.monochrome = 0;
+        media.resolution = 96;
+    }
+
+    void get_language(litehtml::string &language, litehtml::string &culture) const override
+    {
+        language = "en";
+        culture = "";
+    }
+
+    int viewport_width = 1280;
+    int viewport_height = 800;
+};
+
+extern "C" litehtml::document_container *
+ghimd_container_create(int width, int height)
+{
+    ghimd_container *container = new ghimd_container();
+    container->viewport_width = width;
+    container->viewport_height = height;
+    return container;
+}
+
+// ---------------------------------------------------------------------------
+// The page, from bytes to pixels, in one call.
+
+#include <litehtml.h>
+
+extern "C" int
+ghimd_render_page(litehtml::document_container *container, const char *html, size_t length,
+                  int width, int height)
+{
+    std::string source(html, length);
+    litehtml::estring coded(source);
+    litehtml::document::ptr document = litehtml::document::createFromString(coded, container);
+
+    if (!document) {
+        ghimd_say("page: DEFECT, no document\n", 26);
+        return -1;
+    }
+    ghimd_say("page: the document is built\n", 28);
+
+    document->render(width);
+    ghimd_say("page: it is laid out\n", 22);
+
+    document->draw((litehtml::uint_ptr) 0, 0, 0, 0);
+    ghimd_say("page: it is painted\n", 21);
+
+    return (int) document->height();
+}

@@ -94,3 +94,33 @@ page arrives, and it is why the arena size is printed beside it.
   Nothing calls it yet - the document_container is next - so the link drops it
   and the image is unchanged. The test the first patch needs (a custom property
   inherited from a grandparent to a grandchild) arrives with the container.
+
+## The page, the container, and where it stops (31 December 2026)
+
+`prog/browser/port/container.cpp` is litehtml's `document_container`: fonts and
+their metrics, text measurement and every drawing operation, each one going
+through four functions in Rust that paint into the screen the kernel handed this
+program. `prog/browser/page/` holds the pages: `index.html` is
+youssef-mahesh.pages.dev with its stylesheet inlined (there is no fetch here yet,
+and the site is HTTPS, which this stack does not speak), and `first.html` is a
+four-line page that exists so the container can be proved before a real one is
+laid out.
+
+It does not paint yet. On the target, `document::createFromString` faults:
+address `0X28`, which is a null pointer plus the offset of a `std::function`'s
+invoker, reached from code that reads `0x20`/`0x28` off the same object. The
+fault is the same for the four-line page and for his site, so it is in the path
+every page takes, not in the stylesheet.
+
+Two things are ruled out: the red-black tree operations in `port/stdcxx.cpp`
+(they pass on the host under a 40-insert, 2-erase, lookup test) and the page
+itself (a 233-byte page with no stylesheet faults the same way).
+
+Next: build the same container and the same page on the host, where a debugger
+and prints exist, and see whether the fault follows the page or the shim. If it
+follows the shim, the fix is in `port/stdcxx.cpp`; if it does not, it is
+litehtml's own construction path and the evidence for route 2 (ADR 0005) arrives
+early.
+
+The boot stops before the render, deliberately: a program that dies is not
+evidence, and one that quietly skips is worse than one that says where it stops.

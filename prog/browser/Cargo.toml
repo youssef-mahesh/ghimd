@@ -14,3 +14,6 @@ bench = false
 
 [dependencies]
 abi = { package = "ghimd-abi", path = "../../crates/abi" }
+gfx = { package = "ghimd-gfx", path = "../../crates/gfx" }
+tokens = { package = "ghimd-tokens", path = "../../crates/tokens" }
+ty = { package = "ghimd-type", path = "../../crates/type" }

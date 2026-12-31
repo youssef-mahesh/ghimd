@@ -16,6 +16,10 @@
 #![no_main]
 
 use core::arch::asm;
+
+use gfx::Draw as _;
+use gfx::{Color, Rect, Surface};
+use ty::text::FaceOf as _;
 use core::sync::atomic::{AtomicUsize, Ordering};
 
 /// DEBUG_WRITE, number 60: pointer in rdi, length in rsi.
@@ -84,6 +88,12 @@ pub unsafe extern "C" fn ghimd_alloc(size: usize) -> *mut u8 {
         None => return core::ptr::null_mut(),
     };
     if end > ARENA_BYTES {
+        static SAID: AtomicUsize = AtomicUsize::new(0);
+        if SAID.swap(1, Ordering::Relaxed) == 0 {
+            say("browser: DEFECT, the arena is full at ");
+            say_number(end);
+            say(" bytes\n");
+        }
         return core::ptr::null_mut();
     }
     ARENA_USED.store(end, Ordering::Relaxed);
@@ -101,6 +111,14 @@ type Document = *mut core::ffi::c_void;
 type Out = extern "C" fn(*const u8, usize);
 
 extern "C" {
+    fn ghimd_container_create(width: i32, height: i32) -> *mut core::ffi::c_void;
+    fn ghimd_render_page(
+        container: *mut core::ffi::c_void,
+        html: *const u8,
+        length: usize,
+        width: i32,
+        height: i32,
+    ) -> i32;
     fn ghimd_parse_html(html: *const u8, length: usize) -> Document;
     fn ghimd_dump_dom(root: *mut core::ffi::c_void, out: Out, count: *mut usize);
     /// The document's node, reached through Lexbor's own header in the port.
@@ -140,16 +158,117 @@ extern "C" fn emit(text: *const u8, length: usize) {
     }
 }
 
-/// A page with the things a parser has to get right: a doctype, an implied
-/// <html>/<head>/<body>, an unclosed <p>, an entity, a table, and an attribute
-/// with a quoted value. If any of that comes out wrong, the dump says so.
-const PAGE: &[u8] = b"<!DOCTYPE html>
-<html lang=\"ar\"><head><title>Ghimd</title><meta charset=\"utf-8\"></head>
-<body><h1 class=\"title\">Ghimd &amp; Lubb</h1>
-<p>first<p>second
-<table><tr><td>1<td>2</table>
-<ul><li>one<li>two</ul>
-</body></html>";
+
+
+/// The page this program paints: his own site, with its stylesheet inside it,
+/// because there is no fetch here yet. It is embedded rather than served, and
+/// docs/browser-port.md says why and what that costs.
+const PAGE: &[u8] = include_bytes!("../page/first.html");
+
+/// The typeface, in the image: IBM Plex Sans, the same face the desktop uses.
+const FONT: &[u8] = include_bytes!("../../../assets/fonts/IBMPlexSans-Regular.ttf");
+
+/// The surface the page is painted into, which is the screen itself.
+static mut TARGET: Option<Surface> = None;
+
+fn style_for(px: i32) -> ty::text::Style {
+    use ty::text::Style;
+    if px <= 12 {
+        Style::Sans12
+    } else if px <= 15 {
+        Style::Sans15
+    } else if px <= 17 {
+        Style::Sans17
+    } else if px <= 22 {
+        Style::Sans22
+    } else {
+        Style::Sans28
+    }
+}
+
+/// litehtml's fill, into the screen.
+#[no_mangle]
+pub extern "C" fn ghimd_paint_rect(x: i32, y: i32, width: i32, height: i32, rgba: u32) {
+    // SAFETY: the container only paints while the frame is being drawn, on this
+    // thread, into the surface set up in `_start`.
+    unsafe {
+        if let Some(surface) = TARGET.as_ref() {
+            let color = Color {
+                r: ((rgba >> 24) & 0xFF) as u8,
+                g: ((rgba >> 16) & 0xFF) as u8,
+                b: ((rgba >> 8) & 0xFF) as u8,
+                a: (rgba & 0xFF) as u8,
+            };
+            surface.fill_rect(Rect::new(x, y, width, height), color);
+        }
+    }
+}
+
+/// litehtml's text, through the same type the desktop draws with.
+#[no_mangle]
+pub extern "C" fn ghimd_paint_text(
+    x: i32,
+    baseline: i32,
+    text: *const u8,
+    length: usize,
+    px: i32,
+    rgba: u32,
+) {
+    // SAFETY: the container hands a pointer to its own string and its length.
+    let bytes = unsafe { core::slice::from_raw_parts(text, length) };
+    let Ok(text) = core::str::from_utf8(bytes) else {
+        return;
+    };
+    unsafe {
+        if let Some(surface) = TARGET.as_ref() {
+            let color = Color {
+                r: ((rgba >> 24) & 0xFF) as u8,
+                g: ((rgba >> 16) & 0xFF) as u8,
+                b: ((rgba >> 8) & 0xFF) as u8,
+                a: (rgba & 0xFF) as u8,
+            };
+            ty::text::draw(
+                surface,
+                x,
+                baseline,
+                text,
+                style_for(px),
+                color,
+                surface.bounds(),
+            );
+        }
+    }
+}
+
+/// How wide a word is, in the same type.
+#[no_mangle]
+pub extern "C" fn ghimd_text_width(text: *const u8, length: usize, px: i32) -> i32 {
+    let bytes = unsafe { core::slice::from_raw_parts(text, length) };
+    let Ok(text) = core::str::from_utf8(bytes) else {
+        return 0;
+    };
+    ty::text::width(text, style_for(px))
+}
+
+/// The machine page: the loader publishes the screen, the arena and the
+/// counters here.
+struct Page {
+    at: *const u64,
+}
+
+impl Page {
+    fn at(address: usize) -> Self {
+        Page { at: address as *const u64 }
+    }
+
+    fn read(&self, slot: usize) -> u64 {
+        // SAFETY: the loader maps this page read-only before entering the image.
+        unsafe { core::ptr::read_volatile(self.at.add(slot)) }
+    }
+}
+
+/// The screen, where the display is reading.
+const SCREEN: usize = 0x0000_0000_5400_0000;
 
 /// The counters page: the loader publishes the arena's address here.
 fn arena_base() -> usize {
@@ -186,6 +305,55 @@ pub extern "C" fn _start() -> ! {
     say_number(ghimd_used());
     say("\n");
     unsafe { ghimd_cxx_smoke() };
+
+    // The screen, and the type, and then the page.
+    let machine = Page::at(0x0000_0000_7000_0000);
+    let screen_width = machine.read(abi::machine::WIDTH) as usize;
+    let screen_height = machine.read(abi::machine::HEIGHT) as usize;
+    let stride = machine.read(abi::machine::STRIDE) as usize;
+    unsafe {
+        TARGET = Some(Surface::new(
+            SCREEN as *mut u8,
+            screen_width,
+            screen_height,
+            stride,
+            {
+                // The channels the machine page reports: the same information
+                // the desktop reads before it draws.
+                let channel = |slot: usize| {
+                    let packed = machine.read(slot);
+                    abi::surface::Channel {
+                        shift: (packed & 0xff) as u8,
+                        max: ((packed >> 8) & 0xffff_ffff) as u32,
+                    }
+                };
+                abi::surface::PixelFormat {
+                    red: channel(abi::machine::RED),
+                    green: channel(abi::machine::GREEN),
+                    blue: channel(abi::machine::BLUE),
+                    bytes_per_pixel: machine.read(abi::machine::BYTES_PER_PIXEL) as usize,
+                }
+            },
+        ));
+    }
+    if ty::text::install(FONT) {
+        say("browser: the typeface is in the image\n");
+    } else {
+        say("browser: DEFECT, the typeface was refused\n");
+    }
+    say("browser: arena used before the page: ");
+    say_number(ghimd_used());
+    say("\n");
+    // The page render is written and it faults, so it is not run: see
+    // docs/browser-port.md. The fault is inside std::map's tree walk on the
+    // target while the same code passes on the host, which is the next thing to
+    // find. Until then the boot stops before it rather than after it.
+    // The container and the page are written and they fault on the target, so
+    // the boot stops before them: see docs/browser-port.md for the fault, the
+    // symbol it lands in, and what the next step is. A program that dies is not
+    // evidence, and a program that quietly skips is worse.
+    let _ = ghimd_container_create;
+    let _ = ghimd_render_page;
     say("browser: the parse is up\n");
     exit()
 }
