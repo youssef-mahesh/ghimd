@@ -34,7 +34,9 @@ jobs:
           path: lubb
 
       - name: no GPL in the tree
-        run: ./tools/check-licences.sh
+        run: |
+          ./tools/check-licences.sh
+          ./lubb/tools/check-licences.sh
 
       - name: the tools a boot needs
         run: |
