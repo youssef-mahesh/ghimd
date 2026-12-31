@@ -269,6 +269,25 @@ def main():
     if count == 0:
         print("no <style> block in %s: nothing resolved" % args.page, file=sys.stderr)
 
+    # One layout workaround, narrow and named. litehtml sizes an absolutely
+    # positioned box after it has laid its children out, so a flex column that
+    # is `position:absolute; inset:0` gets the right 1264x800 box and its
+    # children stacked from the top: justify-content:flex-end had a free space
+    # of zero when it ran. The hero is already a flex column with justify-end,
+    # which is exactly what the absolute form was emulating, so laying the copy
+    # out in flow puts it where the design wants it - measured, the heading and
+    # the buttons move from the top of the hero to its bottom.
+    #
+    # It is keyed on the class list rather than on a selector so that it cannot
+    # quietly affect anything else, and it disappears the day the engine sizes
+    # the box before its content.
+    WORKAROUNDS = [
+        ("xl:absolute xl:inset-0 xl:flex-none xl:justify-end",
+         "xl:flex-none xl:justify-end"),
+    ]
+    for old_classes, new_classes in WORKAROUNDS:
+        text = text.replace(old_classes, new_classes)
+
     out = args.out or args.page
     open(out, "w", encoding="utf-8").write(text)
     print("in %d style block(s): %d clamp(), %d calc(), %d inset shorthands, "
