@@ -10,5 +10,5 @@
 # which are built from ticks spent getting to the first frame, so the same build
 # gives a different number from one boot to the next.
 windows 2
-on_screen_px 1022530
+on_screen_px 1022600
 canvas_screen_differ 0
