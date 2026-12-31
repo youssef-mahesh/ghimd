@@ -135,18 +135,7 @@ fn prepare_litehtml(vendor: &Path, out: &Path) -> PathBuf {
     names.sort();
 
     for patch in &names {
-        let status = Command::new("patch")
-            .args(["-p1", "--forward", "--silent", "-i"])
-            .arg(patch)
-            .current_dir(&to)
-            .status()
-            .unwrap_or_else(|error| panic!("patch could not be run for {}: {}", patch.display(), error));
-        assert!(
-            status.success(),
-            "{} did not apply to litehtml {}",
-            patch.display(),
-            from.display()
-        );
+        apply_patch(patch, &to);
     }
 
     to
@@ -180,4 +169,64 @@ fn collect_cpp(dir: &Path, into: &mut Vec<PathBuf>) {
             into.push(path);
         }
     }
+}
+
+/// Applies one unified diff to the tree at `root`.
+///
+/// The patches are the record (vendor/patches/README.md says what each hunk does
+/// and why), so this reads them rather than carrying a second copy of the edits
+/// in code. It is a diff applier, not `patch`: a build step that needs a tool the
+/// runner may not have is a build that fails for the wrong reason, and this one
+/// failed that way once already.
+fn apply_patch(patch: &Path, root: &Path) {
+    let text = std::fs::read_to_string(patch).unwrap();
+    let mut file: Option<PathBuf> = None;
+    let mut hunks: Vec<(String, String)> = Vec::new();
+    let mut before = String::new();
+    let mut after = String::new();
+
+    for line in text.lines() {
+        if let Some(rest) = line.strip_prefix("+++ ") {
+            let name = rest.trim();
+            let name = name.strip_prefix("b/").unwrap_or(name);
+            file = Some(root.join(name));
+        } else if line.starts_with("@@") {
+            before.clear();
+            after.clear();
+        } else if let Some(rest) = line.strip_prefix('-') {
+            if !line.starts_with("--- ") {
+                before.push_str(rest);
+                before.push('\n');
+            }
+        } else if let Some(rest) = line.strip_prefix('+') {
+            after.push_str(rest);
+            after.push('\n');
+        } else if let Some(rest) = line.strip_prefix(' ') {
+            before.push_str(rest);
+            before.push('\n');
+            after.push_str(rest);
+            after.push('\n');
+        } else if line.trim().is_empty() && !before.is_empty() {
+            // The blank line a diff uses to separate a context line that is
+            // itself blank from the header.
+            before.push('\n');
+            after.push('\n');
+        }
+    }
+
+    hunks.push((before, after));
+
+    let path = file.unwrap_or_else(|| panic!("{} names no file", patch.display()));
+    let source = std::fs::read_to_string(&path)
+        .unwrap_or_else(|error| panic!("{} could not be read: {}", path.display(), error));
+    let (before, after) = &hunks[0];
+    let matches = source.matches(before.as_str()).count();
+    assert!(
+        matches == 1,
+        "{} does not match exactly once in {} (found {})",
+        patch.display(),
+        path.display(),
+        matches
+    );
+    std::fs::write(&path, source.replacen(before.as_str(), after, 1)).unwrap();
 }

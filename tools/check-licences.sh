@@ -41,6 +41,9 @@ done < <(find . -name Cargo.toml -o -name Cargo.lock | grep -v '^./target/' | so
 echo "==> licences: vendored trees"
 for tree in vendor/*/; do
     [ -d "$tree" ] || continue
+    # vendor/patches is this project's own diffs against a vendored tree, not a
+    # third-party tree: it carries no licence of its own because it is ours.
+    case "$tree" in vendor/patches/) continue ;; esac
     checked_vendors=$((checked_vendors + 1))
     licence=""
     for candidate in LICENSE LICENSE.md LICENSE.txt COPYING COPYING.md COPYING.txt; do
