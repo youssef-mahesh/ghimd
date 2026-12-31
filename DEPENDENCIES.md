@@ -184,3 +184,22 @@ Both are read from their own licence files, and both are pinned to a commit.
 Neither is GPL: NetSurf's engine, which is the obvious alternative, is GPL-2.0
 with an OpenSSL exception, and that is what ADR 0005 rules out. The check is
 `tools/check-licences.sh`, run by CI on every push.
+
+## 8. Vendored source: mbedTLS (added 1 January 2027, ADR 0006)
+
+| tree | version | licence, read from the tree | what is taken | obligation |
+| --- | --- | --- | --- | --- |
+| `vendor/mbedtls/` | 3.6.4 (`git clone --branch v3.6.4`) | Apache-2.0 OR GPL-2.0-or-later (`vendor/mbedtls/LICENSE`, first paragraph) | **Apache-2.0**, recorded in `vendor/mbedtls/TAKEN-UNDER` | the Apache notice and patent clause travel with the tree; the GPL option is not taken and grants nothing here |
+
+`library/` and `include/` are the tree, and `LICENSE` travels with them; the
+upstream build system, tests, programs and docs are not vendored. The
+configuration this project compiles it with is `prog/browser/mbedtls/config.h`,
+which is ours and names only what a TLS 1.3 client and an X.509 parser need. What
+that configuration leaves for us to provide - 18 symbols, measured, not assumed -
+is listed in `docs/tls.md`.
+
+The gate reads this tree as a dual grant with a recorded choice: it prints
+`vendor/mbedtls/: Apache-2.0, taken from vendor/mbedtls/LICENSE which also offers
+a copyleft option`, and it refuses the tree if the LICENSE ever stops offering the
+option that `TAKEN-UNDER` names.
+
