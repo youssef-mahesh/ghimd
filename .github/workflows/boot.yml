@@ -360,10 +360,15 @@ jobs:
       # file in a public repository, readable by anyone, and the next attempt is
       # made against what actually happened rather than against a guess.
       - name: hand the guest's log back through the branch
-        if: failure()
+        if: always()
         env:
           GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
         run: |
+          # `if: always()`, not `if: failure()`: a green run's log is evidence
+          # too, and a step that only runs when something is wrong is a step that
+          # is never tested. It was never tested - it failed with "fatal: not in a
+          # git directory" the one time it ran, because this container's checkout
+          # does not leave a repository in the working directory.
           mkdir -p ci-logs
           cp build/kbd-serial.txt ci-logs/usb-keyboard.txt 2>/dev/null || true
           cp build/kbd-serial.log ci-logs/usb-keyboard.raw 2>/dev/null || true
@@ -376,6 +381,19 @@ jobs:
             tail -40 ci-logs/usb-keyboard.txt
             echo "== the USB and input lines =="
             grep -a -E "usb: |input: |machine: input|usb: DEFECT" ci-logs/usb-keyboard.txt | head -40 || true
+          fi
+          # A repository to commit into, whatever the container's checkout left
+          # behind: if this working directory is not one, clone the branch into a
+          # scratch directory and put the log there. Two lines of configuration
+          # and a directory that is known to be a repository, instead of a step
+          # that fails only when it is needed.
+          if [ ! -d .git ]; then
+            git clone --depth 1 --branch "${GITHUB_REF_NAME}" \
+              "https://x-access-token:${GITHUB_TOKEN}@github.com/${GITHUB_REPOSITORY}.git" /tmp/handback
+            cp -f ci-logs/* /tmp/handback/ 2>/dev/null || true
+            cd /tmp/handback
+            mkdir -p ci-logs
+            cp -f "${GITHUB_WORKSPACE}"/ci-logs/* ci-logs/ 2>/dev/null || true
           fi
           git config user.name "Youssef Mahesh"
           git config user.email "youssefmahesh@gmail.com"
