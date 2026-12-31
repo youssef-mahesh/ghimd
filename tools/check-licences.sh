@@ -71,6 +71,29 @@ for tree in vendor/*/; do
     fi
 done
 
+# A library's licence is not the licence of everything in its repository. Two
+# cases are already known and both are traps:
+#   * libstdc++ is GPLv3 with the GCC Runtime Library Exception, so linking
+#     against it is allowed and copying its source into this tree is not;
+#   * picolibc is BSD-like, but three of its files are not: test/printf-tests.c
+#     and test/testcases.c are GPLv2 or later, and
+#     scripts/GeneratePicolibcCrossFile.sh is AGPLv3 or later.
+# The header scan below would catch those three if they arrived as source files
+# with their notices intact. It would not catch them if the notice were trimmed
+# in a vendoring step, so the paths themselves are checked here as well.
+echo "==> licences: known copyleft paths inside permissive libraries"
+for path in \
+    vendor/picolibc/test/printf-tests.c \
+    vendor/picolibc/test/testcases.c \
+    vendor/picolibc/scripts/GeneratePicolibcCrossFile.sh \
+    vendor/libstdcxx \
+    vendor/gcc; do
+    if [ -e "$path" ]; then
+        echo "FAIL: $path is a copyleft file from a permissive-looking library; it must not be vendored"
+        status=1
+    fi
+done
+
 echo "==> licences: copied source headers"
 while IFS= read -r source; do
     case "$source" in ./tools/check-licences.sh) continue ;; esac

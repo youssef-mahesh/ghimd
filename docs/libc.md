@@ -22,6 +22,15 @@ the three is part of the library; the tests and the helper script are excluded
 from a vendored tree and the rest of the source is BSD-like. The upstream README
 says the same in its own words.
 
+That exclusion is a rule, not a one-off decision made while vendoring, and it
+belongs beside the libstdc++ rule: libstdc++ is GPLv3 with the GCC Runtime
+Library Exception, so linking against it is allowed and copying its source into
+this tree is not. A vendored picolibc is the same shape of trap, because the
+library's licence is not the licence of everything in its repository. Whoever
+vendors it deletes those three paths, and `tools/check-licences.sh` must fail if
+any of them arrives - the check is what makes the rule hold after the person who
+wrote this paragraph has forgotten it.
+
 musl is a worse fit than it looks. It is MIT and it is small, but every
 interface it offers is expressed in terms of Linux system calls - `syscall_arch.h`
 issues the `syscall` instruction - so on a target with no kernel the first job is
@@ -72,8 +81,15 @@ red-black tree stays ours too.
 
 x86_64 is listed upstream as "native and Linux hosted, for testing": there is a
 machine directory and a build path, but a bare-metal x86_64 build is not a
-configuration upstream validates, so the estimate carries that risk rather than
-hiding it.
+configuration upstream validates. The 9.5-15.5 hours is therefore an estimate
+with a real chance of a surprise in it, and the surprise is most likely in the
+two steps with the widest ranges: the cross file, where a target nobody upstream
+builds may want flags the port does not currently pass, and the `sbrk` layer,
+where picolibc's allocator and our arena have to agree about alignment and about
+what happens when the arena runs out. Both are bounded by being written down
+here rather than discovered later: if the cross file fights back, the fallback is
+to build picolibc's sources with the port's existing freestanding flags and skip
+meson, which costs a day of the estimate but removes the unknown.
 
 ## Faults it would have prevented
 
