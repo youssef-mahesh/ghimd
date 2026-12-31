@@ -151,6 +151,30 @@ stable buffers across a `poll`, or if the version's MSRV is above this toolchain
 thing to check. If either blocks, the answer is to take the parts that do not
 need them, not to write a TCP stack from scratch by default.
 
+## The fit check, run
+
+The two things that could have stopped smoltcp before any work started were the
+toolchain and the shape of the socket layer. Both are answered:
+
+* **The toolchain takes it.** This repository pins `nightly`; the machine has
+  rustc 1.103.0-nightly (86e1353db 2026-12-29). smoltcp 0.14.0 declares
+  `rust-version = "1.91"` and `edition = "2024"`, which is 1.85 and later, so
+  both are satisfied with room to spare. That was the ten-minute fact worth
+  knowing first, and it is a fact rather than a hope.
+* **It builds for `x86_64-unknown-none` with no allocator.** A scratch crate with
+  `default-features = false` and `medium-ethernet, proto-ipv4, socket-tcp,
+  socket-udp, socket-dhcpv4, proto-dhcpv4, socket-dns` compiles, and so does the
+  code that matters: a `Device` implementation over fixed buffers, an
+  `Interface` with a static IPv4 address, a `SocketSet` over a fixed
+  `[SocketStorage; N]`, and a `TcpSocket` over fixed `SocketBuffer`s. Nothing in
+  that path needs an allocator, which is the property the kernel cares about.
+
+What is left is the part that cannot be done in a scratch crate: the `Device`
+over the 82574L's actual descriptor rings, the clock from the TSC, the poll loop,
+and the test that says it completes the same handshake and the same 512-byte
+response that `net.rs` already proves. That is the day, and if it overruns the
+answer is to keep `net.rs` and harden it rather than to force the swap.
+
 ## mbedTLS, priced on this target
 
 mbedTLS is the choice: Apache-2.0 (dual-licensed with GPL-2.0-or-later, so take
