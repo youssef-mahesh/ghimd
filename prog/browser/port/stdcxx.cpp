@@ -10,6 +10,15 @@
  * libstdc++'s whole surface, and the list is recorded in docs/stdcxx.md: the
  * twenty symbols here are what litehtml and the smoke test actually reach.
  *
+ * Where the algorithms come from, and where they do not: libstdc++ is GPLv3 with
+ * the GCC Runtime Library Exception. The exception lets a program link against
+ * it; it does not let its source be copied into an MIT repository, and no
+ * licence checker can see a copied algorithm. So the red-black tree here is
+ * written from the textbook description (CLRS, part III) - the same shape the
+ * BSDs' sys/tree.h uses - and not transcribed from libstdc++, even though that
+ * file is the one whose ABI these symbols have to match. Read it to know what
+ * the shape must be; write the shape yourself.
+ *
  * Two rules the file keeps:
  *   - a string is a string: the storage layout is libstdc++'s (a pointer, a
  *     length, and sixteen bytes that are either the local buffer or the

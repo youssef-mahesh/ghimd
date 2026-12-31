@@ -116,6 +116,26 @@ Two things are ruled out: the red-black tree operations in `port/stdcxx.cpp`
 (they pass on the host under a 40-insert, 2-erase, lookup test) and the page
 itself (a 233-byte page with no stylesheet faults the same way).
 
+### The lesson the shim taught, in one line
+
+A test smaller than the real workload is a test that agrees with you. The
+red-black tree in `port/stdcxx.cpp` passes a 40-insert map test and a 60-key
+iteration check, and still corrupts the heap under the 6000-step test the page
+itself amounts to. The 6000-step test lives in `tools/stdcxx-repro.sh`'s
+neighbourhood for that reason: a shim function that libstdc++ also provides is
+tested by linking ours in front of theirs on the host and running the page, and
+by a stress test at least as large as the real one.
+
+### Where the algorithms come from
+
+libstdc++ is GPLv3 with the GCC Runtime Library Exception: the exception covers
+linking, not copying its source into an MIT repository. The tree and list
+algorithms here are written from the textbook description (CLRS part III) and
+from the shape the BSDs' `sys/tree.h` uses, not transcribed from libstdc++ -
+whose file is read only to know which symbols and which ABI the compiler
+expects. `tools/check-licences.sh` cannot see a copied algorithm, so the rule
+lives in the file's own header as well as here.
+
 Next: build the same container and the same page on the host, where a debugger
 and prints exist, and see whether the fault follows the page or the shim. If it
 follows the shim, the fix is in `port/stdcxx.cpp`; if it does not, it is
