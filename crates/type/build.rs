@@ -44,7 +44,7 @@ struct Style {
     size_px: f32,
 }
 
-const STYLES: [Style; 7] = [
+const STYLES: [Style; 17] = [
     Style { ident: "SANS_12", file: "IBMPlexSans-Regular.ttf", size_px: 12.0 },
     Style { ident: "SANS_15", file: "IBMPlexSans-Regular.ttf", size_px: 15.0 },
     Style { ident: "SANS_17", file: "IBMPlexSans-Medium.ttf", size_px: 17.0 },
@@ -54,6 +54,16 @@ const STYLES: [Style; 7] = [
     // toward white; hierarchy belongs in the type, not in a colour the floor
     // forbids.
     Style { ident: "SANS_28", file: "IBMPlexSans-SemiBold.ttf", size_px: 28.0 },
+    Style { ident: "SANS_13", file: "IBMPlexSans-Regular.ttf", size_px: 13.0 },
+    Style { ident: "SANS_14", file: "IBMPlexSans-Regular.ttf", size_px: 14.0 },
+    Style { ident: "SANS_16", file: "IBMPlexSans-Regular.ttf", size_px: 16.0 },
+    Style { ident: "SANS_18", file: "IBMPlexSans-Regular.ttf", size_px: 18.0 },
+    Style { ident: "SANS_20", file: "IBMPlexSans-Regular.ttf", size_px: 20.0 },
+    Style { ident: "SANS_24", file: "IBMPlexSans-Regular.ttf", size_px: 24.0 },
+    Style { ident: "SANS_32", file: "IBMPlexSans-Regular.ttf", size_px: 32.0 },
+    Style { ident: "SANS_36", file: "IBMPlexSans-Regular.ttf", size_px: 36.0 },
+    Style { ident: "SANS_48", file: "IBMPlexSans-Regular.ttf", size_px: 48.0 },
+    Style { ident: "SANS_64", file: "IBMPlexSans-Regular.ttf", size_px: 64.0 },
     Style { ident: "MONO_11", file: "IBMPlexMono-Regular.ttf", size_px: 11.0 },
     Style { ident: "MONO_13", file: "IBMPlexMono-Medium.ttf", size_px: 13.0 },
 ];

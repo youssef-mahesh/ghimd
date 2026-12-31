@@ -15,6 +15,26 @@ pub enum Style {
     /// A window's title: the one step above a heading, so a title outranks the
     /// caption under it in the type itself.
     Sans28,
+    /// Browser ladder: a stylesheet asks for this size and the nearest rung draws it.
+    Sans13,
+    /// Browser ladder: a stylesheet asks for this size and the nearest rung draws it.
+    Sans14,
+    /// Browser ladder: a stylesheet asks for this size and the nearest rung draws it.
+    Sans16,
+    /// Browser ladder: a stylesheet asks for this size and the nearest rung draws it.
+    Sans18,
+    /// Browser ladder: a stylesheet asks for this size and the nearest rung draws it.
+    Sans20,
+    /// Browser ladder: a stylesheet asks for this size and the nearest rung draws it.
+    Sans24,
+    /// Browser ladder: a stylesheet asks for this size and the nearest rung draws it.
+    Sans32,
+    /// Browser ladder: a stylesheet asks for this size and the nearest rung draws it.
+    Sans36,
+    /// Browser ladder: a stylesheet asks for this size and the nearest rung draws it.
+    Sans48,
+    /// Browser ladder: a stylesheet asks for this size and the nearest rung draws it.
+    Sans64,
     /// Numbers in a column, keyboard hints.
     Mono11,
     /// Measured values, which must not jitter as they change.

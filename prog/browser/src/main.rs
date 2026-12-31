@@ -191,19 +191,33 @@ const FONT: &[u8] = include_bytes!("../../../assets/fonts/IBMPlexSans-Regular.tt
 /// The surface the page is painted into, which is the screen itself.
 static mut TARGET: Option<Surface> = None;
 
+/// The nearest rung of the type ladder, for a size a stylesheet asked for.
+///
+/// The ladder is the union of what ordinary stylesheets write: the Tailwind
+/// scale (12, 14, 16, 18, 20, 24, 30, 36, 48, 60, 72), the Bootstrap one
+/// (14, 16, 20, 24, 28, 32, 40) and a hand-written page's habits (12, 13, 14,
+/// 15, 16, 18, 20, 24, 32, 36, 48, 64). A page that asks for 66.56 gets 64 and
+/// one that asks for 10.5 gets 12: that is the approximation a build-time atlas
+/// costs, and runtime rasterisation is the stage that removes it.
 fn style_for(px: i32) -> ty::text::Style {
     use ty::text::Style;
-    if px <= 12 {
-        Style::Sans12
-    } else if px <= 15 {
-        Style::Sans15
-    } else if px <= 17 {
-        Style::Sans17
-    } else if px <= 22 {
-        Style::Sans22
-    } else {
-        Style::Sans28
+    const LADDER: [(i32, Style); 15] = [
+        (12, Style::Sans12), (13, Style::Sans13), (14, Style::Sans14),
+        (15, Style::Sans15), (16, Style::Sans16), (17, Style::Sans17),
+        (18, Style::Sans18), (20, Style::Sans20), (22, Style::Sans22),
+        (24, Style::Sans24), (28, Style::Sans28), (32, Style::Sans32),
+        (36, Style::Sans36), (48, Style::Sans48), (64, Style::Sans64),
+    ];
+    let mut best = LADDER[0];
+    let mut best_distance = (px - best.0).abs();
+    for rung in LADDER {
+        let distance = (px - rung.0).abs();
+        if distance < best_distance {
+            best = rung;
+            best_distance = distance;
+        }
     }
+    best.1
 }
 
 /// litehtml's fill, into the screen.

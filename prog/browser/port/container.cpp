@@ -152,6 +152,18 @@ public:
         while (text[length] != '\0') {
             length++;
         }
+        {
+            static int seen = 0;
+            if (seen < 40) {
+                seen++;
+                say_number("paint: text px ", (long long) px);
+                say_number("paint: text y ", (long long) pos.y);
+                size_t n = length < 12 ? length : 12;
+                ghimd_say("paint: text ", 12);
+                ghimd_say(text, n);
+                ghimd_say("\n", 1);
+            }
+        }
         /* litehtml hands the baseline as pos.y, which is what the type code wants. */
         ghimd_paint_text((int) pos.x, (int) pos.y, text, length, px, rgba_of(color));
     }
