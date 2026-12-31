@@ -145,7 +145,16 @@ def boot(args) -> tuple:
                 break
             with open(args.serial, "rb") as f:
                 log = f.read()
-            if b"desktop: " in log and b"windows" in log:
+            # The program's own line, and nothing looser. This used to be
+            # `b"desktop: " in log and b"windows" in log`, which was true as soon
+            # as the desktop had printed anything and the log contained the word
+            # "windows" anywhere - and the kernel now prints "windows: the screen
+            # is ..." early in the boot, so the tool dumped a frame in the middle
+            # of the desktop's font loading, measured nothing, and reported a
+            # boot that had failed. A detector that matches a word is a detector
+            # that fires on the next person's sentence: this one waits for the
+            # line the desktop prints when the frame is actually up.
+            if b"program: the frame is up" in log:
                 # The mouse, when the check asks for it: movement injected
                 # through the monitor, which is the same path a hand on a
                 # PS/2 mouse takes. A pointer that never moves is a driver that
