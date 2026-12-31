@@ -43,3 +43,13 @@ Two lessons, both cheap to state and expensive to learn:
   every step below it;
 * the step names are public and the log is not, so the assertions belong in step
   names and the evidence belongs in an artifact.
+
+## Where the logs live
+
+The keyboard boot's serial log is committed to the `ci-logs` branch of this
+repository, as `ci-logs/usb-keyboard.txt` and `.raw`. It goes to its own branch
+and not to the branch the workflow was built from: a CI that commits to master
+makes every local push race it, and the push that loses is a rebase somebody has
+to do at midnight. The step runs on every keyboard boot, green or red, because a
+green run's log is evidence too - and a step that only runs when something is
+already wrong is a step nobody has ever seen work.
