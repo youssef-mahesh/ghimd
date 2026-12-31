@@ -72,7 +72,10 @@ fn say_number(value: usize) {
 /// Lexbor's port calls these two functions; nothing else in the program
 /// allocates.
 static mut ARENA_BASE: usize = 0;
-static ARENA_BYTES: usize = 8192 * 4096;
+/// 128 MB: the page is 88 KB of HTML, its tree is a few MB, and one photograph
+/// decodes to 1.5 MB of RGBA. 32 MB held the tree and then ran out on the
+/// picture, which the log said out loud before it drew anything wrong.
+static ARENA_BYTES: usize = 32768 * 4096;
 static ARENA_USED: AtomicUsize = AtomicUsize::new(0);
 
 /// The bump pointer, 16-byte aligned, or null when the region is full.
@@ -178,6 +181,9 @@ const PAGE: &[u8] = include_bytes!("../page/index.html");
 /// /assets/opt/portrait-560.webp. Bundled because this stack has no fetch: the
 /// asset travels with the page until a file system and a network are in place.
 static PORTRAIT: &[u8] = include_bytes!("../page/portrait-560.webp");
+/// The background photograph behind him, and the one the "space" panel uses.
+static BACKGROUND: &[u8] = include_bytes!("../page/bg-new-800.webp");
+static SPACE: &[u8] = include_bytes!("../page/space-1200.webp");
 
 /// The typeface, in the image: IBM Plex Sans, the same face the desktop uses.
 const FONT: &[u8] = include_bytes!("../../../assets/fonts/IBMPlexSans-Regular.ttf");
@@ -287,22 +293,24 @@ pub extern "C" fn ghimd_image_bytes(
     length: *mut usize,
 ) -> i32 {
     let name = unsafe { core::slice::from_raw_parts(url, url_length) };
-    let portrait = b"portrait-560";
-    let mut found = false;
-    if name.len() >= portrait.len() {
-        for start in 0..=name.len() - portrait.len() {
-            if &name[start..start + portrait.len()] == portrait {
-                found = true;
-                break;
+    let bundle: [(&[u8], &[u8]); 3] = [
+        (b"portrait-560", PORTRAIT),
+        (b"bg-new-800", BACKGROUND),
+        (b"space-1200", SPACE),
+    ];
+    for (needle, asset) in bundle {
+        if name.len() < needle.len() {
+            continue;
+        }
+        for start in 0..=name.len() - needle.len() {
+            if &name[start..start + needle.len()] == needle {
+                unsafe {
+                    *bytes = asset.as_ptr();
+                    *length = asset.len();
+                }
+                return 1;
             }
         }
-    }
-    if found {
-        unsafe {
-            *bytes = PORTRAIT.as_ptr();
-            *length = PORTRAIT.len();
-        }
-        return 1;
     }
     0
 }

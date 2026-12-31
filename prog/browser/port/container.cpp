@@ -247,6 +247,22 @@ public:
                     const std::string &url, const std::string & /*base_url*/) override
     {
         image_entry *entry = find_image(url.c_str());
+        {
+            static int seen = 0;
+            if (seen < 6) {
+                seen++;
+                say_number("image: draw found ", entry == nullptr ? 0 : 1);
+                say_number("image: draw box x ", (long long) layer.border_box.x);
+                say_number("image: draw box y ", (long long) layer.border_box.y);
+                say_number("image: draw box w ", (long long) layer.border_box.width);
+                say_number("image: draw box h ", (long long) layer.border_box.height);
+                size_t n = 0;
+                while (url.c_str()[n] != '\0') n++;
+                ghimd_say("image: draw url ", 15);
+                ghimd_say(url.c_str(), n);
+                ghimd_say("\n", 1);
+            }
+        }
         if (entry == nullptr) {
             return;
         }
