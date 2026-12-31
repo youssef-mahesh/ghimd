@@ -50,6 +50,8 @@ class Resolver:
         self.vars_resolved = 0
         self.shorthands = 0
         self.dropped = 0
+        # Custom properties set on an element's own style attribute.
+        self.inline = {}
 
     # -- one length token, in pixels -------------------------------------
     def length(self, token):
@@ -167,6 +169,23 @@ class Resolver:
 
     # -- the passes, in the order the constructs nest ---------------------
     def transform(self, css):
+        # A var() the engine cannot resolve is a declaration the engine drops,
+        # and dropping it means the declaration *before* it wins: the hero kept
+        # its 760 px min-height, and colours set through a property fell back to
+        # the one earlier in the cascade. The stylesheet defines those
+        # properties itself and the page sets a few on an element's own style
+        # attribute (--stage-pct:1 on the hero stage is what makes it 800 px),
+        # so both are read here and substituted by value. Values come from the
+        # top level only: the sheet redefines its colours inside @media
+        # (prefers-color-scheme: dark), and a flat scan picked the dark set.
+        top = re.sub(r"@media[^{]*\{(?:[^{}]|\{[^{}]*\})*\}", "", css)
+        values = {}
+        for name, value in re.findall(r"(--[A-Za-z0-9_-]+)\s*:\s*([^;{}]+)", top):
+            value = value.strip()
+            if "var(" not in value:
+                values.setdefault(name, value)
+        values.update(self.inline)
+        self.values = values
         def do_clamp(match):
             parts = [p.strip() for p in match.group(1).split(",")]
             values = [self.length(p) for p in parts]
@@ -204,6 +223,10 @@ class Resolver:
         def do_var(match):
             name = match.group(1)
             fallback = match.group(2)
+            value = self.values.get(name)
+            if value is not None:
+                self.vars_resolved += 1
+                return value
             if fallback is None or name in defined:
                 return match.group(0)
             self.vars_resolved += 1
@@ -330,6 +353,13 @@ def main():
 
     text = open(args.page, encoding="utf-8").read()
     resolver = Resolver(args.width, args.height, args.root)
+    for attr in re.findall(r'style="([^"]*)"', text):
+        for decl in attr.split(";"):
+            if ":" not in decl:
+                continue
+            name, _, value = decl.partition(":")
+            if name.strip().startswith("--"):
+                resolver.inline.setdefault(name.strip(), value.strip())
 
     def replace_style(match):
         return match.group(1) + resolver.transform(match.group(2)) + match.group(3)
