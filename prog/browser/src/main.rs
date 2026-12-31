@@ -138,6 +138,9 @@ extern "C" {
     fn ghimd_cxx_smoke();
     /// WebP in, RGBA out, through the vendored libwebp.
     fn ghimd_image_probe(bytes: *const u8, length: usize);
+    /// mbedTLS on this target: the version, and SHA-256 of "abc" checked against
+    /// the published digest, so the link is proved rather than assumed.
+    fn ghimd_tls_probe();
 
 }
 
@@ -483,6 +486,10 @@ pub extern "C" fn _start() -> ! {
     say_number(ghimd_used());
     say("\n");
     unsafe { ghimd_cxx_smoke() };
+    // mbedTLS, asked for the one thing whose answer is published: if the C is
+    // not really running on this machine, this line says so before anything
+    // claims a TLS client exists.
+    unsafe { ghimd_tls_probe() };
 
     // The screen, and the type, and then the page.
     let machine = Page::at(0x0000_0000_7000_0000);

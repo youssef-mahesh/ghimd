@@ -20,6 +20,9 @@
 #ifndef LUBB_MBEDTLS_CONFIG_H
 #define LUBB_MBEDTLS_CONFIG_H
 
+/* The version string, so a boot can say which library it is running. */
+#define MBEDTLS_VERSION_C
+
 /* The platform layer, so calloc/free/time can be ours. */
 #define MBEDTLS_PLATFORM_C
 #define MBEDTLS_PLATFORM_MEMORY

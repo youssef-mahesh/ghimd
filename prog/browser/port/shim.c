@@ -119,6 +119,20 @@ malloc(size_t size)
     return ghimd_alloc(size);
 }
 
+/* mbedTLS's platform layer zeroes a buffer it is about to free, and on a system
+ * with no libc that is ours to write. The volatile store is the point: a compiler
+ * is entitled to delete a plain loop that writes to memory nobody reads again,
+ * and a zeroing routine the optimiser deletes is a key left in memory. */
+void
+explicit_bzero(void *block, size_t size)
+{
+    volatile unsigned char *bytes = (volatile unsigned char *) block;
+    size_t index;
+    for (index = 0; index < size; index++) {
+        bytes[index] = 0;
+    }
+}
+
 void *
 calloc(size_t num, size_t size)
 {

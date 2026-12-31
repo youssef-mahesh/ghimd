@@ -60,6 +60,9 @@ fn main() {
             .arg("-I").arg(vendor.join("litehtml/src/gumbo/include/gumbo"))
             .arg("-I").arg(vendor.join("libwebp"))
             .arg("-I").arg(vendor.join("libwebp/src"))
+            // The port's own units include mbedTLS's headers when they use it
+            // (port/tls.c), so the path is here as well as in the mbedTLS loop.
+            .arg("-I").arg(vendor.join("mbedtls/include"))
             .arg(source)
             .arg("-o").arg(&object)
             .status()
@@ -123,6 +126,44 @@ fn main() {
             .args(["-mcmodel=large"])
             .arg("-I").arg(&webp)
             .arg("-I").arg(webp.join("src"))
+            .arg(source)
+            .arg("-o").arg(&object)
+            .status()
+            .expect("gcc");
+        assert!(status.success(), "gcc failed on {}", source.display());
+        objects.push(object);
+    }
+
+    // mbedTLS: TLS 1.3 and the X.509 parser, Apache-2.0 taken out of the dual
+    // grant its LICENSE offers (vendor/mbedtls/TAKEN-UNDER, ADR 0006). The
+    // configuration is ours and stays outside the vendored tree
+    // (prog/browser/mbedtls/config.h), so updating the tree cannot silently
+    // change what gets compiled.
+    //
+    // Two flags matter more than they look. -U_FORTIFY_SOURCE removes the four
+    // __*_chk wrappers that appeared in the symbol list when this was measured on
+    // the host: they are the host's headers, not mbedTLS's, and the target has no
+    // such thing. -mcmodel=large is what every other unit here uses, because the
+    // image is linked wherever a program's script puts it.
+    let mbedtls = vendor.join("mbedtls");
+    let mbedtls_config = root.join("mbedtls/config.h");
+    println!("cargo:rerun-if-changed={}", mbedtls_config.display());
+    let mut mbedtls_sources: Vec<PathBuf> = Vec::new();
+    collect(&mbedtls.join("library"), &mut mbedtls_sources);
+    mbedtls_sources.sort();
+    for source in &mbedtls_sources {
+        let name = "mbedtls_".to_string()
+            + &source.to_string_lossy().replace('/', "_").replace('.', "_")
+            + ".o";
+        let object = obj.join(name);
+        let status = Command::new("gcc")
+            .args(["-c", "-O2", "-std=gnu11", "-ffreestanding", "-fno-builtin"])
+            .args(["-fno-stack-protector", "-fno-pic", "-mno-red-zone", "-mcmodel=large"])
+            .args(["-fno-asynchronous-unwind-tables", "-fno-unwind-tables"])
+            .arg("-U_FORTIFY_SOURCE")
+            .arg(format!("-DMBEDTLS_CONFIG_FILE=\"{}\"", mbedtls_config.display()))
+            .arg("-I").arg(mbedtls.join("include"))
+            .arg("-I").arg(mbedtls.join("library"))
             .arg(source)
             .arg("-o").arg(&object)
             .status()
