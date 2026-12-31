@@ -11,7 +11,7 @@
 
 use crate::atlas::{
     Face, MONO_11, MONO_13, SANS_12, SANS_13, SANS_14, SANS_15, SANS_16, SANS_17, SANS_18,
-    SANS_20, SANS_22, SANS_24, SANS_28, SANS_32, SANS_36, SANS_48, SANS_64,
+    SANS_20, SANS_22, SANS_24, SANS_28, SANS_32, SANS_36, SANS_48, SANS_64, WEIGHTED,
 };
 use gfx::Draw;
 use gfx::blend::Color;
@@ -71,6 +71,38 @@ impl FaceOf for Style {
     }
 }
 
+
+/// The nearest baked face to a size and a weight.
+///
+/// A page asks for both - `font-extrabold` at 66 px - and the atlas carries the
+/// weights the page actually uses rather than every weight at every rung. The
+/// size is chosen first, because a heading at the wrong size is a different
+/// design, and the weight second, because a heading in the wrong weight is a
+/// different tone. A weight that was never baked falls back to the nearest one
+/// at that size, and a size with no weighted face falls back to the regular.
+pub fn face_for(px: i32, weight: u16) -> &'static Face {
+    let mut best_size = i32::MAX;
+    for entry in WEIGHTED.iter() {
+        let distance = (entry.0 - px).abs();
+        if distance < best_size {
+            best_size = distance;
+        }
+    }
+    let mut best: Option<(u16, &'static Face)> = None;
+    for entry in WEIGHTED.iter() {
+        if (entry.0 - px).abs() != best_size {
+            continue;
+        }
+        let distance = (entry.1 as i32 - weight as i32).unsigned_abs() as u16;
+        if best.is_none() || distance < best.unwrap().0 {
+            best = Some((distance, entry.2));
+        }
+    }
+    match best {
+        Some((_, face)) => face,
+        None => &SANS_16,
+    }
+}
 
 /// The font the filesystem gave us, installed once at startup. Above the
 /// threshold the styles draw from it; below, they keep the atlas, which is
@@ -199,6 +231,48 @@ pub fn width(text: &str, style: Style) -> i32 {
         previous = Some(character);
     }
     ((pen + 32) >> 6) as i32
+}
+
+/// How wide `text` is in one face, in pixels.
+pub fn width_face(text: &str, face: &'static Face) -> i32 {
+    let mut pen: i64 = 0;
+    let mut previous: Option<char> = None;
+    for character in text.chars() {
+        if let Some(left) = previous {
+            pen += face.kerning(left, character) as i64;
+        }
+        pen += face.glyph(character).advance as i64;
+        previous = Some(character);
+    }
+    ((pen + 32) >> 6) as i32
+}
+
+/// Draws `text` in one face, baseline at `baseline`, clipped to `clip`.
+pub fn draw_face(
+    target: &Surface,
+    x: i32,
+    baseline: i32,
+    text: &str,
+    face: &'static Face,
+    color: Color,
+    clip: Rect,
+) {
+    if color.a == 0 || text.is_empty() {
+        return;
+    }
+    let mut pen = (x as i64) << 6;
+    let mut previous: Option<char> = None;
+    for character in text.chars() {
+        if let Some(left) = previous {
+            pen += face.kerning(left, character) as i64;
+        }
+        let glyph = face.glyph(character);
+        let glyph_x = (pen >> 6) as i32 + glyph.bearing_x as i32;
+        let glyph_y = baseline - glyph.bearing_y as i32 - glyph.height as i32;
+        blit(target, face, glyph, glyph_x, glyph_y, color, clip);
+        pen += glyph.advance as i64;
+        previous = Some(character);
+    }
 }
 
 /// Draws `text` with its baseline at `baseline`, clipped to `clip`.

@@ -42,30 +42,48 @@ struct Style {
     ident: &'static str,
     file: &'static str,
     size_px: f32,
+    /// The CSS weight this face is baked for. The page asks for a weight and a
+    /// size; a face answers both, or the nearest one that exists.
+    weight: u16,
 }
 
-const STYLES: [Style; 17] = [
-    Style { ident: "SANS_12", file: "IBMPlexSans-Regular.ttf", size_px: 12.0 },
-    Style { ident: "SANS_15", file: "IBMPlexSans-Regular.ttf", size_px: 15.0 },
-    Style { ident: "SANS_17", file: "IBMPlexSans-Medium.ttf", size_px: 17.0 },
-    Style { ident: "SANS_22", file: "IBMPlexSans-SemiBold.ttf", size_px: 22.0 },
+const STYLES: [Style; 26] = [
+    Style { ident: "SANS_12", file: "IBMPlexSans-Regular.ttf", size_px: 12.0, weight: 400 },
+    Style { ident: "SANS_15", file: "IBMPlexSans-Regular.ttf", size_px: 15.0, weight: 400 },
+    Style { ident: "SANS_17", file: "IBMPlexSans-Medium.ttf", size_px: 17.0, weight: 400 },
+    Style { ident: "SANS_22", file: "IBMPlexSans-SemiBold.ttf", size_px: 22.0, weight: 400 },
     // A window's title. The scale had no step above 22, so a title and the
     // caption under it were the same rank once the contrast floor pushed both
     // toward white; hierarchy belongs in the type, not in a colour the floor
     // forbids.
-    Style { ident: "SANS_28", file: "IBMPlexSans-SemiBold.ttf", size_px: 28.0 },
-    Style { ident: "SANS_13", file: "IBMPlexSans-Regular.ttf", size_px: 13.0 },
-    Style { ident: "SANS_14", file: "IBMPlexSans-Regular.ttf", size_px: 14.0 },
-    Style { ident: "SANS_16", file: "IBMPlexSans-Regular.ttf", size_px: 16.0 },
-    Style { ident: "SANS_18", file: "IBMPlexSans-Regular.ttf", size_px: 18.0 },
-    Style { ident: "SANS_20", file: "IBMPlexSans-Regular.ttf", size_px: 20.0 },
-    Style { ident: "SANS_24", file: "IBMPlexSans-Regular.ttf", size_px: 24.0 },
-    Style { ident: "SANS_32", file: "IBMPlexSans-Regular.ttf", size_px: 32.0 },
-    Style { ident: "SANS_36", file: "IBMPlexSans-Regular.ttf", size_px: 36.0 },
-    Style { ident: "SANS_48", file: "IBMPlexSans-Regular.ttf", size_px: 48.0 },
-    Style { ident: "SANS_64", file: "IBMPlexSans-Regular.ttf", size_px: 64.0 },
-    Style { ident: "MONO_11", file: "IBMPlexMono-Regular.ttf", size_px: 11.0 },
-    Style { ident: "MONO_13", file: "IBMPlexMono-Medium.ttf", size_px: 13.0 },
+    Style { ident: "SANS_28", file: "IBMPlexSans-SemiBold.ttf", size_px: 28.0, weight: 400 },
+    Style { ident: "SANS_13", file: "IBMPlexSans-Regular.ttf", size_px: 13.0, weight: 400 },
+    Style { ident: "SANS_14", file: "IBMPlexSans-Regular.ttf", size_px: 14.0, weight: 400 },
+    Style { ident: "SANS_16", file: "IBMPlexSans-Regular.ttf", size_px: 16.0, weight: 400 },
+    Style { ident: "SANS_18", file: "IBMPlexSans-Regular.ttf", size_px: 18.0, weight: 400 },
+    Style { ident: "SANS_20", file: "IBMPlexSans-Regular.ttf", size_px: 20.0, weight: 400 },
+    Style { ident: "SANS_24", file: "IBMPlexSans-Regular.ttf", size_px: 24.0, weight: 400 },
+    Style { ident: "SANS_32", file: "IBMPlexSans-Regular.ttf", size_px: 32.0, weight: 400 },
+    Style { ident: "SANS_36", file: "IBMPlexSans-Regular.ttf", size_px: 36.0, weight: 400 },
+    Style { ident: "SANS_48", file: "IBMPlexSans-Regular.ttf", size_px: 48.0, weight: 400 },
+    Style { ident: "SANS_64", file: "IBMPlexSans-Regular.ttf", size_px: 64.0, weight: 400 },
+    Style { ident: "MONO_11", file: "IBMPlexMono-Regular.ttf", size_px: 11.0, weight: 400 },
+    Style { ident: "MONO_13", file: "IBMPlexMono-Medium.ttf", size_px: 13.0, weight: 400 },
+
+    // The weights his page actually asks for. IBM Plex Sans ships Thin 100 to
+    // Bold 700 and has no ExtraBold, so `font-extrabold: 800` resolves to Bold
+    // 700 - the family's own answer rather than a substitution. Baked only
+    // where the page uses them, because an atlas face costs roughly its size
+    // squared: the 64 px Bold alone is about 175 KiB.
+    Style { ident: "SANS_64_BOLD", file: "IBMPlexSans-Bold.ttf", size_px: 64.0, weight: 700 },
+    Style { ident: "SANS_48_BOLD", file: "IBMPlexSans-Bold.ttf", size_px: 48.0, weight: 700 },
+    Style { ident: "SANS_18_SEMI", file: "IBMPlexSans-SemiBold.ttf", size_px: 18.0, weight: 600 },
+    Style { ident: "SANS_16_SEMI", file: "IBMPlexSans-SemiBold.ttf", size_px: 16.0, weight: 600 },
+    Style { ident: "SANS_15_SEMI", file: "IBMPlexSans-SemiBold.ttf", size_px: 15.0, weight: 600 },
+    Style { ident: "SANS_14_SEMI", file: "IBMPlexSans-SemiBold.ttf", size_px: 14.0, weight: 600 },
+    Style { ident: "SANS_13_SEMI", file: "IBMPlexSans-SemiBold.ttf", size_px: 13.0, weight: 600 },
+    Style { ident: "SANS_18_MED", file: "IBMPlexSans-Medium.ttf", size_px: 18.0, weight: 500 },
+    Style { ident: "SANS_15_MED", file: "IBMPlexSans-Medium.ttf", size_px: 15.0, weight: 500 },
 ];
 
 /// A glyph as the kernel sees it: where its coverage lives in the page, where
@@ -88,6 +106,7 @@ fn main() {
     let manifest = PathBuf::from(env::var("CARGO_MANIFEST_DIR").expect("CARGO_MANIFEST_DIR"));
 
     let mut generated = String::new();
+    let mut weighted: Vec<(f32, u16, String)> = Vec::new();
     generated.push_str("// Generated by build.rs from assets/fonts. Do not edit.\n\n");
 
     for style in STYLES.iter() {
@@ -144,7 +163,11 @@ fn main() {
             shelf_height = shelf_height.max(*height);
         }
         let used_height = atlas_y + shelf_height;
-        let atlas_height = used_height.max(8).next_power_of_two().min(512);
+        /* Rounded up to a whole number of rows, not to a power of two. A page
+         * whose glyphs fill 200 rows used to take 256, and the 48 px Bold face
+         * alone cost 256 KiB that way; the power of two bought nothing except
+         * an address mask nothing here uses. */
+        let atlas_height = ((used_height + 15) / 16) * 16;
 
         let mut page = vec![0u8; PAGE_WIDTH * atlas_height];
         for (glyph, (width, height, coverage)) in glyphs.iter().zip(bitmaps.iter()) {
@@ -226,12 +249,22 @@ fn main() {
         }
         writeln!(generated, "    ],").unwrap();
         writeln!(generated, "}};\n").unwrap();
+        weighted.push((style.size_px, style.weight, style.ident.to_string()));
 
         eprintln!(
             "atlas {}: {}x{}, {} glyphs, ascent {}, descent {}",
             style.ident, PAGE_WIDTH, atlas_height, SLOTS, ascent, descent
         );
     }
+
+    // What exists, for a lookup that has to answer a (size, weight) pair the
+    // page asked for with the nearest face that was baked.
+    writeln!(generated, "/// Every baked face, by the size and weight it answers.").unwrap();
+    writeln!(generated, "pub static WEIGHTED: [(i32, u16, &Face); {}] = [", weighted.len()).unwrap();
+    for (size, weight, ident) in weighted.iter() {
+        writeln!(generated, "    ({}, {}, &{}),", *size as i32, weight, ident).unwrap();
+    }
+    writeln!(generated, "];").unwrap();
 
     fs::write(out_dir.join("fonts.rs"), generated).expect("write fonts.rs");
 }

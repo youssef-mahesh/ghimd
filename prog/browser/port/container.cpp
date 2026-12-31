@@ -25,9 +25,9 @@
 extern "C" {
 void ghimd_say(const char *text, size_t length);
 void ghimd_paint_rect(int x, int y, int width, int height, unsigned int rgba);
-void ghimd_paint_text(int x, int baseline, const char *text, size_t length, int px,
+void ghimd_paint_text(int x, int baseline, const char *text, size_t length, int px, int weight,
                       unsigned int rgba);
-int ghimd_text_width(const char *text, size_t length, int px);
+int ghimd_text_width(const char *text, size_t length, int px, int weight);
 void ghimd_paint_image(int x, int y, int width, int height, const unsigned char *pixels,
                        int source_width, int source_height);
 int ghimd_decode_webp(const unsigned char *bytes, size_t length, unsigned char **pixels,
@@ -91,6 +91,17 @@ void say_number(const char *label, long long value)
 
 }  // namespace
 
+/// The weight in a font handle: four buckets, in the low three bits.
+static int weight_of(long handle)
+{
+    switch (handle & 7) {
+        case 3: return 700;
+        case 2: return 600;
+        case 1: return 500;
+        default: return 400;
+    }
+}
+
 class ghimd_container : public litehtml::document_container
 {
 public:
@@ -105,6 +116,14 @@ public:
          * the defect behind it stays on the list rather than being hidden by
          * it - the log prints the size that was asked for. */
         int px = (int) descr.size;
+        /* The weight travels with the size in the handle litehtml hands back:
+         * the page asks for `font-extrabold` and `font-semibold`, and the atlas
+         * bakes those weights where the page uses them. Four buckets is every
+         * weight a real page asks for; the size keeps the top bits. */
+        int bucket = 0;
+        if (descr.weight >= 700) bucket = 3;
+        else if (descr.weight >= 600) bucket = 2;
+        else if (descr.weight >= 500) bucket = 1;
         if (px < 1) {
             px = 1;
         } else if (px > 256) {
@@ -135,25 +154,29 @@ public:
             metrics->x_height = px / 2;
             metrics->draw_spaces = true;
         }
-        return (litehtml::uint_ptr) (long) px;
+        return (litehtml::uint_ptr) (long) ((px << 3) | bucket);
     }
 
     void delete_font(litehtml::uint_ptr) override {}
 
     litehtml::pixel_t text_width(const char *text, litehtml::uint_ptr font) override
     {
-        const int px = (int) (long) font;
+        const long handle = (long) font;
+        const int px = (int) (handle >> 3);
+        const int weight = weight_of(handle);
         size_t length = 0;
         while (text[length] != '\0') {
             length++;
         }
-        return (litehtml::pixel_t) ghimd_text_width(text, length, px);
+        return (litehtml::pixel_t) ghimd_text_width(text, length, px, weight);
     }
 
     void draw_text(litehtml::uint_ptr, const char *text, litehtml::uint_ptr font,
                    litehtml::web_color color, const litehtml::position &pos) override
     {
-        const int px = (int) (long) font;
+        const long handle = (long) font;
+        const int px = (int) (handle >> 3);
+        const int weight = weight_of(handle);
         size_t length = 0;
         while (text[length] != '\0') {
             length++;
@@ -171,7 +194,7 @@ public:
             }
         }
         /* litehtml hands the baseline as pos.y, which is what the type code wants. */
-        ghimd_paint_text((int) pos.x, (int) pos.y, text, length, px, rgba_of(color));
+        ghimd_paint_text((int) pos.x, (int) pos.y, text, length, px, weight, rgba_of(color));
     }
 
     litehtml::pixel_t pt_to_px(float pt) const override

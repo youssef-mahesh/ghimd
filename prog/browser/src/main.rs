@@ -343,6 +343,7 @@ pub extern "C" fn ghimd_paint_text(
     text: *const u8,
     length: usize,
     px: i32,
+    weight: u16,
     rgba: u32,
 ) {
     // SAFETY: the container hands a pointer to its own string and its length.
@@ -358,12 +359,12 @@ pub extern "C" fn ghimd_paint_text(
                 b: ((rgba >> 8) & 0xFF) as u8,
                 a: (rgba & 0xFF) as u8,
             };
-            ty::text::draw(
+            ty::text::draw_face(
                 surface,
                 x,
                 baseline,
                 text,
-                style_for(px),
+                ty::text::face_for(px, weight),
                 color,
                 surface.bounds(),
             );
@@ -373,14 +374,14 @@ pub extern "C" fn ghimd_paint_text(
 
 /// How wide a word is, in the same type.
 #[no_mangle]
-pub extern "C" fn ghimd_text_width(text: *const u8, length: usize, px: i32) -> i32 {
+pub extern "C" fn ghimd_text_width(text: *const u8, length: usize, px: i32, weight: u16) -> i32 {
     static CALLS: AtomicUsize = AtomicUsize::new(0);
     let seen = CALLS.fetch_add(1, Ordering::Relaxed);
     let bytes = unsafe { core::slice::from_raw_parts(text, length) };
     let Ok(text) = core::str::from_utf8(bytes) else {
         return 0;
     };
-    let width = ty::text::width(text, style_for(px));
+    let width = ty::text::width_face(text, ty::text::face_for(px, weight));
     if width > 4096 || width < 0 {
         say("measure: px ");
         say_number(if px < 0 { 0 } else { px as usize });
