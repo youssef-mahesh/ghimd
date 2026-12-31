@@ -97,7 +97,15 @@ pub unsafe extern "C" fn ghimd_alloc(size: usize) -> *mut u8 {
         return core::ptr::null_mut();
     }
     ARENA_USED.store(end, Ordering::Relaxed);
-    (ARENA_BASE + aligned) as *mut u8
+    // Zeroed, deliberately. The arena is raw memory the kernel handed over, and
+    // a C++ program here is used to a heap the operating system has already
+    // cleared: on the host a fresh page is zero, on this machine it is whatever
+    // the firmware left. A layout engine that reads a struct field it never set
+    // gets a number here and a zero there, which is a page that lays out on one
+    // machine and reports a height of 236 million pixels on the other.
+    let block = (ARENA_BASE + aligned) as *mut u8;
+    core::ptr::write_bytes(block, 0, size);
+    block
 }
 
 /// How much of the region the parse used. Printed, because the first thing a

@@ -263,6 +263,22 @@ ghimd_container_create(int width, int height)
     ghimd_container *container = new ghimd_container();
     container->viewport_width = width;
     container->viewport_height = height;
+    {
+        char digits[24];
+        size_t at = sizeof(digits);
+        long long value = (long long) width;
+        if (value == 0) digits[--at] = '0';
+        while (value > 0) { digits[--at] = (char) ('0' + (value % 10)); value /= 10; }
+        ghimd_say("page: viewport ", 15);
+        ghimd_say(&digits[at], sizeof(digits) - at);
+        ghimd_say(" by ", 4);
+        at = sizeof(digits);
+        value = (long long) height;
+        if (value == 0) digits[--at] = '0';
+        while (value > 0) { digits[--at] = (char) ('0' + (value % 10)); value /= 10; }
+        ghimd_say(&digits[at], sizeof(digits) - at);
+        ghimd_say("\n", 1);
+    }
     return container;
 }
 
@@ -286,6 +302,23 @@ ghimd_render_page(litehtml::document_container *container, const char *html, siz
     ghimd_say("page: the document is built\n", 28);
 
     document->render(width);
+
+    // The height after layout and before the paint: if the two numbers differ,
+    // the paint is what moves it, and that is a different bug from a layout that
+    // computes it wrong.
+    {
+        char digits[24];
+        size_t at = sizeof(digits);
+        long long value = (long long) document->height();
+        bool negative = value < 0;
+        unsigned long long magnitude = negative ? (unsigned long long) (-value) : (unsigned long long) value;
+        if (magnitude == 0) digits[--at] = '0';
+        while (magnitude > 0) { digits[--at] = (char) ('0' + (magnitude % 10)); magnitude /= 10; }
+        if (negative) digits[--at] = '-';
+        ghimd_say("page: height after layout ", 26);
+        ghimd_say(&digits[at], sizeof(digits) - at);
+        ghimd_say("\n", 1);
+    }
     ghimd_say("page: it is laid out\n", 22);
 
     document->draw((litehtml::uint_ptr) 0, 0, 0, 0);
