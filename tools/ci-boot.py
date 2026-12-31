@@ -86,7 +86,16 @@ def boot(args) -> tuple:
         # machine that still has a PS/2 controller can pass a keyboard test on
         # the wrong driver, and that is exactly the boot this job exists to rule
         # out.
-        "-machine", "q35,i8042=off" if args.usb_keyboard else "q35", "-m", "512M", "-nic", "none",
+        "-machine", "q35,i8042=off" if args.usb_keyboard else "q35", "-m", "512M",
+        # A card only when the job asks for one: the e1000e the kernel's network
+        # code drives, on QEMU's user network, which is the network both stacks
+        # were measured against. Without the flag the guest gets no card at all,
+        # so a boot that was not about the network cannot pass on one.
+        *(
+            ["-device", "e1000e,romfile=,netdev=n0", "-netdev", "user,id=n0"]
+            if args.network
+            else ["-nic", "none"]
+        ),
         "-accel", accel,
         "-drive", "if=pflash,format=raw,unit=0,readonly=on,file=" + os.path.join(args.ovmf, "OVMF_CODE_4M.fd"),
         "-drive", "if=pflash,format=raw,unit=1,file=" + args.vars,
@@ -252,6 +261,8 @@ def main() -> int:
     parser.add_argument("--ovmf", default="/usr/share/OVMF")
     parser.add_argument("--qemu", default="qemu-system-x86_64")
     parser.add_argument("--iso", default="", help="the bootable ISO the firmware starts from")
+    parser.add_argument("--network", action="store_true",
+                        help="give the guest the e1000e card on QEMU's user network")
     parser.add_argument("--usb", action="store_true",
                         help="attach the image as a USB stick on a qemu-xhci controller")
     parser.add_argument("--cpu", default="", help="the processor model the guest is given")

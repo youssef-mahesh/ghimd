@@ -405,6 +405,125 @@ jobs:
           git commit -m "ci: the guest's log from the keyboard boot, because the run log needs a sign-in" || true
           git push "https://x-access-token:${GITHUB_TOKEN}@github.com/${GITHUB_REPOSITORY}.git" "HEAD:refs/heads/ci-logs"
 
+  # The fit check: a maintained stack driving the same card.
+  #
+  # It builds its own image instead of taking the artifact the boot job proved,
+  # because that artifact is the boot path with the feature off. A job that
+  # tested a different image from the one it names would be worse than no job.
+  #
+  # The assertions are the guest's own lines, one step each, so the step names
+  # say what passed without anyone opening a log. A feature that builds on one
+  # machine is not built, and that is the rule this job exists to keep.
+  smoltcp-fit-check:
+    name: a maintained stack drives the same card
+    runs-on: ubuntu-24.04
+    container: ubuntu:25.10
+    timeout-minutes: 30
+    permissions:
+      contents: write
+    steps:
+      - name: the system
+        uses: actions/checkout@v4
+
+      - name: the kernel
+        uses: actions/checkout@v4
+        with:
+          repository: youssef-mahesh/lubb
+          path: lubb
+
+      - name: the tools a boot needs
+        run: |
+          apt-get update
+          apt-get install -y --no-install-recommends \
+            qemu-system-x86 ovmf python3 ca-certificates git curl \
+            xorriso mtools dosfstools fdisk
+
+      - name: rust
+        run: |
+          curl --proto '=https' --tlsv1.2 -sSf https://sh.rustup.rs -o /tmp/rustup.sh
+          sh /tmp/rustup.sh -y --no-modify-path --default-toolchain nightly --profile minimal
+          . "$HOME/.cargo/env"
+          rustup target add x86_64-unknown-none
+
+      # LUBB_FEATURES is what puts the fit check into the image; without it this
+      # builds the boot path and the boot below would prove the wrong stack.
+      - name: build the kernel with the fit check in it
+        run: |
+          . "$HOME/.cargo/env"
+          cd lubb
+          LUBB_FEATURES=smoltcp-net ./build.sh
+          ./tools/make-usb-image.sh
+
+      - name: boot it with the card, and let both stacks run
+        run: |
+          python3 tools/ci-boot.py \
+            --network \
+            --image lubb/build/lubb-usb.img \
+            --iso lubb/build/kernel.iso \
+            --serial build/fit-serial.log \
+            --log build/fit-serial.txt \
+            --dump build/fit-frame.ppm \
+            --timeout 300
+
+      - name: smoltcp took the same lease the hand-written stack takes
+        run: |
+          grep -a "fit: smoltcp dhcp gave" build/fit-serial.txt
+          grep -a -q "fit: smoltcp dhcp gave 10.0.2.15" build/fit-serial.txt \
+            || { echo "smoltcp did not take the lease 10.0.2.15"; exit 1; }
+
+      - name: smoltcp found the same gateway
+        run: |
+          grep -a "fit: smoltcp dhcp gateway" build/fit-serial.txt
+          grep -a -q "fit: smoltcp dhcp gateway 10.0.2.2" build/fit-serial.txt \
+            || { echo "smoltcp did not take the gateway 10.0.2.2"; exit 1; }
+
+      - name: smoltcp resolved the same name
+        run: |
+          grep -a "fit: smoltcp dns answered" build/fit-serial.txt \
+            || { echo "smoltcp never answered the dns query"; exit 1; }
+
+      - name: smoltcp fetched the same 512 bytes with a 200
+        run: |
+          grep -a "fit: smoltcp fetched" build/fit-serial.txt
+          grep -a -q "fit: smoltcp fetched 512 bytes" build/fit-serial.txt \
+            || { echo "smoltcp did not fetch the 512 bytes the other stack fetches"; exit 1; }
+          grep -a -q "first line: HTTP/1.1 200 OK" build/fit-serial.txt \
+            || { echo "the response did not start with a 200"; exit 1; }
+
+      - name: the fit check reported no defect
+        run: |
+          if grep -a -q "fit: DEFECT" build/fit-serial.txt; then
+            grep -a "fit: DEFECT" build/fit-serial.txt
+            exit 1
+          fi
+
+      - name: hand the guest's log back through the branch
+        if: always()
+        env:
+          GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+        run: |
+          mkdir -p ci-logs
+          cp build/fit-serial.txt ci-logs/smoltcp-fit.txt 2>/dev/null || true
+          cp build/fit-serial.log ci-logs/smoltcp-fit.raw 2>/dev/null || true
+          ls -l ci-logs
+          if [ -f ci-logs/smoltcp-fit.txt ]; then
+            echo "== the fit check's own lines =="
+            grep -a -E "fit: |net: dhcp acknowledged|net: dns answered|net: http finished" ci-logs/smoltcp-fit.txt | head -40 || true
+          fi
+          if [ ! -d .git ]; then
+            git clone --depth 1 \
+              "https://x-access-token:${GITHUB_TOKEN}@github.com/${GITHUB_REPOSITORY}.git" /tmp/handback
+            mkdir -p /tmp/handback/ci-logs
+            cp -f "${GITHUB_WORKSPACE}"/ci-logs/* /tmp/handback/ci-logs/ 2>/dev/null || true
+            cd /tmp/handback
+          fi
+          git config user.name "Youssef Mahesh"
+          git config user.email "youssefmahesh@gmail.com"
+          git checkout -B ci-logs
+          git add -f ci-logs
+          git commit -m "ci: the guest's log from the smoltcp fit check" || true
+          git push "https://x-access-token:${GITHUB_TOKEN}@github.com/${GITHUB_REPOSITORY}.git" "HEAD:refs/heads/ci-logs"
+
   # The reproduction, kept so the coverage above is not decoration.
   #
   # It builds the kernel from before the fix and boots it on the newer QEMU. That
