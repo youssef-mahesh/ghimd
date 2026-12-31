@@ -456,6 +456,7 @@ def main():
              "   until it has something to say) showed as a pale rounded rectangle\n"
              "   at the bottom of the hero. Invisible means not drawn. */\n"
              ".opacity-0{display:none}\n"
+
              "/* The copy block is xl:absolute xl:inset-0 in the page, which the\n"
              "   workaround above turns back into a flow child so that its\n"
              "   justify-end has free space to work with. A flow child's height is\n"

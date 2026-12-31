@@ -293,37 +293,126 @@ public:
                          const litehtml::web_color &color) override
     {
         const litehtml::position &area = layer.border_box;
-        ghimd_paint_rect((int) area.x, (int) area.y, (int) area.width, (int) area.height,
-                         rgba_of(color));
-    }
-
-    void draw_linear_gradient(litehtml::uint_ptr, const litehtml::background_layer &layer,
-                              const litehtml::background_layer::linear_gradient &gradient) override
-    {
-        if (!gradient.color_points.empty()) {
-            draw_solid_fill(0, layer, gradient.color_points.front().color);
+        const litehtml::border_radiuses &radius = layer.border_radius;
+        /* A rounded box, drawn as one horizontal span per row. The engine hands
+         * over the radius it computed; the corners are quarter circles, so a
+         * row at distance d from a corner's centre is inset by r - sqrt(r^2 -
+         * (r-d)^2). Tailwind writes `rounded-full` as 2147483647px, which is
+         * why the radius is clamped to half the shorter side: his buttons are
+         * pills and were drawing as rectangles. */
+        int rx = (int) radius.top_left_x;
+        if ((int) radius.top_right_x > rx) rx = (int) radius.top_right_x;
+        if ((int) radius.bottom_right_x > rx) rx = (int) radius.bottom_right_x;
+        if ((int) radius.bottom_left_x > rx) rx = (int) radius.bottom_left_x;
+        int limit = (int) (area.height < area.width ? area.height : area.width) / 2;
+        if (rx > limit) rx = limit;
+        if (rx <= 0 || area.width <= 0 || area.height <= 0) {
+            ghimd_paint_rect((int) area.x, (int) area.y, (int) area.width, (int) area.height,
+                             rgba_of(color));
+            return;
+        }
+        const int width = (int) area.width;
+        const int height = (int) area.height;
+        for (int row = 0; row < height; row++) {
+            int dy = row < rx ? rx - row : (row >= height - rx ? row - (height - rx) + 1 : 0);
+            int inset = 0;
+            if (dy > 0) {
+                /* Integer square root of r^2 - dy^2 without a float, where dy
+                 * is the row's distance from the corner's centre: the first
+                 * version squared the row number instead, which drew a lens
+                 * instead of a corner and gave the button a notched end. */
+                int rest = rx * rx - dy * dy;
+                int root = 0;
+                while ((root + 1) * (root + 1) <= rest) {
+                    root++;
+                }
+                inset = rx - root;
+            }
+            ghimd_paint_rect((int) area.x + inset, (int) area.y + row, width - 2 * inset, 1,
+                             rgba_of(color));
         }
     }
 
-    void draw_radial_gradient(litehtml::uint_ptr, const litehtml::background_layer &layer,
-                              const litehtml::background_layer::radial_gradient &gradient) override
+    void draw_linear_gradient(litehtml::uint_ptr, const litehtml::background_layer &,
+                              const litehtml::background_layer::linear_gradient &) override
     {
-        if (!gradient.color_points.empty()) {
-            draw_solid_fill(0, layer, gradient.color_points.front().color);
-        }
+        /* Nothing, on purpose. There is no gradient renderer here, and painting
+         * the first colour stop as a solid box is not a gradient: it is a black
+         * rectangle over whatever the gradient was meant to fade out. The
+         * resolver drops these declarations for the same reason. A real
+         * gradient stage replaces both. */
     }
 
-    void draw_conic_gradient(litehtml::uint_ptr, const litehtml::background_layer &layer,
-                             const litehtml::background_layer::conic_gradient &gradient) override
+    void draw_radial_gradient(litehtml::uint_ptr, const litehtml::background_layer &,
+                              const litehtml::background_layer::radial_gradient &) override
     {
-        if (!gradient.color_points.empty()) {
-            draw_solid_fill(0, layer, gradient.color_points.front().color);
-        }
+        /* Nothing, on purpose. There is no gradient renderer here, and painting
+         * the first colour stop as a solid box is not a gradient: it is a black
+         * rectangle over whatever the gradient was meant to fade out. The
+         * resolver drops these declarations for the same reason. A real
+         * gradient stage replaces both. */
+    }
+
+    void draw_conic_gradient(litehtml::uint_ptr, const litehtml::background_layer &,
+                             const litehtml::background_layer::conic_gradient &) override
+    {
+        /* Nothing, on purpose, for the same reason as the other two. */
     }
 
     void draw_borders(litehtml::uint_ptr, const litehtml::borders &borders,
                       const litehtml::position &draw_pos, bool) override
     {
+        /* A rounded outline, drawn the same way as a rounded fill: one span
+         * per row, following the corner circle, with the side borders as the
+         * spans between the insets. Without this the outline stayed a
+         * rectangle while the fill beside it was a pill - his GitHub button is
+         * a pill too. */
+        {
+            int rx = (int) borders.radius.top_left_x;
+            if ((int) borders.radius.top_right_x > rx) rx = (int) borders.radius.top_right_x;
+            if ((int) borders.radius.bottom_right_x > rx) rx = (int) borders.radius.bottom_right_x;
+            if ((int) borders.radius.bottom_left_x > rx) rx = (int) borders.radius.bottom_left_x;
+            const int limit = (int) (draw_pos.height < draw_pos.width ? draw_pos.height
+                                                                     : draw_pos.width) / 2;
+            if (rx > limit) rx = limit;
+            if (rx > 0) {
+                const int left = (int) borders.left.width;
+                const int top = (int) borders.top.width;
+                const int right = (int) borders.right.width;
+                const int bottom = (int) borders.bottom.width;
+                const int width = (int) draw_pos.width;
+                const int height = (int) draw_pos.height;
+                for (int row = 0; row < height; row++) {
+                    int dy = row < rx ? rx - row : (row >= height - rx ? row - (height - rx) + 1 : 0);
+                    int inset = 0;
+                    if (dy > 0) {
+                        const int rest = rx * rx - dy * dy;
+                        int root = 0;
+                        while ((root + 1) * (root + 1) <= rest) root++;
+                        inset = rx - root;
+                    }
+                    const int x0 = (int) draw_pos.x + inset;
+                    const int span = width - 2 * inset;
+                    if (span <= 0) continue;
+                    const bool in_top = row < top;
+                    const bool in_bottom = row >= height - bottom;
+                    if (in_top) {
+                        ghimd_paint_rect(x0, (int) draw_pos.y + row, span, 1, rgba_of(borders.top.color));
+                    } else if (in_bottom) {
+                        ghimd_paint_rect(x0, (int) draw_pos.y + row, span, 1, rgba_of(borders.bottom.color));
+                    } else {
+                        if (left > 0) {
+                            ghimd_paint_rect(x0, (int) draw_pos.y + row, left, 1, rgba_of(borders.left.color));
+                        }
+                        if (right > 0) {
+                            ghimd_paint_rect(x0 + span - right, (int) draw_pos.y + row, right, 1,
+                                             rgba_of(borders.right.color));
+                        }
+                    }
+                }
+                return;
+            }
+        }
         const litehtml::border *sides[4] = {&borders.left, &borders.top, &borders.right,
                                             &borders.bottom};
         for (int side = 0; side < 4; side++) {
