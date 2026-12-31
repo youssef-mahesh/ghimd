@@ -123,3 +123,36 @@ comparisons for the rest of them, and start the picolibc work at the first of
 these - the network stage beginning, a second program needing the same C
 library, or the shim passing 60 functions. That is the point where the price
 buys something, and the price is already known.
+
+## What the host comparison found
+
+`tools/shim-check.c` compiles `port/shim.c` in front of the host's libc and runs
+the same calls twice: 20,987 comparisons over the mem and str families, `qsort`
+at 2,000 elements on random, sorted and reverse-sorted inputs, and the formatter
+against a matrix of formats. Build and run on the host:
+
+    gcc -O2 -o /tmp/shim-check tools/shim-check.c && /tmp/shim-check
+
+The mem and str families, `memmove`'s overlapping cases and `qsort` all match the
+host at every one of those calls. The formatter does not, and the failures are
+not edge cases:
+
+| what | ours | host |
+| --- | --- | --- |
+| `%5d`, `%-5d`, `%05d`, `%+d` | width and flags ignored (`42`) | `   42`, `42   `, `00042`, `+42` |
+| `%o`, `%#o` | prints decimal (`8`) | `10`, `010` |
+| `%ld`, `%lu` | read as 32-bit (`-1912276171`) | `-1234567890123` |
+| `%.2f`, `%.0f`, `%10.3f` | precision ignored, always six places | `3.14`, `2`, `     2.500` |
+| `%e`, `%g` | print `1` or `0` | `1.234568e+04`, `0.000123456` |
+| `%f` of `-0.0` | `0.000000` | `-0.000000` |
+| `%f` of `1e300` | `0.000000` | the full 308 digits |
+| `%.3s`, `%8s`, `%-8s` | precision and width ignored | `hel`, `      hi`, `hi      ` |
+
+So `%f` works for the values the page asks for and nothing else does. That is
+survivable while the resolver evaluates the page's numbers at build time and the
+formatter only writes diagnostics, and it is not survivable the moment a page or
+the desktop formats anything a person reads.
+
+The next step on this list is a real formatter: width, flags, precision, the
+length modifiers, octal, `%e` and `%g`, and the sign of zero - written against
+this comparison, which already fails on all of them.
