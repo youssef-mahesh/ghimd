@@ -72,7 +72,7 @@ fn say_number(value: usize) {
 /// Lexbor's port calls these two functions; nothing else in the program
 /// allocates.
 static mut ARENA_BASE: usize = 0;
-static ARENA_BYTES: usize = 8 * 1024 * 1024;
+static ARENA_BYTES: usize = 8192 * 4096;
 static ARENA_USED: AtomicUsize = AtomicUsize::new(0);
 
 /// The bump pointer, 16-byte aligned, or null when the region is full.
@@ -163,7 +163,7 @@ extern "C" fn emit(text: *const u8, length: usize) {
 /// The page this program paints: his own site, with its stylesheet inside it,
 /// because there is no fetch here yet. It is embedded rather than served, and
 /// docs/browser-port.md says why and what that costs.
-const PAGE: &[u8] = include_bytes!("../page/first.html");
+const PAGE: &[u8] = include_bytes!("../page/index.html");
 
 /// The typeface, in the image: IBM Plex Sans, the same face the desktop uses.
 const FONT: &[u8] = include_bytes!("../../../assets/fonts/IBMPlexSans-Regular.ttf");
@@ -278,11 +278,42 @@ fn arena_base() -> usize {
     unsafe { core::ptr::read_volatile((PAGE_AT + abi::machine::ARENA * 8) as *const u64) as usize }
 }
 
+extern "C" {
+    static __init_array_start: extern "C" fn();
+    static __init_array_end: extern "C" fn();
+}
+
+/// Runs the C++ static constructors.
+///
+/// There is no C runtime on this machine to do it, so the program does: the
+/// linker script collects every registered constructor between the two symbols
+/// below and this walks them in order. litehtml and the standard library both
+/// have statics - a master stylesheet, a colour table, the nothrow object - and
+/// a program that skips this uses them unbuilt, which is a zeroed string where a
+/// stylesheet should be.
+fn run_static_constructors() {
+    // SAFETY: the two symbols bracket an array of function pointers that the
+    // linker placed in .data; walking it calls each constructor exactly once,
+    // before anything that depends on one is used.
+    unsafe {
+        let mut at = core::ptr::addr_of!(__init_array_start) as usize;
+        let end = core::ptr::addr_of!(__init_array_end) as usize;
+        while at < end {
+            let constructor = *(at as *const extern "C" fn());
+            constructor();
+            at += core::mem::size_of::<usize>();
+        }
+    }
+}
+
 #[no_mangle]
 pub extern "C" fn _start() -> ! {
     unsafe {
         ARENA_BASE = arena_base();
     }
+    // The static constructors need the arena, so the arena comes first.
+    run_static_constructors();
+
     say("browser: arena at ");
     say_number(unsafe { ARENA_BASE });
     say(", ");
@@ -348,12 +379,23 @@ pub extern "C" fn _start() -> ! {
     // docs/browser-port.md. The fault is inside std::map's tree walk on the
     // target while the same code passes on the host, which is the next thing to
     // find. Until then the boot stops before it rather than after it.
-    // The container and the page are written and they fault on the target, so
-    // the boot stops before them: see docs/browser-port.md for the fault, the
-    // symbol it lands in, and what the next step is. A program that dies is not
-    // evidence, and a program that quietly skips is worse.
-    let _ = ghimd_container_create;
-    let _ = ghimd_render_page;
+    // The screen, the type, and then his page.
+    let container = unsafe { ghimd_container_create(screen_width as i32, screen_height as i32) };
+    let height = unsafe {
+        ghimd_render_page(
+            container,
+            PAGE.as_ptr(),
+            PAGE.len(),
+            screen_width as i32,
+            screen_height as i32,
+        )
+    };
+    say("browser: the page is ");
+    say_number(if height < 0 { 0 } else { height as usize });
+    say(" px tall\n");
+    if height < 0 {
+        say("browser: DEFECT, the page did not lay out\n");
+    }
     say("browser: the parse is up\n");
     exit()
 }

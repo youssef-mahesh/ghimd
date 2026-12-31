@@ -33,6 +33,14 @@ SECTIONS
         *(.data*)
         *(.bss*)
         *(COMMON)
+        /* C++ statics: the constructors a translation unit registers are in
+           .init_array, and the program walks that list before it uses any of
+           them (see _start). Without this the list does not exist in the image
+           and litehtml's static strings are never built. */
+        __init_array_start = .;
+        KEEP(*(SORT_BY_INIT_PRIORITY(.init_array.*)))
+        KEEP(*(.init_array))
+        __init_array_end = .;
     } :data
 
     /DISCARD/ : {

@@ -262,10 +262,26 @@ _Rb_tree_increment(_Rb_tree_node_base *node) noexcept
         }
         return node;
     }
-    while (node->_M_parent != nullptr && node == node->_M_parent->_M_right) {
-        node = node->_M_parent;
+
+    /* No right child: the successor is the first ancestor we are not the right
+     * child of. The tree's header is that ancestor's parent, and it is where the
+     * walk ends - which is the case that has to be handled explicitly: when the
+     * node is the last one, the walk arrives at the header and the header's own
+     * right pointer is the node we came from, so stepping once more would return
+     * that node again and an iteration over a one-element map would never end. */
+    _Rb_tree_node_base *parent = node->_M_parent;
+    while (parent != nullptr && node == parent->_M_right) {
+        node = parent;
+        parent = parent->_M_parent;
+        if (parent == nullptr) {
+            ghimd_say("rb: increment found a node with no parent\n", 41);
+            return node;
+        }
     }
-    return node->_M_parent;
+    if (node->_M_right != parent) {
+        node = parent;
+    }
+    return node;
 }
 
 const _Rb_tree_node_base *
@@ -277,10 +293,12 @@ _Rb_tree_increment(const _Rb_tree_node_base *node) noexcept
 _Rb_tree_node_base *
 _Rb_tree_decrement(_Rb_tree_node_base *node) noexcept
 {
+    /* The header stands for end(), and its right pointer is the last node. */
     if (node->_M_color == _S_red && node->_M_parent != nullptr
         && node->_M_parent->_M_parent == node) {
         return node->_M_right;
     }
+
     if (node->_M_left != nullptr) {
         node = node->_M_left;
         while (node->_M_right != nullptr) {
@@ -288,10 +306,23 @@ _Rb_tree_decrement(_Rb_tree_node_base *node) noexcept
         }
         return node;
     }
-    while (node->_M_parent != nullptr && node == node->_M_parent->_M_left) {
-        node = node->_M_parent;
+
+    _Rb_tree_node_base *parent = node->_M_parent;
+    while (parent != nullptr && node == parent->_M_left) {
+        node = parent;
+        parent = parent->_M_parent;
+        if (parent == nullptr) {
+            /* A node with no parent is not part of a tree that has a header:
+             * it is either the header of an empty tree or something that was
+             * never linked in. Say so rather than walking off the end. */
+            ghimd_say("rb: decrement found a node with no parent\n", 41);
+            return node;
+        }
     }
-    return node->_M_parent;
+    if (node->_M_left != parent) {
+        node = parent;
+    }
+    return node;
 }
 
 }  // namespace std
@@ -436,12 +467,25 @@ _Rb_tree_insert_and_rebalance(const bool insert_left, _Rb_tree_node_base *node,
     node->_M_right = nullptr;
     node->_M_color = _S_red;
 
-    if (insert_left) {
+    /* The first node into an empty tree is the root, the leftmost and the
+     * rightmost at once, whichever side the caller said it went on. That case
+     * has to be handled here rather than left to the branch below: the caller
+     * works out the side by comparing keys, and with no tree there is no key to
+     * compare, so the side it reports is arbitrary. Trusting it left the
+     * header's parent - the root - null, and the next walk through the tree
+     * started at nothing. */
+    if (parent == &header) {
+        header._M_parent = node;
+        header._M_left = node;
+        header._M_right = node;
+        if (insert_left) {
+            parent->_M_left = node;
+        } else {
+            parent->_M_right = node;
+        }
+    } else if (insert_left) {
         parent->_M_left = node;
-        if (parent == &header) {
-            header._M_parent = node;
-            header._M_right = node;
-        } else if (parent == header._M_left) {
+        if (parent == header._M_left) {
             header._M_left = node;
         }
     } else {
@@ -676,6 +720,39 @@ namespace std {
 void
 __detail::_List_node_base::swap(_List_node_base &first, _List_node_base &second) noexcept
 {
+    /* A list is a ring whose sentinel is the node itself: an empty list's next
+     * and prev point at it. Swapping two rings means exchanging their links and
+     * then telling the four neighbours who their new sentinel is - and an empty
+     * ring has no neighbours to tell, which is the case that has to be separated
+     * out rather than assumed away. */
+    const bool first_empty = first._M_next == &first;
+    const bool second_empty = second._M_next == &second;
+
+    if (first_empty && second_empty) {
+        return;
+    }
+
+    if (first_empty) {
+        // Everything second holds moves to first.
+        first._M_next = second._M_next;
+        first._M_prev = second._M_prev;
+        first._M_next->_M_prev = &first;
+        first._M_prev->_M_next = &first;
+        second._M_next = &second;
+        second._M_prev = &second;
+        return;
+    }
+
+    if (second_empty) {
+        second._M_next = first._M_next;
+        second._M_prev = first._M_prev;
+        second._M_next->_M_prev = &second;
+        second._M_prev->_M_next = &second;
+        first._M_next = &first;
+        first._M_prev = &first;
+        return;
+    }
+
     _List_node_base *first_next = first._M_next;
     _List_node_base *first_prev = first._M_prev;
     first._M_next = second._M_next;
@@ -693,18 +770,22 @@ void
 __detail::_List_node_base::_M_transfer(_List_node_base *const first,
                                        _List_node_base *const last) noexcept
 {
-    if (this != last) {
-        _List_node_base *const before_first = first->_M_prev;
-        _List_node_base *const before_this = this->_M_prev;
-
-        if (last != this) {
-            before_first->_M_next = last;
-            last->_M_prev = before_first;
-            this->_M_prev = first;
-            first->_M_prev = before_this;
-            before_this->_M_next = this;
-        }
+    /* Move the nodes from `first` up to but not including `last` to just before
+     * `this`. Three links close the gap the range leaves and three open the one
+     * it fills; the four links that cross the two seams are exchanged at the end
+     * so that no node is read after its neighbour has moved. */
+    if (this == last) {
+        return;
     }
+
+    last->_M_prev->_M_next = this;
+    first->_M_prev->_M_next = last;
+    this->_M_prev->_M_next = first;
+
+    _List_node_base *const saved = this->_M_prev;
+    this->_M_prev = last->_M_prev;
+    last->_M_prev = first->_M_prev;
+    first->_M_prev = saved;
 }
 
 void
