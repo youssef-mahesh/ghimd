@@ -91,3 +91,5 @@ The rules both halves are built by - the contract between them and how it is che
 ## Licence
 
 MIT. See `LICENSE`. The third-party obligations are in `DEPENDENCIES.md` and `LICENSE-POLICY.md`.
+
+<!-- the frame capture job runs on this branch only -->
