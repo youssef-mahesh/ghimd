@@ -52,6 +52,7 @@ class Resolver:
         self.dropped = 0
         # Custom properties set on an element's own style attribute.
         self.inline = {}
+        self.gradients = 0
 
     # -- one length token, in pixels -------------------------------------
     def length(self, token):
@@ -333,6 +334,27 @@ class Resolver:
 
         # A declaration the engine cannot parse still wins the cascade against
         # the one above it. Removing it leaves the resolvable one in front.
+        # A gradient the engine cannot paint must not paint at all. litehtml
+        # has no gradients, and it does not skip the declaration either: it
+        # reads the shorthand and paints a solid box in the first colour it
+        # finds. `.hero-copy-scrim` is a radial gradient from rgba(0,0,0,.92)
+        # at its centre, and painted solid it covered the whole copy block -
+        # "Mahesh" and the paragraph came out at 30% of their colour, which
+        # reads as grey text. Same for the hero's fades. Dropping the
+        # declaration leaves the element with no background, which is closer
+        # to a gradient's job here than a black rectangle is.
+        def drop_gradient(match):
+            name = match.group(1)
+            value = match.group(2)
+            if "gradient(" not in value:
+                return match.group(0)
+            self.gradients += 1
+            return ""
+
+        css = re.sub(r"(?<![a-z-])(background(?:-image|-color)?)\s*:\s*"
+                     r"((?:[^;{}()]|\([^()]*(?:\([^()]*\)[^()]*)*\))*)\s*(?=;|\})",
+                     drop_gradient, css)
+
         def drop_unevaluable(match):
             self.dropped += 1
             return ""
@@ -398,23 +420,29 @@ def main():
     # * `.skip-link` is moved off-screen with `transform:translateY(-200%)`,
     #   and litehtml has no transforms, so it sat over the nav. His own site
     #   computes top: -64px for it; that is the number here.
-    stage_height = resolver.vh * 95.0
+    stage_height = float(resolver.height)
     extra = ("\n/* resolve-css.py: the engine sizes an absolutely positioned box after its "
              "children, so a percentage height inside it resolves to zero while the box is "
              "laid out; and it has no transforms. */\n"
              ".hero-stage img{height:" + "%.2f" % stage_height + "px}\n"
-             ".skip-link{top:-64px}\n")
+             ".skip-link{top:-64px}\n"
+             "/* litehtml has no flex `gap`. The nav's links are spaced by the gap\n"
+             "   property in the stylesheet, which it ignores, so they ran together\n"
+             "   as one word. The gap is 1.5rem = 24px at this root, half on each\n"
+             "   side of a link, which is the same distance the site computes. */\n"
+             "nav a{margin-left:12px;margin-right:12px}\n")
     last_style = text.rfind("</style>")
     if last_style != -1:
         text = text[:last_style] + extra + text[last_style:]
 
     out = args.out or args.page
     open(out, "w", encoding="utf-8").write(text)
-    print("in %d style block(s): %d clamp(), %d calc(), %d var() fallbacks, %d inset "
+    print("in %d style block(s): %d clamp(), %d calc(), %d var() fallbacks, %d gradients dropped, %d inset "
           "shorthands, %d @layer blocks unwrapped, %d unevaluable declarations dropped; "
           "wrote %s for %gx%g at root %g" %
           (count, resolver.clamps, resolver.calcs, resolver.vars_resolved,
-           resolver.insets, resolver.layers, resolver.dropped, out, args.width,
+           resolver.gradients, resolver.insets, resolver.layers, resolver.dropped,
+           out, args.width,
            args.height, args.root))
 
 
