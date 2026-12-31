@@ -1,0 +1,21 @@
+Applies to: litehtml v0.10, commit 9bc84b8b8d15a4e50f18b327aa30955048b441c2
+File: src/render_item.cpp
+
+render_item::dump() writes the concrete type's name into a debug dump with
+typeid. That is a debug-only path - nothing in layout or painting calls it - and
+typeid needs RTTI. The dump keeps its shape and says "render_item".
+
+--- a/src/render_item.cpp
++++ b/src/render_item.cpp
+@@ -1228,7 +1228,10 @@
+ 
+ void litehtml::render_item::dump(litehtml::dumper& cout)
+ {
+-    cout.begin_node(src_el()->dump_get_name() + "{" + string(typeid(*this).name()) + "}");
++    /* Debug-only path: the concrete type's name is not available without RTTI,
++     * and nothing in layout or painting calls this. See
++     * vendor/patches/README.md. */
++    cout.begin_node(src_el()->dump_get_name() + "{render_item}");
+ 
+     auto attrs = src_el()->dump_get_attrs();
+     if(!attrs.empty())

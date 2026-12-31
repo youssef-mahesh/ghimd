@@ -26,6 +26,14 @@ fn main() {
     collect(&root.join("port"), &mut sources);
     sources.sort();
 
+    // litehtml, patched. The tree is copied out of the repository first, so the
+    // vendored sources stay upstream's and the patches are a diff a reader can
+    // check (vendor/patches/README.md).
+    let litehtml = prepare_litehtml(&vendor, &out);
+    let mut litehtml_sources: Vec<PathBuf> = Vec::new();
+    collect_cpp(&litehtml.join("src"), &mut litehtml_sources);
+    litehtml_sources.sort();
+
     let mut objects = Vec::new();
     for source in &sources {
         let name = source.to_string_lossy().replace('/', "_").replace('.', "_") + ".o";
@@ -45,6 +53,29 @@ fn main() {
             .status()
             .expect("gcc");
         assert!(status.success(), "gcc failed on {}", source.display());
+        objects.push(object);
+    }
+
+    // litehtml: C++, so its own flags. No exceptions and no RTTI - the two
+    // patches in vendor/patches are what make that possible.
+    for source in &litehtml_sources {
+        let name = "litehtml_".to_string()
+            + &source.to_string_lossy().replace('/', "_").replace('.', "_")
+            + ".o";
+        let object = obj.join(name);
+        let status = Command::new("g++")
+            .args(["-c", "-O2", "-std=c++17", "-ffreestanding", "-fno-builtin"])
+            .args(["-fno-exceptions", "-fno-rtti", "-fno-threadsafe-statics"])
+            .args(["-fno-stack-protector", "-fno-pic", "-mno-red-zone", "-mcmodel=large"])
+            .args(["-fno-asynchronous-unwind-tables", "-fno-unwind-tables"])
+            .arg("-I").arg(litehtml.join("include"))
+            .arg("-I").arg(litehtml.join("include/litehtml"))
+            .arg("-I").arg(litehtml.join("src/gumbo/include"))
+            .arg(source)
+            .arg("-o").arg(&object)
+            .status()
+            .expect("g++");
+        assert!(status.success(), "g++ failed on {}", source.display());
         objects.push(object);
     }
 
@@ -73,6 +104,74 @@ fn collect(dir: &Path, into: &mut Vec<PathBuf>) {
             // The WARC reader reads files through stdio, which this program
             // does not have and a browser does not need.
             if path.to_string_lossy().contains("utils/warc.c") {
+                continue;
+            }
+            into.push(path);
+        }
+    }
+}
+
+/// Copies the vendored litehtml into the build directory and applies every
+/// patch in `vendor/patches/` to the copy. The copy is what compiles, so the
+/// repository's vendored tree is never edited by a build.
+fn prepare_litehtml(vendor: &Path, out: &Path) -> PathBuf {
+    let from = vendor.join("litehtml");
+    let to = out.join("litehtml");
+
+    if to.exists() {
+        std::fs::remove_dir_all(&to).unwrap();
+    }
+    copy_tree(&from, &to);
+
+    let patches = vendor.join("patches");
+    let mut names: Vec<PathBuf> = std::fs::read_dir(&patches)
+        .unwrap()
+        .map(|entry| entry.unwrap().path())
+        .filter(|path| path.extension().map(|e| e == "patch").unwrap_or(false))
+        .collect();
+    names.sort();
+
+    for patch in &names {
+        let status = Command::new("patch")
+            .args(["-p1", "--forward", "--silent", "-i"])
+            .arg(patch)
+            .current_dir(&to)
+            .status()
+            .unwrap_or_else(|error| panic!("patch could not be run for {}: {}", patch.display(), error));
+        assert!(
+            status.success(),
+            "{} did not apply to litehtml {}",
+            patch.display(),
+            from.display()
+        );
+    }
+
+    to
+}
+
+fn copy_tree(from: &Path, to: &Path) {
+    std::fs::create_dir_all(to).unwrap();
+    for entry in std::fs::read_dir(from).unwrap() {
+        let path = entry.unwrap().path();
+        let target = to.join(path.file_name().unwrap());
+        if path.is_dir() {
+            copy_tree(&path, &target);
+        } else {
+            std::fs::copy(&path, &target).unwrap();
+        }
+    }
+}
+
+fn collect_cpp(dir: &Path, into: &mut Vec<PathBuf>) {
+    for entry in std::fs::read_dir(dir).unwrap() {
+        let path = entry.unwrap().path();
+        if path.is_dir() {
+            collect_cpp(&path, into);
+        } else if path.extension().map(|e| e == "cpp").unwrap_or(false) {
+            // The charset prescan aborts by throwing, and this program never
+            // hands litehtml a byte stream: Lexbor parses and the document is
+            // built from its DOM. See vendor/patches/README.md.
+            if path.file_name().map(|n| n == "encodings.cpp").unwrap_or(false) {
                 continue;
             }
             into.push(path);

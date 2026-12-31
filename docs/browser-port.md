@@ -88,5 +88,9 @@ page arrives, and it is why the arena size is printed beside it.
   above them.
 - The page is embedded in the image. The fetch, the URL and the network path are
   the next stage of the work, not this one.
-- litehtml is vendored and not yet compiled: it is C++, and the C++ side of the
-  target is the next thing to prove.
+- litehtml compiles: 58 of its 59 source files build for the target, with two
+  recorded patches (vendor/patches/) and one file left out, because its core
+  wants RTTI and its charset layer wants exceptions and this target has neither.
+  Nothing calls it yet - the document_container is next - so the link drops it
+  and the image is unchanged. The test the first patch needs (a custom property
+  inherited from a grandparent to a grandchild) arrives with the container.

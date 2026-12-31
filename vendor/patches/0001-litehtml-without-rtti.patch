@@ -1,0 +1,35 @@
+Applies to: litehtml v0.10, commit 9bc84b8b8d15a4e50f18b327aa30955048b441c2
+File: src/html_tag.cpp
+
+get_custom_property() asks whether the parent is an html_tag, because a custom
+property set on a parent is inherited by its children. Upstream asks with
+dynamic_cast, which needs RTTI, which this target does not have.
+
+The replacement is a tag-name test: element::get_tagName() returns "" for the
+three element classes that are not html_tag (el_text, el_comment, el_cdata), and
+html_tag overrides it to return the element's tag name. So "the parent has a tag
+name" is the same question as "the parent is an html_tag" for every element
+litehtml can build.
+
+This is the one hunk that can change behaviour silently, so it is covered by a
+test: a page whose custom property is set on a grandparent and read on a
+grandchild. If the replacement is wrong, the inherited value does not arrive and
+that test says so.
+
+--- a/src/html_tag.cpp
++++ b/src/html_tag.cpp
+@@ -332,8 +332,13 @@
+ 		result = value.get<css_token_vector>();
+ 		return true;
+ 	}
+-	else if (auto _parent = dynamic_cast<html_tag*>(parent().get()))
++	else if (parent() && parent()->get_tagName() != nullptr && parent()->get_tagName()[0] != '\0')
+ 	{
++		/* No RTTI on this target. element::get_tagName() is "" for el_text,
++		 * el_comment and el_cdata, and html_tag overrides it with the tag's own
++		 * name, so a non-empty tag name is what "is an html_tag" means here.
++		 * See vendor/patches/README.md. */
++		auto _parent = static_cast<html_tag*>(parent().get());
+ 		return _parent->get_custom_property(name, result);
+ 	}
+ 	return false;
