@@ -19,6 +19,7 @@
 
 #include <stddef.h>
 #include <litehtml.h>
+#include <litehtml/render_item.h>
 
 extern "C" {
 void ghimd_say(const char *text, size_t length);
@@ -48,7 +49,32 @@ public:
                                    const litehtml::document *,
                                    litehtml::font_metrics *metrics) override
     {
-        const int px = (int) descr.size;
+        /* A font this big is not a page, it is a number that went wrong
+         * somewhere above: the target resolves one rule to 12800 px where the
+         * host resolves the same rule to 128. The clamp keeps a bad number from
+         * turning the whole document into one line 236 million pixels tall, and
+         * the defect behind it stays on the list rather than being hidden by
+         * it - the log prints the size that was asked for. */
+        int px = (int) descr.size;
+        if (px < 1) {
+            px = 1;
+        } else if (px > 256) {
+            px = 256;
+        }
+        {
+            static int seen = 0;
+            if (seen < 6) {
+                char digits[24];
+                size_t at = sizeof(digits);
+                long long value = (long long) px;
+                if (value == 0) digits[--at] = '0';
+                while (value > 0) { digits[--at] = (char) ('0' + (value % 10)); value /= 10; }
+                ghimd_say("font: size ", 11);
+                ghimd_say(&digits[at], sizeof(digits) - at);
+                ghimd_say("\n", 1);
+                seen++;
+            }
+        }
         if (metrics != nullptr) {
             metrics->height = px * 4 / 3;
             metrics->ascent = px;
@@ -292,6 +318,23 @@ ghimd_render_page(litehtml::document_container *container, const char *html, siz
                   int width, int height)
 {
     std::string source(html, length);
+    {
+        unsigned long long sum = 0;
+        for (size_t i = 0; i < source.size(); i++) sum = sum * 131 + (unsigned char) source[i];
+        char digits[32];
+        size_t at = sizeof(digits);
+        if (sum == 0) digits[--at] = '0';
+        while (sum > 0) { digits[--at] = (char) ('0' + (sum % 10)); sum /= 10; }
+        ghimd_say("page: source ", 13);
+        size_t at2 = sizeof(digits);
+        long long len = (long long) source.size();
+        if (len == 0) digits[--at2] = '0';
+        while (len > 0) { digits[--at2] = (char) ('0' + (len % 10)); len /= 10; }
+        ghimd_say(&digits[at2], sizeof(digits) - at2);
+        ghimd_say(" bytes, hash ", 12);
+        ghimd_say(&digits[at], sizeof(digits) - at);
+        ghimd_say("\n", 1);
+    }
     litehtml::estring coded(source);
     litehtml::document::ptr document = litehtml::document::createFromString(coded, container);
 
@@ -302,6 +345,77 @@ ghimd_render_page(litehtml::document_container *container, const char *html, siz
     ghimd_say("page: the document is built\n", 28);
 
     document->render(width);
+
+    {
+        char digits[24];
+        auto put = [&](const char *label, long long value, size_t label_len) {
+            size_t at = sizeof(digits);
+            bool negative = value < 0;
+            unsigned long long magnitude = negative ? (unsigned long long) (-value)
+                                                    : (unsigned long long) value;
+            if (magnitude == 0) digits[--at] = '0';
+            while (magnitude > 0) { digits[--at] = (char) ('0' + (magnitude % 10)); magnitude /= 10; }
+            if (negative) digits[--at] = '-';
+            ghimd_say(label, label_len);
+            ghimd_say(&digits[at], sizeof(digits) - at);
+            ghimd_say("\n", 1);
+        };
+        put("page: document width ", (long long) document->width(), 21);
+        put("page: document height ", (long long) document->height(), 22);
+        if (document->root_render()) {
+            /* Which element is the tall one: the tree is walked here, a few
+             * levels deep, because "the document is 236 million pixels tall" is
+             * a symptom and one of these lines is the cause. */
+            struct Walk {
+                static void put(char *out, size_t &at, const char *text, size_t limit) {
+                    for (size_t i = 0; text[i] != '\0' && at + 1 < limit; i++) out[at++] = text[i];
+                }
+                static void number(char *out, size_t &at, size_t limit, long long value) {
+                    char digits[24];
+                    size_t digit_at = sizeof(digits);
+                    bool negative = value < 0;
+                    unsigned long long magnitude = negative ? (unsigned long long) (-value)
+                                                            : (unsigned long long) value;
+                    if (magnitude == 0) digits[--digit_at] = '0';
+                    while (magnitude > 0) { digits[--digit_at] = (char) ('0' + (magnitude % 10)); magnitude /= 10; }
+                    if (negative) digits[--digit_at] = '-';
+                    for (size_t i = digit_at; i < sizeof(digits) && at + 1 < limit; i++) out[at++] = digits[i];
+                }
+                static void go(const std::shared_ptr<litehtml::render_item> &item, int depth, int *budget) {
+                    if (!item || *budget <= 0 || depth > 12) {
+                        return;
+                    }
+                    (*budget)--;
+                    char line[256];
+                    size_t at = 0;
+                    put(line, at, "item ", sizeof(line));
+                    for (int i = 0; i < depth && at + 2 < sizeof(line); i++) put(line, at, "  ", sizeof(line));
+                    put(line, at, item->src_el() ? item->src_el()->get_tagName() : "?", sizeof(line));
+                    const char *klass = item->src_el() ? item->src_el()->get_attr("class") : nullptr;
+                    if (klass != nullptr) {
+                        put(line, at, ".", sizeof(line));
+                        put(line, at, klass, sizeof(line));
+                    }
+                    put(line, at, " h ", sizeof(line));
+                    number(line, at, sizeof(line), (long long) item->height());
+                    put(line, at, " w ", sizeof(line));
+                    number(line, at, sizeof(line), (long long) item->width());
+                    put(line, at, "\n", sizeof(line));
+                    ghimd_say(line, at);
+                    for (const auto &child : item->children()) {
+                        go(child, depth + 1, budget);
+                    }
+                }
+            };
+            int budget = 80;
+            Walk::go(document->root_render(), 0, &budget);
+            put("page: root render width ", (long long) document->root_render()->width(), 24);
+            put("page: root render height ", (long long) document->root_render()->height(), 25);
+            put("page: root render count ", (long long) document->root_render()->children().size(), 24);
+        } else {
+            ghimd_say("page: no root render item\n", 27);
+        }
+    }
 
     // The height after layout and before the paint: if the two numbers differ,
     // the paint is what moves it, and that is a different bug from a layout that

@@ -350,18 +350,25 @@ static int ctype_ready = 0;
 static void
 build_ctype(void)
 {
-    const unsigned short upper = 1 << 0;
-    const unsigned short lower_bit = 1 << 1;
-    const unsigned short alpha = 1 << 2;
-    const unsigned short digit = 1 << 3;
-    const unsigned short xdigit = 1 << 4;
-    const unsigned short space = 1 << 5;
-    const unsigned short print = 1 << 6;
-    const unsigned short graph = 1 << 7;
-    const unsigned short blank = 1 << 8;
-    const unsigned short cntrl = 1 << 9;
-    const unsigned short punct = 1 << 10;
-    const unsigned short alnum = 1 << 11;
+    /* glibc's encoding, not a plain bit per class: _ISbit(bit) is
+     * (bit < 8 ? (1 << bit) << 8 : (1 << bit) >> 8), so upper is 0x0100 and
+     * blank is 0x0001. Getting this wrong is not a cosmetic bug - isalpha() and
+     * isdigit() then answer no for letters and digits, and a CSS tokeniser that
+     * cannot see a digit reads a number as an identifier. The first version of
+     * this table used the plain bits and a stylesheet that says "13px" came out
+     * of the parser as a font of 12800. */
+    const unsigned short upper = 0x0100;
+    const unsigned short lower_bit = 0x0200;
+    const unsigned short alpha = 0x0400;
+    const unsigned short digit = 0x0800;
+    const unsigned short xdigit = 0x1000;
+    const unsigned short space = 0x2000;
+    const unsigned short print = 0x4000;
+    const unsigned short graph = 0x8000;
+    const unsigned short blank = 0x0001;
+    const unsigned short cntrl = 0x0002;
+    const unsigned short punct = 0x0004;
+    const unsigned short alnum = 0x0008;
 
     for (int c = 0; c < 128; c++) {
         unsigned short bits = 0;

@@ -403,6 +403,22 @@ pub extern "C" fn _start() -> ! {
     // target while the same code passes on the host, which is the next thing to
     // find. Until then the boot stops before it rather than after it.
     // The screen, the type, and then his page.
+    // A known string, measured on this machine, so the number can be checked
+    // against the typeface's own metrics instead of against a stub.
+    {
+        use ty::text::Style;
+        for (name, style) in [("Sans15", Style::Sans15), ("Sans22", Style::Sans22)] {
+            let wide = ty::text::width("MMMMMMMMMM", style);
+            let narrow = ty::text::width("iiiiiiiiii", style);
+            say("measure: ");
+            say(name);
+            say(" M x10 = ");
+            say_number(wide as usize);
+            say(", i x10 = ");
+            say_number(narrow as usize);
+            say("\n");
+        }
+    }
     let container = unsafe { ghimd_container_create(screen_width as i32, screen_height as i32) };
     let height = unsafe {
         ghimd_render_page(
