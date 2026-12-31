@@ -26,6 +26,7 @@
 //! them.
 
 use crate::draw::Draw;
+use tokens::tokens::stroke;
 use crate::blend::Color;
 use crate::surface::{Rect, Surface};
 
@@ -478,7 +479,7 @@ impl<'a> Shape<'a> {
         if color.a == 0 {
             return;
         }
-        let area = self.bounds().inset(-1).intersect(clip);
+        let area = self.bounds().inset(-stroke::HAIRLINE).intersect(clip);
         if area.is_empty() || area.w as usize > WIDTH {
             // Wider than the row buffers: the old field, rather than nothing.
             self.stroke(target, 1, color, clip);

@@ -1329,37 +1329,10 @@ fn convolve_vertical_frost(source: &Wide, destination: &mut Wide, taps: usize, k
     }
 }
 
-/// The face: what a panel does to the light that comes through it.
-///
-/// A panel is not a grey rectangle with a tint on it. It takes the colour of
-/// what is behind it, compresses that colour's luminance into a narrow band and
-/// carries its chroma through, amplified. The band is why a panel is never a
-/// dark hole (its floor is 0.107, not 0) and never blows out (the taper, capped
-/// by the un-fitted max_luma); the chroma multiplier is why a yellow cover
-/// behind a bar makes the bar amber instead of grey.
-///
-/// The dark row is measured, not fitted. Off the platform's own over-dark
-/// reference the disc interior reads p5/p50/p95 = 27.3 / 28.7 / 30.3 over a
-/// backdrop ring spanning 1.0 to 48.5, which is a floor of 0.107 and a slope of
-/// 0.063 in encoded sRGB. A backdrop at sRGB 20 through this transform gives
-/// sRGB 29.
-///
-/// Every number here is encoded sRGB, the space the backdrop is stored in. The
-/// face is a tone curve and lives in that space end to end; only the blur
-/// converts to linear. There is exactly one conversion boundary in the pipeline
-/// and it is at the blur (G3b). Reading the black and white pair as a range to
-/// normalise 0.125 onto 1.125 is the misreading that turns a backdrop of sRGB
-/// 20 into sRGB 100 (G3c).
-/// The material's one base colour. Every surface in the system is this
-/// substance: the backdrop changes how much light is in it, never what colour
-/// it is. Five surfaces that each derived their hue from the backdrop came out
-/// as five substances - warm on the left, cool on the right, dark at the bottom
-/// - and no amount of matching rims and corners makes five substances read as
-/// one material.
-///
-/// The value is the window's own warmth, measured off the running build and
-/// taken back through its elevation: a warm dark umber.
-pub const BASE: Color = Color::rgb(0x3a, 0x2c, 0x24);
+/// The material's one base colour, defined in the tokens with the rest of the
+/// material's parameters (`tokens::glass::BASE`, §3.2 of the visual guide) and
+/// re-exported here so `glass::BASE` keeps meaning what it did.
+pub use tokens::tokens::glass::BASE;
 
 /// The backdrop luminance at which the base comes out at its own value. Above
 /// it the surface brightens, below it darkens, and the hue does not move.

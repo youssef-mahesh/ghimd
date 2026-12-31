@@ -129,7 +129,7 @@ pub fn paint_window(
             // brighter than the face, and the face is what the edge has to
             // match. The displacement, the width and the falloff stay.
             &glass::refraction::Bevel {
-                highlight: Color::rgba(0, 0, 0, 0),
+                highlight: color::NONE,
                 ..glass::refraction::Bevel::DEFAULT
             },
             clip,
@@ -277,7 +277,7 @@ use kit::surface::{Rect, Surface};
 use kit::text::{self, Style};
 use kit::theme::Theme;
 use kit::tokens::{
-    color, layout, motion as timing, radius, space, stroke, typography,
+    color, damage as damage_margin, layout, motion as timing, radius, space, stroke, typography,
 };
 
 /// How many windows the desktop can hold at once. Fixed, like the panel count:
@@ -1508,7 +1508,7 @@ impl Desktop {
             let phase = (self.now % timing::CARET_BLINK_MS) < timing::CARET_BLINK_MS / 2;
             if phase != self.caret_on {
                 self.caret_on = phase;
-                damage.add_overlay(self.caret_rect().inset(-1));
+                damage.add_overlay(self.caret_rect().inset(-damage_margin::EDGE));
             }
         }
 
