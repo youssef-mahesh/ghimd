@@ -4,9 +4,10 @@
  *
  * They are here rather than in Rust because a C compiler is free to emit calls
  * to memcpy and memset for a struct assignment, and a Rust implementation of
- * those would have to be `extern "C"` anyway. `ceil` and `floorf` are what
- * Lexbor's double-to-string and its Unicode tables ask for; both are written
- * out rather than linked from a maths library this program does not have.
+ * those would have to be `extern "C"` anyway. The maths functions live in
+ * `libm.c` beside this file, where they are compared against the host's libm;
+ * `nearbyint` stays here because it arrived with the flex layout and is only
+ * ever rounding a ratio to a thousandth.
  */
 
 #include <stddef.h>
@@ -239,26 +240,6 @@ __snprintf_chk(char *out, size_t size, int flag, size_t object_size,
     int written = vsnprintf(out, size, format, args);
     __builtin_va_end(args);
     return written;
-}
-
-double
-ceil(double value)
-{
-    double whole = (double) (long long) value;
-    if (value > 0.0 && value != whole) {
-        whole += 1.0;
-    }
-    return whole;
-}
-
-float
-floorf(float value)
-{
-    float whole = (float) (long long) value;
-    if (value < 0.0f && value != whole) {
-        whole -= 1.0f;
-    }
-    return whole;
 }
 
 /* ---------------------------------------------------------------------------

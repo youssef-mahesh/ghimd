@@ -122,6 +122,16 @@ dependencies = [
 ]
 
 [[package]]
+name = "ghimd-prog-browser"
+version = "0.1.0"
+dependencies = [
+ "ghimd-abi",
+ "ghimd-gfx",
+ "ghimd-tokens",
+ "ghimd-type",
+]
+
+[[package]]
 name = "ghimd-prog-desktop"
 version = "0.1.0"
 dependencies = [

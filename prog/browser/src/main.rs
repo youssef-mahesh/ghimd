@@ -435,6 +435,18 @@ pub extern "C" fn _start() -> ! {
     if height < 0 {
         say("browser: DEFECT, the page did not lay out\n");
     }
+    // A browser keeps its page on the screen, and a frame that exists for the
+    // two milliseconds between the last paint and the exit is a frame nobody
+    // can photograph. The hold is a counted spin, not a timer: the kernel has
+    // no sleep, and YIELD from ring 3 faults the kernel today (page fault at
+    // 0xFFFFFFFF803003B8, RIP equal to the address, error 0x11), which is its
+    // own bug and not something a page render should wait on.
+    say("browser: holding the page\n");
+    for _ in 0..400000000u64 {
+        unsafe {
+            asm!("pause");
+        }
+    }
     say("browser: the parse is up\n");
     exit()
 }

@@ -144,3 +144,58 @@ early.
 
 The boot stops before the render, deliberately: a program that dies is not
 evidence, and one that quietly skips is worse than one that says where it stops.
+
+## The math library the image was not using (31 December 2026)
+
+The page laid out 227,963,120 pixels tall, and every length on it was exactly
+ten times too big. The number was not litehtml's flex arithmetic: it was
+`pow`.
+
+A parse probe inside the program - a second, tiny document with one rule per
+known length, laid out in the same run - printed the size litehtml computed for
+each: `12.8px` came back 920, `12px` 120, `10.5px` 600, `600px` 6000, `1.3px`
+310. litehtml's `css_tokenizer::convert_string_to_number` ends with
+`s * (i + f * pow(10, -d)) * pow(10, t*e)`, and every one of those five is what
+that formula gives when `pow(10, y)` returns 10 for every `y`: 12.8 becomes
+(12 + 8*10)*10, 10.5 becomes (10 + 5*10)*10, 1.3 becomes (1 + 3*10)*10, and a
+plain integer simply gets multiplied by ten. Probed directly in the same boot:
+`pow(10,-2)*1e6` printed 10,000,000 and `pow(10,2)*1e3` printed 10,000, while
+`12.8*1e4` printed 128,000 - the doubles are fine, the library is not.
+
+Why: the image's `pow` was Rust's `compiler_builtins` (`libm_math`), which is
+compiled for `x86_64-unknown-none` with the target's default **soft-float**
+ABI - arguments in integer registers, result in `rax`. GCC compiles this port
+with the ordinary SysV ABI, where the same arguments arrive in `xmm0`/`xmm1`
+and the result is read from `xmm0`. The disassembly of that `pow` has no `xmm`
+instruction in its 800 bytes, so a call from C++ returned whatever the caller
+had left in `xmm0`: the base. `pow(10, y)` was `10`. Rust says so itself when
+the crate is built with `-C target-feature=-soft-float`: *"mixing target
+features may cause an ABI mismatch"*.
+
+So `prog/browser/port/libm.c` gives the image its own `pow` (exact for integer
+exponents by squaring, which is the only case CSS needs; the fractional case
+goes through `log2`/`exp2` written here), its own `fmod` (exact, by subtracting
+powers of two), `sqrt` (the hardware instruction), and `round`, `floor`,
+`ceil`, `trunc`, `tan`, `atan`, `atan2` - every maths function litehtml calls,
+because every one of them was arriving through the same mismatched ABI.
+`ceil` and `floorf` moved out of `port/shim.c` into it, so there is one home for
+maths. With them in place the page lays out at **8,523 pixels** - a real page -
+and `.skip-link` computes 12 px type, 36 px tall, 138 wide, which is what a
+`font-size:12.8px` pill with 9.6/17.6 padding is.
+
+### The rule this earned
+
+Every function this image provides instead of a library one is compared against
+the library on the host, over a table at least as large as the workload the page
+puts on it. `tools/libm-check.c` compiles `port/libm.c` in front of the host's
+libm and runs 330 cases - every `pow(10, n)` for n in -12..12, `pow(2, n)` and
+quarter exponents, forty `fmod` pairs, twenty square roots, thirty-seven
+tangents, seventeen `atan2` pairs, and rounding on thirteen values exactly -
+reporting the worst relative error (8.25e-15) and failing on anything above
+1e-12. The target prints the same table in its own boot, scaled by a million and
+compared by eye, so the function the page calls is the function that was
+compared.
+
+A test smaller than the real workload is a test that agrees with you. This is
+the third time a shim of ours was the fault, and the second time a host-only
+test would have passed while the target was wrong.

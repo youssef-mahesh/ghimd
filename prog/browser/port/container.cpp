@@ -18,6 +18,7 @@
  */
 
 #include <stddef.h>
+#include <math.h>
 #include <litehtml.h>
 #include <litehtml/render_item.h>
 
@@ -38,6 +39,48 @@ rgba_of(litehtml::web_color color)
 {
     return ((unsigned int) color.red << 24) | ((unsigned int) color.green << 16)
            | ((unsigned int) color.blue << 8) | (unsigned int) color.alpha;
+}
+
+void say_number(const char *label, long long value);
+
+void probe_walk(const std::shared_ptr<litehtml::render_item> &item, int depth)
+{
+    if (!item) return;
+    const char *style = item->src_el() ? item->src_el()->get_attr("style") : nullptr;
+    const char *klass = item->src_el() ? item->src_el()->get_attr("class") : nullptr;
+    if (style != nullptr || klass != nullptr) {
+        ghimd_say("probe: which ", 13);
+        if (klass != nullptr) {
+            size_t n = 0; while (klass[n] != '\0') n++;
+            ghimd_say(klass, n);
+        } else {
+            size_t n = 0; while (style[n] != '\0') n++;
+            ghimd_say(style, n);
+        }
+        ghimd_say("\n", 1);
+        say_number("probe:   font ", (long long) item->src_el()->css().get_font_size());
+        say_number("probe:   width ", (long long) item->width());
+        say_number("probe:   height ", (long long) item->height());
+    }
+    for (const auto &child : item->children()) {
+        probe_walk(child, depth + 1);
+    }
+}
+
+void say_number(const char *label, long long value)
+{
+    char digits[24];
+    size_t at = sizeof(digits);
+    bool negative = value < 0;
+    unsigned long long magnitude = negative ? (unsigned long long) (-value) : (unsigned long long) value;
+    if (magnitude == 0) digits[--at] = '0';
+    while (magnitude > 0) { digits[--at] = (char) ('0' + (magnitude % 10)); magnitude /= 10; }
+    if (negative) digits[--at] = '-';
+    size_t label_len = 0;
+    while (label[label_len] != '\0') label_len++;
+    ghimd_say(label, label_len);
+    ghimd_say(&digits[at], sizeof(digits) - at);
+    ghimd_say("\n", 1);
 }
 
 }  // namespace
@@ -63,15 +106,13 @@ public:
         }
         {
             static int seen = 0;
-            if (seen < 6) {
-                char digits[24];
-                size_t at = sizeof(digits);
-                long long value = (long long) px;
-                if (value == 0) digits[--at] = '0';
-                while (value > 0) { digits[--at] = (char) ('0' + (value % 10)); value /= 10; }
-                ghimd_say("font: size ", 11);
-                ghimd_say(&digits[at], sizeof(digits) - at);
-                ghimd_say("\n", 1);
+            if (seen < 12) {
+                /* The number litehtml asked for, before the clamp: a page whose
+                 * text is 341 px tall is a page whose font size went wrong
+                 * above here, and this line is the only place that shows the
+                 * size the layout engine actually computed. */
+                say_number("font: raw ", (long long) descr.size);
+                say_number("font: clamped ", (long long) px);
                 seen++;
             }
         }
@@ -344,6 +385,63 @@ ghimd_render_page(litehtml::document_container *container, const char *html, siz
     }
     ghimd_say("page: the document is built\n", 28);
 
+    /* litehtml converts the digits of a length with pow(10, -d), so "12.80"
+     * depends on the target's libm being the host's libm. Three numbers say
+     * whether it is: 10^-2 scaled by a million, 10^2 scaled by a thousand,
+     * and 12.8 scaled by ten thousand. */
+    say_number("math: pow(10,-2)*1e6 ", (long long) (pow(10.0, -2.0) * 1000000.0));
+    say_number("math: pow(10,2)*1e3 ", (long long) (pow(10.0, 2.0) * 1000.0));
+    say_number("math: 12.8*1e4 ", (long long) (12.8 * 10000.0));
+
+    /* The same table tools/libm-check.c compares against the host's libm, cut
+     * down to what a page asks for, so the target proves it is running the
+     * port's functions and not compiler_builtins' soft-float ones. Every value
+     * is scaled by a million and printed as an integer: printing a double needs
+     * a dtoa, and a dtoa is another library this program would be trusting. */
+    {
+        say_number("libm: pow address ", (long long) (size_t) (double (*)(double, double)) pow);
+        say_number("libm: pow(10,-2) x1e6 ", (long long) (pow(10.0, -2.0) * 1000000.0 + 0.5));
+        say_number("libm: pow(10,0) x1e6 ", (long long) (pow(10.0, 0.0) * 1000000.0 + 0.5));
+        say_number("libm: pow(10,2) x1e6 ", (long long) (pow(10.0, 2.0) * 1000000.0 + 0.5));
+        say_number("libm: pow(10,6) x1e0 ", (long long) (pow(10.0, 6.0) + 0.5));
+        say_number("libm: pow(2,0.5) x1e6 ", (long long) (pow(2.0, 0.5) * 1000000.0 + 0.5));
+        say_number("libm: pow(1.5,2.5) x1e6 ", (long long) (pow(1.5, 2.5) * 1000000.0 + 0.5));
+        say_number("libm: pow(7,-3) x1e6 ", (long long) (pow(7.0, -3.0) * 1000000.0 + 0.5));
+        say_number("libm: fmod(7.5,2) x1e6 ", (long long) (fmod(7.5, 2.0) * 1000000.0 + 0.5));
+        say_number("libm: fmod(123.456,1.5) x1e6 ", (long long) (fmod(123.456, 1.5) * 1000000.0 + 0.5));
+        say_number("libm: sqrt(2) x1e6 ", (long long) (sqrt(2.0) * 1000000.0 + 0.5));
+        say_number("libm: tan(0.5) x1e6 ", (long long) (tan(0.5) * 1000000.0 + 0.5));
+        say_number("libm: tan(-1.2) x1e6 ", (long long) (tan(-1.2) * 1000000.0 + 0.5));
+        say_number("libm: atan2(1,1) x1e6 ", (long long) (atan2(1.0, 1.0) * 1000000.0 + 0.5));
+        say_number("libm: atan2(-3,4) x1e6 ", (long long) (atan2(-3.0, 4.0) * 1000000.0 + 0.5));
+        say_number("libm: round(2.5) x1e6 ", (long long) (round(2.5) * 1000000.0 + 0.5));
+        say_number("libm: floor(-2.4) x1e6 ", (long long) (floor(-2.4) * 1000000.0 + 0.5));
+    }
+
+    /* The parse probe: one document, one rule per known length, and the size
+     * litehtml computes for each. This is the measurement that says whether a
+     * length of 12.80 px arrives at the layout engine as 12.8 or as something
+     * else, without the page's cascade in the way. */
+    {
+        static const char *probe_html =
+            "<style>.p1{font-size:12.8px}.p2{font-size:12px}.p3{font-size:10.5px}"
+            ".p4{font-size:600px}.p5{font-size:1.3px}.p6{font-size:8.12px}"
+            ".p7{font-size:12.80px;width:9.6px;height:7.7px}</style>"
+            "<div class=\"p1\">a</div><div class=\"p2\">b</div><div class=\"p3\">c</div>"
+            "<div class=\"p4\">d</div><div class=\"p5\">e</div><div class=\"p6\">f</div>"
+            "<div class=\"p7\">g</div>";
+        litehtml::estring probe_coded(probe_html);
+        litehtml::document::ptr probe = litehtml::document::createFromString(probe_coded, container);
+        if (probe) {
+            probe->render(width);
+            probe_walk(probe->root_render(), 0);
+        } else {
+            ghimd_say("probe: no document\n", 19);
+        }
+        say_number("cast: (int)12.8f ", (long long) (int) 12.8f);
+        say_number("cast: (int)10.5f ", (long long) (int) 10.5f);
+    }
+
     document->render(width);
 
     {
@@ -386,15 +484,20 @@ ghimd_render_page(litehtml::document_container *container, const char *html, siz
                         return;
                     }
                     (*budget)--;
-                    char line[256];
+                    char line[320];
                     size_t at = 0;
-                    put(line, at, "item ", sizeof(line));
+                    put(line, at, "item fs ", sizeof(line));
+                    number(line, at, sizeof(line), item->src_el() ? (long long) item->src_el()->css().get_font_size() : -1);
+                    put(line, at, " ", sizeof(line));
                     for (int i = 0; i < depth && at + 2 < sizeof(line); i++) put(line, at, "  ", sizeof(line));
                     put(line, at, item->src_el() ? item->src_el()->get_tagName() : "?", sizeof(line));
                     const char *klass = item->src_el() ? item->src_el()->get_attr("class") : nullptr;
                     if (klass != nullptr) {
                         put(line, at, ".", sizeof(line));
-                        put(line, at, klass, sizeof(line));
+                        const size_t klass_limit = at + 64;
+                        for (size_t i = 0; klass[i] != '\0' && at + 1 < klass_limit && at + 1 < sizeof(line); i++) {
+                            line[at++] = klass[i];
+                        }
                     }
                     put(line, at, " h ", sizeof(line));
                     number(line, at, sizeof(line), (long long) item->height());
