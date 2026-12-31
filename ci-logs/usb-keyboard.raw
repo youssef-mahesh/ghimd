@@ -1,0 +1,1347 @@
+[2J[01;01H[=3h[2J[01;01H[2J[01;01H[=3h[2J[01;01H[2J[01;01H[=3h[2J[01;01HBdsDxe: loading Boot0001 "UEFI QEMU DVD-ROM QM00005 " from PciRoot(0x0)/Pci(0x1F,0x2)/Sata(0x2,0xFFFF,0x0)
+BdsDxe: starting Boot0001 "UEFI QEMU DVD-ROM QM00005 " from PciRoot(0x0)/Pci(0x1F,0x2)/Sata(0x2,0xFFFF,0x0)
+[01;01H[01;01Hsimd: fxsr, sse and sse2 present, cr4 set
+display: real base 0XFFFF800080000000
+display: real stride 0X0000000000001400
+display: real width 0X0000000000000500
+display: real height 0X0000000000000320
+display: real red shift 0X0000000000000010
+display: real red max 0X00000000000000FF
+display: real green shift 0X0000000000000008
+display: real green max 0X00000000000000FF
+display: real blue shift 0X0000000000000000
+display: real blue max 0X00000000000000FF
+display: real bpp 0X0000000000000004
+memory: 36 regions, usable 455 MiB, direct map 0XFFFF800000000000
+  base 0X0000000000000000 len 0 MiB type 0
+  base 0X0000000000100000 len 7 MiB type 0
+  base 0X0000000000800000 len 0 MiB type 3
+  base 0X0000000000808000 len 0 MiB type 0
+  base 0X000000000080B000 len 0 MiB type 3
+  base 0X000000000080C000 len 0 MiB type 0
+  base 0X0000000000811000 len 0 MiB type 3
+  base 0X0000000000900000 len 14 MiB type 5
+  base 0X0000000001780000 len 383 MiB type 0
+  base 0X000000001977F000 len 1 MiB type 6
+  base 0X0000000019941000 len 4 MiB type 5
+  base 0X0000000019D6C000 len 30 MiB type 0
+  base 0X000000001BB6C000 len 0 MiB type 5
+  base 0X000000001BB8C000 len 0 MiB type 0
+  base 0X000000001BBC0000 len 0 MiB type 5
+  base 0X000000001BC76000 len 33 MiB type 0
+  base 0X000000001DE70000 len 10 MiB type 5
+  base 0X000000001E93F000 len 0 MiB type 1
+  base 0X000000001EA00000 len 10 MiB type 5
+  base 0X000000001F4ED000 len 1 MiB type 1
+  base 0X000000001F5ED000 len 1 MiB type 1
+  base 0X000000001F6ED000 len 0 MiB type 1
+  base 0X000000001F76D000 len 0 MiB type 2
+  base 0X000000001F77F000 len 0 MiB type 3
+  base 0X000000001F7FF000 len 6 MiB type 5
+  base 0X000000001FE6E000 len 0 MiB type 0
+  base 0X000000001FE6F000 len 0 MiB type 5
+  base 0X000000001FEC2000 len 0 MiB type 1
+  base 0X000000001FEC6000 len 0 MiB type 3
+  base 0X000000001FEC8000 len 0 MiB type 5
+  base 0X000000001FEF4000 len 0 MiB type 1
+  base 0X000000001FF78000 len 0 MiB type 3
+  base 0X0000000080000000 len 3 MiB type 7
+  base 0X00000000E0000000 len 256 MiB type 1
+  base 0X00000000FFC00000 len 4 MiB type 1
+  base 0X000000FD00000000 len 12288 MiB type 1
+windows: the screen is 1280x800, so a window surface is 640x400 (250 frames), worked out from the screen rather than chose [CUT]desktop image: 407832179422029141 (fnv-1a 64), 1225024 bytes
+frames: 116694 total, 116694 free, 0 used, 0 reserved
+framebuffer -> 0X0000000080000000 2M flags 0X000000000000108B
+kernel -> 0X0000000019799000 4K flags 0X0000000000000021
+stack -> 0X000000001BC00000 2M flags 0X00000000000000E3
+memory map -> 0X000000001BA00000 2M flags 0X00000000000000E3
+page tables -> 0X000000001DE00000 2M flags 0X00000000000000E3
+direct map -> 0X0000000000000000 4K flags 0X0000000000000063
+tables: every address the kernel uses is mapped
+switch: root 0X000000001DEEC000 was live
+switch: root 0X000000001FE6E000 is live (identical copy)
+switch: loaded, the machine is still running
+framebuffer -> 0X0000000080000000 2M flags 0X000000000000108B
+kernel -> 0X0000000019799000 4K flags 0X0000000000000021
+stack -> 0X000000001BC00000 2M flags 0X00000000000000E3
+memory map -> 0X000000001BA00000 2M flags 0X00000000000000E3
+page tables -> 0X000000001FE6E000 4K flags 0X0000000000000063
+direct map -> 0X0000000000000000 4K flags 0X0000000000000063
+tables: every address the kernel uses is mapped
+switch: the copy describes the same three addresses
+takeover: direct map frames 0X0000000000000100 of 2 MiB
+takeover: framebuffer at 0X0000000080000000 through the direct map
+takeover: framebuffer flags 0X000000000000108B
+framebuffer -> 0X0000000080000000 2M flags 0X000000000000108B
+kernel -> 0X0000000019799000 4K flags 0X0000000000000021
+stack -> 0X000000001BC00000 2M flags 0X00000000000000E3
+memory map -> 0X000000001BA00000 2M flags 0X00000000000000E3
+page tables -> 0X000000001FE00000 2M flags 0X00000000000000E3
+direct map -> 0X0000000000000000 2M flags 0X00000000000000E3
+switch: our root 0X000000001DE6F000 is built
+switch: root 0X000000001DE6F000 is live
+framebuffer -> 0X0000000080000000 2M flags 0X000000000000108B
+kernel -> 0X0000000019799000 4K flags 0X0000000000000021
+stack -> 0X000000001BC00000 2M flags 0X00000000000000E3
+memory map -> 0X000000001BA00000 2M flags 0X00000000000000E3
+page tables -> 0X000000001DE00000 2M flags 0X00000000000000E3
+direct map -> 0X0000000000000000 2M flags 0X00000000000000E3
+tables: every address the kernel uses is mapped
+takeover: the machine runs on our tables
+memory after takeover: 116694 total, 116689 free, 5 used, 0 reserved
+acpi: MADT at 0X000000001F778000
+acpi: IOAPIC at 0X00000000FEC00000
+acpi: gsi base 0
+apic: id 0, version 20, ioapic version 32, 24 lines; 8259 masked, every line masked
+irq1 -> gsi 1, irq12 -> gsi 12
+ioapic: gsi 1 -> vector 33, gsi 12 -> vector 44, edge, active high, fixed, cpu 0
+timer: 62629254 counts a second at divide 16, vector 32, 1000 hz
+interrupts: enabled
+user: its own space is root 0X000000001DE5F000
+user: about to enter ring 3, in its own space
+syscall: slot 0X0000000000000000
+syscall: stack alignment at the call 0X0000000000000000
+debug: first write, slot 0X0000000000000000
+debug: its stack top 0XFFFFFFFF8017B5E0
+debug: rsp at entry 0XFFFFFFFF8017B510
+user [5464305636] hello from ring 3
+user: write refused, pointer 0X0000000000900000
+user: write refused, length 0X0000000000000010
+user: window starts 0X0000008000000000
+user: window ends 0X0000008000003000
+user: write refused, pointer 0XFFFF800000000000
+user: write refused, length 0X0000000000000010
+user: window starts 0X0000008000000000
+user: window ends 0X0000008000003000
+user: exit code 0X0000000000000000
+switch: back on root 0X000000001DE6F000
+user: returned to the kernel, back on its root
+user: result 0 0X0000000000000012
+user: result 1 0XFFFFFFFFFFFFFFEA
+user: result 2 0XFFFFFFFFFFFFFFEA
+user: result 3 0XFFFFFFFFFFFFFFDA
+user: result 4 0XFFFFFFFFFFFFFFF7
+user: ipc call  0X0000000000000000
+user: interrupts taken in ring 3 0X0000000000000008
+point a: before the switch, frame 0x1de61000 holds 0x12
+point a: the first space maps that address to frame 0X000000001DE61000
+point b: after building the root, frame 0x1de61000 holds 0x12
+boundary: the second process has root 0X000000001DE5E000
+point c: on the second space's root, frame 0x1de61000 holds 0x12
+boundary: the second process enters ring 3 and writes to the first one's page
+fault: page fault at address 0X0000008000002000
+fault: error code 0X0000000000000006
+fault: the instruction was at 0X000000800100000A
+fault: from ring 0X0000000000000003, and the kernel took it back
+boundary: the kernel is back, the fault did not stop the machine
+boundary: its first word was 0x12 before the second ran and 0x12 after it faulted, unchanged
+switch: back on root 0X000000001DE6F000
+point e: back on the kernel's own root, frame 0x1de61000 holds 0x12
+point e: the word is 0x12
+boundary: back on the kernel's own root
+thread A step 0X0000000000000000
+thread B step 0X0000000000000000
+thread A step 0X0000000000000001
+thread B step 0X0000000000000001
+thread A step 0X0000000000000002
+thread B step 0X0000000000000002
+thread: finish from slot 0X0000000000000001
+thread: back to slot 0X0000000000000002
+thread: its saved rsp 0XFFFFFFFF80187C58
+thread: the return address on it 0XFFFFFFFF8000C424
+thread: the frame pointer under it 0X0000000000000000
+thread: finish from slot 0X0000000000000002
+thread: back to slot 0X0000000000000000
+thread: its saved rsp 0XFFFF80001BC504A8
+thread: the return address on it 0XFFFFFFFF8002C067
+thread: the frame pointer under it 0XFFFF80001BC55F40
+threads: both finished, back on the boot thread
+float A rounding 0X0000000000000001
+thread: finish from slot 0X0000000000000003
+thread: back to slot 0X0000000000000004
+thread: its saved rsp 0XFFFFFFFF8018FC58
+thread: the return address on it 0XFFFFFFFF80007E89
+thread: the frame pointer under it 0X0000000000000000
+float B rounding 0X0000000000000002
+thread: finish from slot 0X0000000000000004
+thread: back to slot 0X0000000000000000
+thread: its saved rsp 0XFFFF80001BC504A8
+thread: the return address on it 0XFFFFFFFF8002C067
+thread: the frame pointer under it 0XFFFF80001BC55F40
+float: both finished, rounding modes kept apart
+float: interrupts that used the vectors 0X000000000000000A
+float: the total is exact, the handler left it alone
+ipc: across processes, refused 0X0000000000000006
+memory: two frames behind handle 0X0000000000000003
+memory: mapped into space 0 at the frame itself, one space
+memory: the holder counts frames 0X0000000000000002
+display: framebuffer granted, handle 0X0000000000000004
+space: second root 0X000000001DE55000
+space: the screen is there, at 0X0000000080000000
+space: the kernel stack is not in it, as it should not be
+space: running on the second root, its page at 0X0000008000000000
+space: read back through the second root, the write landed
+switch: back on root 0X000000001DE6F000
+space: back on the kernel's root, and that page is not here
+display: the space names object 0X0000000000000003
+server: waiting for a call
+client: calling, and this thread is about to block
+impostor: refused 0X0000000000000002
+thread: finish from slot 0X0000000000000007
+thread: back to slot 0X0000000000000008
+thread: its saved rsp 0XFFFFFFFF8019FC88
+thread: the return address on it 0XFFFFFFFF8002BAB0
+thread: the frame pointer under it 0X0000000000000000
+stranger: it holds only the handle the kernel placed: 0X0000000000000001
+stranger: refused 0X0000000000000008
+stranger: object refused 0X0000000000000001
+stranger: no handle of its own maps, only the placed one
+stranger: the object without MAP_READ, refused 0X0000000000000008
+stranger: the screen's address names nothing in its space
+thread: finish from slot 0X0000000000000008
+thread: back to slot 0X0000000000000000
+thread: its saved rsp 0XFFFF80001BC504A8
+thread: the return address on it 0XFFFFFFFF8002C067
+thread: the frame pointer under it 0XFFFF80001BC55F40
+server: got 0X0000000000000029
+server: replied
+thread: finish from slot 0X0000000000000005
+thread: back to slot 0X0000000000000006
+thread: its saved rsp 0XFFFFFFFF80197C38
+thread: the return address on it 0XFFFFFFFF80019A54
+thread: the frame pointer under it 0X0000000000000001
+client: reply 0X000000000000002A
+client: after close, refused 0X0000000000000001
+thread: finish from slot 0X0000000000000006
+thread: back to slot 0X0000000000000000
+thread: its saved rsp 0XFFFF80001BC504A8
+thread: the return address on it 0XFFFFFFFF8002C067
+thread: the frame pointer under it 0XFFFF80001BC55F40
+ipc: done, back on the boot thread
+pci: 0:0x1.0 bar0 at 0x80000000 size 16777216, aligned
+pci: 0:0x1.0 bar2 at 0x81011000 size 4096, aligned
+pci: 0:0x2.0 bar0 at 0xc000000000 size 16384, aligned
+pci: 0:0x2.0 bar1 at 0xc0 size 16, aligned
+pci: 0:0x1f.2 bar5 at 0x81010000 size 4096, aligned
+pci: 5 memory bars sized, 0 unassigned, 0 misaligned
+platform: screen 1280x800 stride 5120 bpp 4, xhci ahci 
+xhci: bus 0 device 2 function 0, registers at 0xc000000000
+xhci: version 1.0, caplength 0x40, slots 64, interrupts 16, ports 8, scratchpads 0, isochronous 0
+xhci: reset after 0 + 0 polls, 64 slots, 8 ports
+xhci: port 6 reset after 0 polls, enabled, speed 3
+xhci: port 1 device, enabled, speed 4, link 0, portsc 0x21203
+xhci: port 2 empty, portsc 0x202a0
+xhci: port 3 empty, portsc 0x202a0
+xhci: port 4 empty, portsc 0x202a0
+xhci: port 5 empty, portsc 0x202a0
+xhci: port 6 device, enabled, speed 3, link 0, portsc 0xe03
+xhci: port 7 empty, portsc 0x202a0
+xhci: port 8 empty, portsc 0x202a0
+xhci: 2 of 8 ports have a device
+xhci: running after 0 polls, command ring 0x1de4a000, event ring 0x1de49000, slot 1 after 0 polls, code 1
+usb: looking for a disk
+xhci: address device on port 1, slot 2, code 1
+xhci: transfer event, code 1, 0 bytes left
+xhci: transfer event, code 1, 0 bytes left
+usb: mass storage initialised: interface class 8 subclass 6 protocol 0x50, so this is a bulk-only disk
+usb: port 1 is a disk, bulk in 0x81 1024 bytes, bulk out 0x2 1024 bytes
+xhci: transfer event, code 1, 0 bytes left
+usb: device discovered on port 1, slot 2, vendor 0x46f4, product 0x1, usb 3.0, class 0
+usb: set configuration, code 1
+usb: the disk's endpoints, code 1
+usb: bot tag 2, cbw 31 bytes out, data 8 bytes in, csw signature 0x53425355, status 0
+usb: the disk is 131072 blocks of 512 bytes
+usb: port 6 is a candidate at speed 3
+xhci: address device on port 6, slot 1, code 1
+xhci: transfer event, code 1, 0 bytes left
+usb: port 6 slot 1 vendor 0x627 product 0x1 usb 2.0, class 0
+xhci: transfer event, code 1, 0 bytes left
+xhci: transfer event, code 1, 0 bytes left
+usb: configuration 34 bytes, interface 0 class 3, interrupt in 0x81 8 bytes every 7
+usb: set configuration, code 1
+usb: configure endpoint, code 1
+usb: device context after configure (slot 0-7, ep0 8-15, ep1 out 16-23, ep1 in 24-31):
+  [0] 0x10300000
+  [1] 0x60000
+  [2] 0x0
+  [3] 0x18000001
+  [4] 0x0
+  [5] 0x0
+  [6] 0x0
+  [7] 0x0
+  [8] 0x400001
+  [9] 0x26
+  [10] 0x1de390b1
+  [11] 0x0
+  [12] 0x8
+  [13] 0x0
+  [14] 0x0
+  [15] 0x0
+  [16] 0x0
+  [17] 0x0
+  [18] 0x0
+  [19] 0x0
+  [20] 0x0
+  [21] 0x0
+  [22] 0x0
+  [23] 0x0
+  [24] 0x80001
+  [25] 0x7003e
+  [26] 0x1de32001
+  [27] 0x0
+  [28] 0x8
+  [29] 0x0
+  [30] 0x0
+  [31] 0x0
+usb: input context as sent (control 0-7, slot 8-15, ep0 16-23, ep1 out 24-31, ep1 in 32-39):
+  [0] 0x0
+  [1] 0x9
+  [2] 0x0
+  [3] 0x0
+  [4] 0x0
+  [5] 0x0
+  [6] 0x0
+  [7] 0x0
+  [8] 0x10300000
+  [9] 0x60000
+  [10] 0x0
+  [11] 0x10000001
+  [12] 0x0
+  [13] 0x0
+  [14] 0x0
+  [15] 0x0
+  [16] 0x0
+  [17] 0x0
+  [18] 0x0
+  [19] 0x0
+  [20] 0x0
+  [21] 0x0
+  [22] 0x0
+  [23] 0x0
+  [24] 0x0
+  [25] 0x0
+  [26] 0x0
+  [27] 0x0
+  [28] 0x0
+  [29] 0x0
+  [30] 0x0
+  [31] 0x0
+  [32] 0x80000
+  [33] 0x7003e
+  [34] 0x1de32001
+  [35] 0x0
+  [36] 0x8
+  [37] 0x0
+  [38] 0x0
+  [39] 0x0
+usb: SET_PROTOCOL boot
+usb: SET_IDLE 0
+usb: armed trb 0x1de32000 status 0x8 control 0x30461, doorbell 0xffff900001002004, event cycle 1
+ahci: bus 0 device 31 function 2, registers at 0x81010000, bar0 0x0, bar1 0x0, command 0x100007
+ahci: config 0x0 0x29228086
+ahci: config 0x4 0x100007
+ahci: config 0x8 0x1060102
+ahci: config 0xc 0x800000
+ahci: config 0x10 0x0
+ahci: config 0x14 0x0
+ahci: config 0x18 0x0
+ahci: config 0x1c 0x0
+ahci: config 0x20 0x6041
+ahci: config 0x24 0x81010000
+ahci: config 0x28 0x0
+ahci: config 0x2c 0x11001af4
+ahci: config 0x30 0x0
+ahci: config 0x34 0x80
+ahci: config 0x38 0x0
+ahci: config 0x3c 0x10a
+ahci: register block 4096 bytes, 1 pages mapped
+ahci: generic cap 0xc0141f05, ghc 0x80000000, is 0x0, pi 0x3f, vs 0x10000
+ahci: version 1.0, 32 command slots, 6 ports implemented
+ahci: port 0 no device, detection 0
+ahci: port 1 no device, detection 0
+ahci: port 2 device, signature 0x101
+usb: poll running, events 0, reports 0
+usb: endpoint one in state 1, trb status 0x8
+ahci: port 2 after reset, detection 3, task file 0x7f, 0 polls
+ahci: port command 0x300c017, interrupt status 0x1, task file 0x170
+ahci: command 0 after 2000000 polls, task 0x441, error 0x0, interrupt 0x40000001
+ahci: DEFECT, IDENTIFY DEVICE failed
+ahci: port 3 no device, detection 0
+ahci: port 4 no device, detection 0
+ahci: port 5 no device, detection 0
+machine: screen 1280x800, stride 5120, 4 bytes a pixel
+machine: xhci ahci 
+machine: input usb only, no HID driver yet
+machine: usb 8 ports, 2 devices, 2 enabled
+input: usb keyboard and mouse, a HID device on the xHCI controller
+loader: entry 0X0000000000400160
+loader: segments 0X0000000000000002
+loader: pages 0X0000000000000002
+loader: stack top 0X00007FFFFFFFF000
+loader: a broken image was refused, reason 0X0000000000000001
+loader: a torn segment was refused, reason 0X000000000000000A
+file: the disk that answered is usb
+file: the volume programs get starts at LBA 0X0000000000000800
+file: mounted for programs, 124990 clusters of 512 bytes
+usb: 39 transfers, 13481 bytes in, 403 bytes out
+file: the name resolves to 155 bytes in cluster 805
+file program: a program that is not the desktop enters ring 3
+user [6956886598] # Read by Limine before it starts the kernel.
+timeout: 0
+default
+user [6957890112] timeout: 0
+user [6960783510] EFI 0
+LIMINE~1.CON 155
+KERNEL 4369528
+PLEXTTF 207768
+LICENSE 1071
+LIMINE~1. 1297
+OFLTXT 4456
+FIX1BIN 1
+FIX100BI.N 100
+FIX4096B.IN 4096
+FIX511BI.N 511
+FIX512BI.N 512
+FIX513BI.N 513
+FIX9000B.IN 9000
+FIX
+user [6964557870] lubb wrote this through a syscall
+lubb wrote this through a sysc
+user [6966381280] z
+user: exit code 0X0000000000000000
+switch: back on root 0X000000001DE6F000
+file program: back in the kernel
+file: open returned 0X0000000000000006
+file: read returned 0X0000000000000040
+file: seek returned 0X000000000000002E
+file: read after seek returned 0X000000000000000B
+file: close returned 0X0000000000000000
+file: list returned 0X00000000000000C8
+file: exit 0X0000000000000000
+file: reserved 0X0000000000000000
+file: create returned 0XFFFFFFFFFFFFFFEF
+file: open of the new name returned 0X0000000000000016
+file: read back returned 0X0000000000000040
+file: close of the new name returned 0X0000000000000000
+file: create of a taken name returned 0XFFFFFFFFFFFFFFEF
+file: reserved 0X0000000000000000
+file: write of a page returned 0XFFFFFFFFFFFFFFF7
+file: memory map returned 0X0000400000000000
+file: the 64 bytes read hash 0xa11ca023af240f46, the 11 after the seek hash 0xf1c846954d54b314
+usb: 222 transfers, 76738 bytes in, 2294 bytes out, after the file calls
+file: the disk that answered is usb
+file: the volume programs get starts at LBA 0X0000000000000800
+file: mounted for programs, 124990 clusters of 512 bytes
+usb: 258 transfers, 89182 bytes in, 2666 bytes out
+file: the name resolves to 155 bytes in cluster 805
+file program: a program that is not the desktop enters ring 3
+user [6973146104] # Read by Limine before it starts the kernel.
+timeout: 0
+default
+user [6973962442] timeout: 0
+user [6974853968] EFI 0
+LIMINE~1.CON 155
+KERNEL 4369528
+PLEXTTF 207768
+LICENSE 1071
+LIMINE~1. 1297
+OFLTXT 4456
+FIX1BIN 1
+FIX100BI.N 100
+FIX4096B.IN 4096
+FIX511BI.N 511
+FIX512BI.N 512
+FIX513BI.N 513
+FIX9000B.IN 9000
+FIX
+user [6977469238] lubb wrote this through a syscall
+lubb wrote this through a sysc
+user [6978598258] z
+user: exit code 0X0000000000000000
+switch: back on root 0X000000001DE6F000
+file program: back in the kernel
+usb: 441 transfers, 152439 bytes in, 4557 bytes out, after the file calls
+file: the disk that answered is usb
+file: the volume programs get starts at LBA 0X0000000000000800
+file: mounted for programs, 124990 clusters of 512 bytes
+usb: 477 transfers, 164883 bytes in, 4929 bytes out
+file: the name resolves to 155 bytes in cluster 805
+file program: a program that is not the desktop enters ring 3
+user [6982530882] # Read by Limine before it starts the kernel.
+timeout: 0
+default
+user [6983322514] timeout: 0
+user [6984228730] EFI 0
+LIMINE~1.CON 155
+KERNEL 4369528
+PLEXTTF 207768
+LICENSE 1071
+LIMINE~1. 1297
+OFLTXT 4456
+FIX1BIN 1
+FIX100BI.N 100
+FIX4096B.IN 4096
+FIX511BI.N 511
+FIX512BI.N 512
+FIX513BI.N 513
+FIX9000B.IN 9000
+FIX
+user [6986914904] lubb wrote this through a syscall
+lubb wrote this through a sysc
+user [6987931562] z
+user: exit code 0X0000000000000000
+switch: back on root 0X000000001DE6F000
+file program: back in the kernel
+usb: 660 transfers, 228140 bytes in, 6820 bytes out, after the file calls
+file: the disk that answered is usb
+file: the volume programs get starts at LBA 0X0000000000000800
+file: mounted for programs, 124990 clusters of 512 bytes
+usb: 696 transfers, 240584 bytes in, 7192 bytes out
+file: the name resolves to 155 bytes in cluster 805
+file program: a program that is not the desktop enters ring 3
+user [6991929914] # Read by Limine before it starts the kernel.
+timeout: 0
+default
+user [6992635222] timeout: 0
+user [6993497328] EFI 0
+LIMINE~1.CON 155
+KERNEL 4369528
+PLEXTTF 207768
+LICENSE 1071
+LIMINE~1. 1297
+OFLTXT 4456
+FIX1BIN 1
+FIX100BI.N 100
+FIX4096B.IN 4096
+FIX511BI.N 511
+FIX512BI.N 512
+FIX513BI.N 513
+FIX9000B.IN 9000
+FIX
+user [6996097312] lubb wrote this through a syscall
+lubb wrote this through a sysc
+user [6997240206] z
+user: exit code 0X0000000000000000
+switch: back on root 0X000000001DE6F000
+file program: back in the kernel
+usb: 879 transfers, 303841 bytes in, 9083 bytes out, after the file calls
+file: the disk that answered is usb
+file: the volume programs get starts at LBA 0X0000000000000800
+file: mounted for programs, 124990 clusters of 512 bytes
+usb: 915 transfers, 316285 bytes in, 9455 bytes out
+file: the name resolves to 155 bytes in cluster 805
+file program: a program that is not the desktop enters ring 3
+user [7001081744] # Read by Limine before it starts the kernel.
+timeout: 0
+default
+user [7001828092] timeout: 0
+user [7002797554] EFI 0
+LIMINE~1.CON 155
+KERNEL 4369528
+PLEXTTF 207768
+LICENSE 1071
+LIMINE~1. 1297
+OFLTXT 4456
+FIX1BIN 1
+FIX100BI.N 100
+FIX4096B.IN 4096
+FIX511BI.N 511
+FIX512BI.N 512
+FIX513BI.N 513
+FIX9000B.IN 9000
+FIX
+user [7005432548] lubb wrote this through a syscall
+lubb wrote this through a sysc
+user [7006449454] z
+user: exit code 0X0000000000000000
+switch: back on root 0X000000001DE6F000
+file program: back in the kernel
+usb: 1098 transfers, 379542 bytes in, 11346 bytes out, after the file calls
+file: the disk that answered is usb
+file: the volume programs get starts at LBA 0X0000000000000800
+file: mounted for programs, 124990 clusters of 512 bytes
+usb: 1134 transfers, 391986 bytes in, 11718 bytes out
+file: the name resolves to 155 bytes in cluster 805
+file program: a program that is not the desktop enters ring 3
+user [7010378648] # Read by Limine before it starts the kernel.
+timeout: 0
+default
+user [7011129328] timeout: 0
+user [7012011888] EFI 0
+LIMINE~1.CON 155
+KERNEL 4369528
+PLEXTTF 207768
+LICENSE 1071
+LIMINE~1. 1297
+OFLTXT 4456
+FIX1BIN 1
+FIX100BI.N 100
+FIX4096B.IN 4096
+FIX511BI.N 511
+FIX512BI.N 512
+FIX513BI.N 513
+FIX9000B.IN 9000
+FIX
+user [7014541122] lubb wrote this through a syscall
+lubb wrote this through a sysc
+user [7015507798] z
+user: exit code 0X0000000000000000
+switch: back on root 0X000000001DE6F000
+file program: back in the kernel
+usb: 1317 transfers, 455243 bytes in, 13609 bytes out, after the file calls
+file: the disk that answered is usb
+file: the volume programs get starts at LBA 0X0000000000000800
+file: mounted for programs, 124990 clusters of 512 bytes
+usb: 1353 transfers, 467687 bytes in, 13981 bytes out
+file: the name resolves to 155 bytes in cluster 805
+file program: a program that is not the desktop enters ring 3
+user [7019556564] # Read by Limine before it starts the kernel.
+timeout: 0
+default
+user [7020277984] timeout: 0
+user [7021133930] EFI 0
+LIMINE~1.CON 155
+KERNEL 4369528
+PLEXTTF 207768
+LICENSE 1071
+LIMINE~1. 1297
+OFLTXT 4456
+FIX1BIN 1
+FIX100BI.N 100
+FIX4096B.IN 4096
+FIX511BI.N 511
+FIX512BI.N 512
+FIX513BI.N 513
+FIX9000B.IN 9000
+FIX
+user [7023559870] lubb wrote this through a syscall
+lubb wrote this through a sysc
+user [7024613608] z
+user: exit code 0X0000000000000000
+switch: back on root 0X000000001DE6F000
+file program: back in the kernel
+usb: 1536 transfers, 530944 bytes in, 15872 bytes out, after the file calls
+file: the disk that answered is usb
+file: the volume programs get starts at LBA 0X0000000000000800
+file: mounted for programs, 124990 clusters of 512 bytes
+usb: 1572 transfers, 543388 bytes in, 16244 bytes out
+file: the name resolves to 155 bytes in cluster 805
+file program: a program that is not the desktop enters ring 3
+user [7028585488] # Read by Limine before it starts the kernel.
+timeout: 0
+default
+user [7029380750] timeout: 0
+user [7030255254] EFI 0
+LIMINE~1.CON 155
+KERNEL 4369528
+PLEXTTF 207768
+LICENSE 1071
+LIMINE~1. 1297
+OFLTXT 4456
+FIX1BIN 1
+FIX100BI.N 100
+FIX4096B.IN 4096
+FIX511BI.N 511
+FIX512BI.N 512
+FIX513BI.N 513
+FIX9000B.IN 9000
+FIX
+user [7032777902] lubb wrote this through a syscall
+lubb wrote this through a sysc
+user [7033732616] z
+user: exit code 0X0000000000000000
+switch: back on root 0X000000001DE6F000
+file program: back in the kernel
+usb: 1755 transfers, 606645 bytes in, 18135 bytes out, after the file calls
+file: the disk that answered is usb
+file: the volume programs get starts at LBA 0X0000000000000800
+file: mounted for programs, 124990 clusters of 512 bytes
+usb: 1791 transfers, 619089 bytes in, 18507 bytes out
+file: the name resolves to 155 bytes in cluster 805
+file program: a program that is not the desktop enters ring 3
+user [7037728454] # Read by Limine before it starts the kernel.
+timeout: 0
+default
+user [7038429386] timeout: 0
+user [7039295764] EFI 0
+LIMINE~1.CON 155
+KERNEL 4369528
+PLEXTTF 207768
+LICENSE 1071
+LIMINE~1. 1297
+OFLTXT 4456
+FIX1BIN 1
+FIX100BI.N 100
+FIX4096B.IN 4096
+FIX511BI.N 511
+FIX512BI.N 512
+FIX513BI.N 513
+FIX9000B.IN 9000
+FIX
+user [7041794186] lubb wrote this through a syscall
+lubb wrote this through a sysc
+user [7042794192] z
+user: exit code 0X0000000000000000
+switch: back on root 0X000000001DE6F000
+file program: back in the kernel
+usb: 1974 transfers, 682346 bytes in, 20398 bytes out, after the file calls
+file: the disk that answered is usb
+file: the volume programs get starts at LBA 0X0000000000000800
+file: mounted for programs, 124990 clusters of 512 bytes
+usb: 2010 transfers, 694790 bytes in, 20770 bytes out
+file: the name resolves to 155 bytes in cluster 805
+file program: a program that is not the desktop enters ring 3
+user [7046520894] # Read by Limine before it starts the kernel.
+timeout: 0
+default
+user [7047174104] timeout: 0
+user [7047894988] EFI 0
+LIMINE~1.CON 155
+KERNEL 4369528
+PLEXTTF 207768
+LICENSE 1071
+LIMINE~1. 1297
+OFLTXT 4456
+FIX1BIN 1
+FIX100BI.N 100
+FIX4096B.IN 4096
+FIX511BI.N 511
+FIX512BI.N 512
+FIX513BI.N 513
+FIX9000B.IN 9000
+FIX
+user [7050151656] lubb wrote this through a syscall
+lubb wrote this through a sysc
+user [7051120860] z
+user: exit code 0X0000000000000000
+switch: back on root 0X000000001DE6F000
+file program: back in the kernel
+usb: 2193 transfers, 758047 bytes in, 22661 bytes out, after the file calls
+file: the disk that answered is usb
+file: the volume programs get starts at LBA 0X0000000000000800
+file: mounted for programs, 124990 clusters of 512 bytes
+usb: 2229 transfers, 770491 bytes in, 23033 bytes out
+file: the name resolves to 155 bytes in cluster 805
+file program: a program that is not the desktop enters ring 3
+user [7054762794] # Read by Limine before it starts the kernel.
+timeout: 0
+default
+user [7055418406] timeout: 0
+user [7056211784] EFI 0
+LIMINE~1.CON 155
+KERNEL 4369528
+PLEXTTF 207768
+LICENSE 1071
+LIMINE~1. 1297
+OFLTXT 4456
+FIX1BIN 1
+FIX100BI.N 100
+FIX4096B.IN 4096
+FIX511BI.N 511
+FIX512BI.N 512
+FIX513BI.N 513
+FIX9000B.IN 9000
+FIX
+user [7058439540] lubb wrote this through a syscall
+lubb wrote this through a sysc
+user [7059443946] z
+user: exit code 0X0000000000000000
+switch: back on root 0X000000001DE6F000
+file program: back in the kernel
+usb: 2412 transfers, 833748 bytes in, 24924 bytes out, after the file calls
+file: the disk that answered is usb
+file: the volume programs get starts at LBA 0X0000000000000800
+file: mounted for programs, 124990 clusters of 512 bytes
+usb: 2448 transfers, 846192 bytes in, 25296 bytes out
+file: the name resolves to 155 bytes in cluster 805
+file program: a program that is not the desktop enters ring 3
+user [7063192598] # Read by Limine before it starts the kernel.
+timeout: 0
+default
+user [7063852914] timeout: 0
+user [7064681184] EFI 0
+LIMINE~1.CON 155
+KERNEL 4369528
+PLEXTTF 207768
+LICENSE 1071
+LIMINE~1. 1297
+OFLTXT 4456
+FIX1BIN 1
+FIX100BI.N 100
+FIX4096B.IN 4096
+FIX511BI.N 511
+FIX512BI.N 512
+FIX513BI.N 513
+FIX9000B.IN 9000
+FIX
+user [7066989222] lubb wrote this through a syscall
+lubb wrote this through a sysc
+user [7067916240] z
+user: exit code 0X0000000000000000
+switch: back on root 0X000000001DE6F000
+file program: back in the kernel
+usb: 2631 transfers, 909449 bytes in, 27187 bytes out, after the file calls
+file: the disk that answered is usb
+file: the volume programs get starts at LBA 0X0000000000000800
+file: mounted for programs, 124990 clusters of 512 bytes
+usb: 2667 transfers, 921893 bytes in, 27559 bytes out
+file: the name resolves to 155 bytes in cluster 805
+file program: a program that is not the desktop enters ring 3
+user [7071629346] # Read by Limine before it starts the kernel.
+timeout: 0
+default
+user [7072300828] timeout: 0
+user [7073108258] EFI 0
+LIMINE~1.CON 155
+KERNEL 4369528
+PLEXTTF 207768
+LICENSE 1071
+LIMINE~1. 1297
+OFLTXT 4456
+FIX1BIN 1
+FIX100BI.N 100
+FIX4096B.IN 4096
+FIX511BI.N 511
+FIX512BI.N 512
+FIX513BI.N 513
+FIX9000B.IN 9000
+FIX
+user [7075382064] lubb wrote this through a syscall
+lubb wrote this through a sysc
+user [7076276084] z
+user: exit code 0X0000000000000000
+switch: back on root 0X000000001DE6F000
+file program: back in the kernel
+usb: 2850 transfers, 985150 bytes in, 29450 bytes out, after the file calls
+file: the disk that answered is usb
+file: the volume programs get starts at LBA 0X0000000000000800
+file: mounted for programs, 124990 clusters of 512 bytes
+usb: 2886 transfers, 997594 bytes in, 29822 bytes out
+file: the name resolves to 155 bytes in cluster 805
+file program: a program that is not the desktop enters ring 3
+user [7079870458] # Read by Limine before it starts the kernel.
+timeout: 0
+default
+user [7080587560] timeout: 0
+user [7081409206] EFI 0
+LIMINE~1.CON 155
+KERNEL 4369528
+PLEXTTF 207768
+LICENSE 1071
+LIMINE~1. 1297
+OFLTXT 4456
+FIX1BIN 1
+FIX100BI.N 100
+FIX4096B.IN 4096
+FIX511BI.N 511
+FIX512BI.N 512
+FIX513BI.N 513
+FIX9000B.IN 9000
+FIX
+user [7083768204] lubb wrote this through a syscall
+lubb wrote this through a sysc
+user [7084660172] z
+user: exit code 0X0000000000000000
+switch: back on root 0X000000001DE6F000
+file program: back in the kernel
+usb: 3069 transfers, 1060851 bytes in, 31713 bytes out, after the file calls
+file: the disk that answered is usb
+file: the volume programs get starts at LBA 0X0000000000000800
+file: mounted for programs, 124990 clusters of 512 bytes
+usb: 3105 transfers, 1073295 bytes in, 32085 bytes out
+file: the name resolves to 155 bytes in cluster 805
+file program: a program that is not the desktop enters ring 3
+user [7088274828] # Read by Limine before it starts the kernel.
+timeout: 0
+default
+user [7089012082] timeout: 0
+user [7089759240] EFI 0
+LIMINE~1.CON 155
+KERNEL 4369528
+PLEXTTF 207768
+LICENSE 1071
+LIMINE~1. 1297
+OFLTXT 4456
+FIX1BIN 1
+FIX100BI.N 100
+FIX4096B.IN 4096
+FIX511BI.N 511
+FIX512BI.N 512
+FIX513BI.N 513
+FIX9000B.IN 9000
+FIX
+user [7091991528] lubb wrote this through a syscall
+lubb wrote this through a sysc
+user [7092907448] z
+user: exit code 0X0000000000000000
+switch: back on root 0X000000001DE6F000
+file program: back in the kernel
+usb: 3288 transfers, 1136552 bytes in, 33976 bytes out, after the file calls
+file: the disk that answered is usb
+file: the volume programs get starts at LBA 0X0000000000000800
+file: mounted for programs, 124990 clusters of 512 bytes
+usb: 3324 transfers, 1148996 bytes in, 34348 bytes out
+file: the name resolves to 155 bytes in cluster 805
+file program: a program that is not the desktop enters ring 3
+user [7096408784] # Read by Limine before it starts the kernel.
+timeout: 0
+default
+user [7097130956] timeout: 0
+user [7097874942] EFI 0
+LIMINE~1.CON 155
+KERNEL 4369528
+PLEXTTF 207768
+LICENSE 1071
+LIMINE~1. 1297
+OFLTXT 4456
+FIX1BIN 1
+FIX100BI.N 100
+FIX4096B.IN 4096
+FIX511BI.N 511
+FIX512BI.N 512
+FIX513BI.N 513
+FIX9000B.IN 9000
+FIX
+user [7100107826] lubb wrote this through a syscall
+lubb wrote this through a sysc
+user [7100995312] z
+user: exit code 0X0000000000000000
+switch: back on root 0X000000001DE6F000
+file program: back in the kernel
+usb: 3507 transfers, 1212253 bytes in, 36239 bytes out, after the file calls
+file: the disk that answered is usb
+file: the volume programs get starts at LBA 0X0000000000000800
+file: mounted for programs, 124990 clusters of 512 bytes
+usb: 3543 transfers, 1224697 bytes in, 36611 bytes out
+file: the name resolves to 155 bytes in cluster 805
+file program: a program that is not the desktop enters ring 3
+user [7104534084] # Read by Limine before it starts the kernel.
+timeout: 0
+default
+user [7105291306] timeout: 0
+user [7106061286] EFI 0
+LIMINE~1.CON 155
+KERNEL 4369528
+PLEXTTF 207768
+LICENSE 1071
+LIMINE~1. 1297
+OFLTXT 4456
+FIX1BIN 1
+FIX100BI.N 100
+FIX4096B.IN 4096
+FIX511BI.N 511
+FIX512BI.N 512
+FIX513BI.N 513
+FIX9000B.IN 9000
+FIX
+user [7108295514] lubb wrote this through a syscall
+lubb wrote this through a sysc
+user [7109142558] z
+user: exit code 0X0000000000000000
+switch: back on root 0X000000001DE6F000
+file program: back in the kernel
+usb: 3726 transfers, 1287954 bytes in, 38502 bytes out, after the file calls
+file: the disk that answered is usb
+file: the volume programs get starts at LBA 0X0000000000000800
+file: mounted for programs, 124990 clusters of 512 bytes
+usb: 3762 transfers, 1300398 bytes in, 38874 bytes out
+file: the name resolves to 155 bytes in cluster 805
+file program: a program that is not the desktop enters ring 3
+user [7112714532] # Read by Limine before it starts the kernel.
+timeout: 0
+default
+user [7113487034] timeout: 0
+user [7114230244] EFI 0
+LIMINE~1.CON 155
+KERNEL 4369528
+PLEXTTF 207768
+LICENSE 1071
+LIMINE~1. 1297
+OFLTXT 4456
+FIX1BIN 1
+FIX100BI.N 100
+FIX4096B.IN 4096
+FIX511BI.N 511
+FIX512BI.N 512
+FIX513BI.N 513
+FIX9000B.IN 9000
+FIX
+user [7116515038] lubb wrote this through a syscall
+lubb wrote this through a sysc
+user [7117408874] z
+user: exit code 0X0000000000000000
+switch: back on root 0X000000001DE6F000
+file program: back in the kernel
+usb: 3945 transfers, 1363655 bytes in, 40765 bytes out, after the file calls
+file: the disk that answered is usb
+file: the volume programs get starts at LBA 0X0000000000000800
+file: mounted for programs, 124990 clusters of 512 bytes
+usb: 3981 transfers, 1376099 bytes in, 41137 bytes out
+file: the name resolves to 155 bytes in cluster 805
+file program: a program that is not the desktop enters ring 3
+user [7121210888] # Read by Limine before it starts the kernel.
+timeout: 0
+default
+user [7121887422] timeout: 0
+user [7122632824] EFI 0
+LIMINE~1.CON 155
+KERNEL 4369528
+PLEXTTF 207768
+LICENSE 1071
+LIMINE~1. 1297
+OFLTXT 4456
+FIX1BIN 1
+FIX100BI.N 100
+FIX4096B.IN 4096
+FIX511BI.N 511
+FIX512BI.N 512
+FIX513BI.N 513
+FIX9000B.IN 9000
+FIX
+user [7124916658] lubb wrote this through a syscall
+lubb wrote this through a sysc
+user [7125821952] z
+user: exit code 0X0000000000000000
+switch: back on root 0X000000001DE6F000
+file program: back in the kernel
+usb: 4164 transfers, 1439356 bytes in, 43028 bytes out, after the file calls
+file: the disk that answered is usb
+file: the volume programs get starts at LBA 0X0000000000000800
+file: mounted for programs, 124990 clusters of 512 bytes
+usb: 4200 transfers, 1451800 bytes in, 43400 bytes out
+file: the name resolves to 155 bytes in cluster 805
+file program: a program that is not the desktop enters ring 3
+user [7129544130] # Read by Limine before it starts the kernel.
+timeout: 0
+default
+user [7130232128] timeout: 0
+user [7130974490] EFI 0
+LIMINE~1.CON 155
+KERNEL 4369528
+PLEXTTF 207768
+LICENSE 1071
+LIMINE~1. 1297
+OFLTXT 4456
+FIX1BIN 1
+FIX100BI.N 100
+FIX4096B.IN 4096
+FIX511BI.N 511
+FIX512BI.N 512
+FIX513BI.N 513
+FIX9000B.IN 9000
+FIX
+user [7133251564] lubb wrote this through a syscall
+lubb wrote this through a sysc
+user [7134108212] z
+user: exit code 0X0000000000000000
+switch: back on root 0X000000001DE6F000
+file program: back in the kernel
+usb: 4383 transfers, 1515057 bytes in, 45291 bytes out, after the file calls
+files: a read through a READ handle 0X0000000000000001
+ipc: file refused, rights on the handle 0X0000000000000001
+ipc: file refused, rights asked for 0X0000000000000002
+ipc: file refused, handle 0X0000000000000001
+ipc: file refused, process 0X0000000000000000
+ipc: file refused, object 0X0000000000000000
+ipc: file refused, the object's maker 0X0000000000000000
+files: a write through a READ handle, 0 is a DEFECT and -13 is EACCES 0XFFFFFFFFFFFFFFF3
+files: the byte on the volume after the refused write is unchanged 0X0000000000000001
+window: a writable map through a MAP_READ handle, -13 is EACCES 0XFFFFFFFFFFFFFFF3
+window: a read map through the same handle 0X0000000000000001
+window: a handle this process does not hold, -9 is EBADF 0XFFFFFFFFFFFFFFF7
+ipc: a handle crossed into another process 0X0000000000000001
+ipc: the receiver maps it read-only 0X0000000000000001
+ipc: the receiver's writable map, -13 is EACCES 0XFFFFFFFFFFFFFFF3
+ipc: the sender's close left the receiver's handle working 0X0000000000000001
+ipc: a transfer without TRANSFER, -13 is EACCES 0XFFFFFFFFFFFFFFF3
+ipc: the refused transfer left the references alone 0X0000000000000001
+cap: escalation during transfer succeeded 0X0000000000000000
+cap: a process with no handle is refused 0X0000000000000001
+cap: the ending process gave up handles 0X0000000000000001
+cap: the reference count came back to the sender alone 0X0000000000000001
+cap: the object is gone at the last close 0X0000000000000001
+cap: another process ending left this one's handle working 0X0000000000000001
+cap: the receiver's table was filled to 0X0000000000000008
+cap: a transfer into a full table is refused 0X0000000000000001
+cap: and it left the references alone 0X0000000000000001
+cost: the loop with nothing in it, median ticks 0X0000000000000048
+cost: the same, p95 ticks 0X000000000000005E
+cost: the same, smallest ticks 0X0000000000000042
+cost: a permitted window map check, median ticks 0X00000000000000AE
+cost: the same, p95 ticks 0X00000000000000B2
+cost: the same, smallest ticks 0X00000000000000AA
+cost: a refused window map check, median ticks 0X00000000000000A6
+cost: the same, p95 ticks 0X00000000000000D8
+cost: the same, smallest ticks 0X00000000000000A2
+cost: a permitted file read check, median ticks 0X00000000000000F6
+cost: the same, p95 ticks 0X00000000000000F8
+cost: the same, smallest ticks 0X00000000000000F2
+cost: a handle across processes, median ticks 0X000000000000027A
+cost: the same, p95 ticks 0X000000000000027C
+cost: the same, smallest ticks 0X0000000000000276
+test: 10 the stale handle names nothing after its slot was reused 0X0000000000000001
+test: 10 the handle at that slot is a different number and works 0X0000000000000001
+test: 12 the table filled at 0X0000000000000008
+test: 12 every handle made before the refusal closes 0X0000000000000001
+test: 12 the table takes a handle again 0X0000000000000001
+test: 15 a surface made by uid 0 records uid 0 0X0000000000000001
+test: 15 a surface made by uid 1 records uid 1, and nothing passed a number 0X0000000000000001
+test: 17 the same number in another process is refused 0X0000000000000001
+test: 17 and the process holding the handle reads it 0X0000000000000001
+fs: the file an earlier boot wrote is there, 0X0000000000000001
+fs: its bytes, as read back 0X0000000000000021
+fixture: FIXEMPTY.BIN whole offset 0 length 16384 got 0 hash 0x0
+fixture: FIX1.BIN whole offset 0 length 16384 got 1 hash 0xaf63c04c8601bcf8
+fixture: FIX1.BIN first64 offset 0 length 64 got 1 hash 0xaf63c04c8601bcf8
+fixture: FIX1.BIN last16 offset 0 length 16 got 1 hash 0xaf63c04c8601bcf8
+fixture: FIX1.BIN past_eof offset 0 length 16 got 1 hash 0xaf63c04c8601bcf8
+fixture: FIX1.BIN at_eof offset 1 length 16 got 0 hash 0x0
+fixture: FIX100.BIN whole offset 0 length 16384 got 100 hash 0x82b9fd314cfa6fbd
+fixture: FIX100.BIN first64 offset 0 length 64 got 64 hash 0xa6b5e5d3c676ad25
+fixture: FIX100.BIN last16 offset 84 length 16 got 16 hash 0x9417fd87baa050a5
+fixture: FIX100.BIN past_eof offset 92 length 16 got 8 hash 0xa1280665cd855055
+fixture: FIX100.BIN at_eof offset 100 length 16 got 0 hash 0x0
+fixture: FIX511.BIN whole offset 0 length 16384 got 511 hash 0xcc649918bbf87bc1
+fixture: FIX511.BIN first64 offset 0 length 64 got 64 hash 0xa6b5e5d3c676ad25
+fixture: FIX511.BIN cross_sector offset 480 length 64 got 31 hash 0x7314d9eec9998b81
+fixture: FIX511.BIN last16 offset 495 length 16 got 16 hash 0xcb9c8cf4426424b5
+fixture: FIX511.BIN past_eof offset 503 length 16 got 8 hash 0x5431bfedd8e957ad
+fixture: FIX511.BIN at_eof offset 511 length 16 got 0 hash 0x0
+fixture: FIX512.BIN whole offset 0 length 16384 got 512 hash 0x476bec07673a5325
+fixture: FIX512.BIN first64 offset 0 length 64 got 64 hash 0xa6b5e5d3c676ad25
+fixture: FIX512.BIN cross_sector offset 480 length 64 got 32 hash 0x25f9d7c08fe81665
+fixture: FIX512.BIN last16 offset 496 length 16 got 16 hash 0x9435f74844958e45
+fixture: FIX512.BIN past_eof offset 504 length 16 got 8 hash 0xb0afd28e315822d5
+fixture: FIX512.BIN at_eof offset 512 length 16 got 0 hash 0x0
+fixture: FIX513.BIN whole offset 0 length 16384 got 513 hash 0x96b53894681b4cf8
+fixture: FIX513.BIN first64 offset 0 length 64 got 64 hash 0xa6b5e5d3c676ad25
+fixture: FIX513.BIN cross_sector offset 480 length 64 got 33 hash 0x6fa00434875e12b8
+fixture: FIX513.BIN last16 offset 497 length 16 got 16 hash 0x6f8b3c35966b6085
+fixture: FIX513.BIN past_eof offset 505 length 16 got 8 hash 0x89f22ef4e48bbf5
+fixture: FIX513.BIN at_eof offset 513 length 16 got 0 hash 0x0
+fixture: FIX4096.BIN whole offset 0 length 16384 got 4096 hash 0x6f7a16fb46e3a325
+fixture: FIX4096.BIN first64 offset 0 length 64 got 64 hash 0xa6b5e5d3c676ad25
+fixture: FIX4096.BIN cross_sector offset 480 length 64 got 64 hash 0xcac3aa3e06472c25
+fixture: FIX4096.BIN cross_cluster offset 992 length 64 got 64 hash 0xcac3aa3e06472c25
+fixture: FIX4096.BIN last16 offset 4080 length 16 got 16 hash 0x9435f74844958e45
+fixture: FIX4096.BIN past_eof offset 4088 length 16 got 8 hash 0xb0afd28e315822d5
+fixture: FIX4096.BIN at_eof offset 4096 length 16 got 0 hash 0x0
+fixture: FIX9000.BIN whole offset 0 length 16384 got 9000 hash 0xaa3421299bf29cf5
+fixture: FIX9000.BIN first64 offset 0 length 64 got 64 hash 0xa6b5e5d3c676ad25
+fixture: FIX9000.BIN cross_sector offset 480 length 64 got 64 hash 0xcac3aa3e06472c25
+fixture: FIX9000.BIN cross_cluster offset 992 length 64 got 64 hash 0xcac3aa3e06472c25
+fixture: FIX9000.BIN last16 offset 8984 length 16 got 16 hash 0x2e7f721b0a6ba45
+fixture: FIX9000.BIN past_eof offset 8992 length 16 got 8 hash 0x2410b59929ef7635
+fixture: FIX9000.BIN at_eof offset 9000 length 16 got 0 hash 0x0
+sector: one lba 130000 read 1 hash 0x82ae270e66b4f325
+sector: one lba 130001 read 1 hash 0x4c945c8361177725
+sector: one lba 130002 read 1 hash 0x3cb45e3266571b25
+sector: one lba 130003 read 1 hash 0x26989e0eda110d25
+sector: one lba 130004 read 1 hash 0xf148404a8f63b325
+sector: one lba 130005 read 1 hash 0xff52a8bf995bf725
+sector: one lba 130006 read 1 hash 0xac1333354f8bb725
+sector: one lba 130007 read 1 hash 0x90e3db7f90496d25
+sector: consecutive lba 130000 read 8 hash 0x8ec9e3e8ec7a6b25
+sector: last lba 131071 read 1 hash 0x119e7b90c51862ba
+usb: the device refused a command, status 1
+sector: past_end lba 131072 read 0
+usb: the device refused a command, status 1
+sector: far lba 4294967295 read 0
+switch: back on root 0X000000001DE6F000
+peer: started as thread 0X000000000000000C
+peer: the server is up on thread 0X000000000000000B
+process: pid 0X0000000000000002
+process: uid 0X0000000000000000
+process: given root 0X000000001D57F000
+process: cr3 says 0X000000001D57F000
+process: its own space, pid 0X0000000000000002
+process: its kernel stack top 0XFFFFFFFF801AFCE0
+syscall: slot 0X000000000000000C
+syscall: stack alignment at the call 0X0000000000000000
+user [7264386406] peer: started, the endpoint handle is 1
+peer: the server answered, 0 is answered 0X0000000000000000
+thread: its process gave up handles 0X0000000000000001
+thread: finish from slot 0X000000000000000B
+thread: back to slot 0X000000000000000C
+thread: its saved rsp 0XFFFFFFFF801AFBB8
+thread: the return address on it 0XFFFFFFFF80019898
+thread: the frame pointer under it 0X0000000000000000
+user [7266289836] peer: the call answered 1
+user [7266386358] peer: the buffer the answer wrote, negative is the reason 2
+user [7266555630] peer: the handle the answer carried is 2
+user [7267574292] peer: bytes read through the handle 100
+user [7267815822] peer: the sum of those bytes 12142
+ipc: file refused, rights on the handle 0X0000000000000011
+ipc: file refused, rights asked for 0X0000000000000002
+ipc: file refused, handle 0X0000000000000002
+ipc: file refused, process 0X0000000000000003
+ipc: file refused, object 0X0000000000000006
+ipc: file refused, the object's maker 0X0000000000000000
+user [7268521638] peer: write through the handle, -13 is EACCES -13
+user [7268666070] peer: seek back to the start 0
+user [7269354934] peer: bytes read again after the giver exited 100
+user [7269589980] peer: the sum of those bytes 12142
+files: read refused, process 0X0000000000000003
+files: read refused, handle 0X0000000000000012
+files: read refused, reason 0XFFFFFFFFFFFFFFF7
+user [7270008162] peer: a handle it was never given, -9 is EBADF -9
+user [7270135282] peer: done
+user: exit code 0X0000000000000000
+process: pid 0X0000000000000000 exited, its thread is done
+thread: its process gave up handles 0X0000000000000002
+thread: finish from slot 0X000000000000000C
+thread: back to slot 0X0000000000000000
+thread: its saved rsp 0XFFFF80001BC504C8
+thread: the return address on it 0XFFFFFFFF800065BD
+thread: the frame pointer under it 0XFFFF80001BC50630
+process: the window client has a space of its own at 0X000000001D16D000
+process: the window client is thread 0X000000000000000D
+loader: run_image enters, bytes 0X00000000000022F8
+loader: run_image read the image and built the space 0X000000001D169000
+loader: run_image mapped the segments, pages 0X0000000000000002
+loader: segments mapped, pages 0X0000000000000002
+loader: arena pages recorded, not mapped 0X0000000000008000
+loader: surface pages 0X00000000000003E8
+loader: stack pages 0X0000000000000400
+loader: the screen is mapped for the program at 0X0000000054000000
+loader: mapped pages 0X0000000000000002
+loader: its space is root 0X000000001D169000
+loader: about to enter the image, in ring 3 at 775 ms, demand-mapped 0 pages
+user [7281391368] hello: a program from its own image
+user [7281686010] 000000000000026D
+user [7281770118] 
+hello: after the page
+user: exit code 0X0000000000000000
+switch: back on root 0X000000001D57F000
+loader: the image returned, back on the kernel's root
+loader: run_image enters, bytes 0X000000000012B140
+loader: run_image read the image and built the space 0X000000001C978000
+loader: run_image mapped the segments, pages 0X0000000000000126
+loader: segments mapped, pages 0X0000000000000126
+loader: arena pages recorded, not mapped 0X0000000000008000
+loader: surface pages 0X00000000000003E8
+loader: stack pages 0X0000000000000400
+loader: the screen is mapped for the program at 0X0000000054000000
+loader: mapped pages 0X0000000000000126
+loader: its space is root 0X000000001C978000
+loader: about to enter the image, in ring 3 at 780 ms, demand-mapped 0 pages
+user [7296663758] heap: 24 bytes grown to 4096, bytes kept yes, zeroed allocation clean yes, mapped 65536, live after giving both back 0
+user [7299121272] program: the screen is 1280x800, stride 5120, 4 bytes a pixel
+user [7300239368] program: drawing 1280x800 at 0,0 on the screen, at its own size
+demand: pages mapped so far 0X0000000000000100
+demand: pages mapped so far 0X0000000000000200
+demand: pages mapped so far 0X0000000000000300
+demand: pages mapped so far 0X0000000000000400
+demand: pages mapped so far 0X0000000000000500
+demand: pages mapped so far 0X0000000000000600
+demand: pages mapped so far 0X0000000000000700
+demand: pages mapped so far 0X0000000000000800
+demand: pages mapped so far 0X0000000000000900
+demand: pages mapped so far 0X0000000000000A00
+demand: pages mapped so far 0X0000000000000B00
+demand: pages mapped so far 0X0000000000000C00
+demand: pages mapped so far 0X0000000000000D00
+demand: pages mapped so far 0X0000000000000E00
+demand: pages mapped so far 0X0000000000000F00
+demand: pages mapped so far 0X0000000000001000
+demand: pages mapped so far 0X0000000000001100
+demand: pages mapped so far 0X0000000000001200
+demand: pages mapped so far 0X0000000000001300
+demand: pages mapped so far 0X0000000000001400
+demand: pages mapped so far 0X0000000000001500
+demand: pages mapped so far 0X0000000000001600
+demand: pages mapped so far 0X0000000000001700
+demand: pages mapped so far 0X0000000000001800
+demand: pages mapped so far 0X0000000000001900
+demand: pages mapped so far 0X0000000000001A00
+demand: pages mapped so far 0X0000000000001B00
+demand: pages mapped so far 0X0000000000001C00
+demand: pages mapped so far 0X0000000000001D00
+demand: pages mapped so far 0X0000000000001E00
+demand: pages mapped so far 0X0000000000001F00
+demand: pages mapped so far 0X0000000000002000
+user [7343713198] program: arena first touch, 8192 pages of 4096 bytes, one word read from each, 15.53 ms. The machine page publishes no page-fault count, so this is what the faults cost, not how many there were.
+user [7344184860] program: arena before the buffers, used 0
+user [7345348624] desktop: buffers built
+user [7345620716] program: after the buffers, used 18387644 (backplate, window canvases, shadows, four panels)
+user [7347343314] program: format red 16/255 green 8/255 blue 0/255 bpp 4
+user [7347637414] program: screen base 1409286144 stride 5120 w 1280 h 800
+user [7348044268] program: glass 0 wide_a 1616912636 wide_b 1617001628 blur 1616868140 backdrop 1617090620 layer 1617802556
+user [7348373210] program: glass 1 wide_a 1618207252 wide_b 1618607716 blur 1618007020 backdrop 1619008180 layer 1622211892
+user [7348578226] program: glass 2 wide_a 1624601184 wide_b 1624784112 blur 1624509720 backdrop 1624967040 layer 1626430464
+user [7348783334] program: glass 3 wide_a 1627335060 wide_b 1627472660 blur 1627266260 backdrop 1627610260 layer 1628711060
+user [7349279046] program: arena used 18387644 of 22483664
+user [7349503186] program: after the scene and the panels, arena used 18387644 of 22483664
+user [7350202200] program: after the desktop and the backplate, arena used 18387644
+user [7428939886] font: read 207768 bytes of PLEX.TTF from the volume
+user [7430397764] font: installed for the styles at or above 17 px
+user [7430752164] font: units per em 1000, ascender 1025, descender -275, line gap 0, glyphs 1076
+user [7432114766] font: "Lubb 08" at 16 px is 59 px, at 64 px 233 px
+user [7433950838] font: A glyph 33, advance 641, contours 2, points 12, box 23 0 618 698
+user [7437643020] font: A at 64 px, ink box 9 35 48 80, area 529.15
+user [7437976670] font: the file took 87445756 ticks to open, read and parse
+user [12826222872] program: after the glass, arena used 18595412
+user [12826565928] program: built glass 0 wide_a 1616912636 wide_b 1617001628 blur 1616868140
+user [12826833360] program: built glass 1 wide_a 1618207252 wide_b 1618607716 blur 1618007020
+user [12826989534] program: built glass 2 wide_a 1624601184 wide_b 1624784112 blur 1624509720
+user [12827144794] program: built glass 3 wide_a 1627335060 wide_b 1627472660 blur 1627266260
+user [13284910316] desktop: painting the screen
+user [13354527448] desktop: the screen was painted
+user [13935931668] program: after the windows, arena used 18595412 of 22483664
+user [13936079040] program: the windows are built
+user [14297647942] program: the frame is up
+user [14300338132] program: panel stages, four panels, rdtsc at 2703789 ticks a millisecond: backdrop 53.65 ms, blur 117.25 ms, bevel 228.14 ms, shadow 31.65 ms, sum 430.69 ms; the two in the rebuild that are not among the four: interior 303.02 ms, rim 166.26 ms, so the four rebuilds are 899.98 ms; of 2590.57 ms in this program to here; the rest is the arena touch, the interior fill, the rim, the shadow paint, the window builds, the blit and the screen readback.
+user [14303483078] program: the rest, measured the same way: arena touch 15.53 ms, buffers 0.38 ms, make_glass 0.47 ms, Desktop::new 0.15 ms, background 1092.33 ms, shadow paint 169.22 ms, blit 25.67 ms, window builds 214.90 ms, present 133.63 ms.
+user [14304136262] program: first frame 5285 ms after power-on (2693 ms of firmware, bootloader and kernel, 2592 ms in this program)
+user [14304889636] program: content box 136,96 780x584, row 0 band 132,277 788x52, row 2 band 132,365 788x52
+user [14305625474] storage: fat32, 61.0 MiB, kernel 4.2 MiB
+usb: event kind 32, code 13
+usb: report modifiers 0x0, key 0
+usb: event kind 32, code 13
+usb: report modifiers 0x0, key 0
+usb: event kind 32, code 13
+usb: report modifiers 0x0, key 0
+usb: event kind 32, code 13
+usb: report modifiers 0x0, key 0
+usb: event kind 32, code 13
+usb: report modifiers 0x0, key 0
+usb: event kind 32, code 13
+usb: report modifiers 0x0, key 0
+user [14930815070] program: canvas and screen differ at 0 pixels, first 18446744073709551615,18446744073709551615
+user [14931201180] desktop: 2 windows, rim 21, top 0, on screen 1022600 px, screen checksum 1690676377, arena used 18595424
+usb: event kind 32, code 13
+usb: report modifiers 0x0, key 0
+usb: event kind 32, code 13
+usb: report modifiers 0x0, key 0
+usb: event kind 32, code 13
+usb: report modifiers 0x0, key 0
+usb: event kind 32, code 13
+usb: report modifiers 0x0, key 0
+usb: event kind 32, code 13
+usb: report modifiers 0x0, key 0
+usb: event kind 32, code 13
+usb: report modifiers 0x0, key 0
+usb: event kind 32, code 13
+usb: report modifiers 0x0, key 0
+usb: event kind 32, code 13
+usb: report modifiers 0x0, key 0
+usb: event kind 32, code 13
+usb: report modifiers 0x0, key 0
+usb: event kind 32, code 13
+usb: report modifiers 0x0, key 0
+process: pid 0X0000000000000001
+process: uid 0X0000000000000000
+process: given root 0X000000001D16D000
+process: cr3 says 0X000000001D16D000
+process: its own space, pid 0X0000000000000001
+process: its kernel stack top 0XFFFFFFFF801B3CE0
+syscall: slot 0X000000000000000D
+syscall: stack alignment at the call 0X0000000000000000
+user: exit code 0X0000000000000000
+process: pid 0X0000000000000000 exited, its thread is done
+thread: its process gave up handles 0X0000000000000007
+thread: finish from slot 0X000000000000000D
+thread: back to slot 0X0000000000000000
+thread: its saved rsp 0XFFFFFFFF8017B4D8
+thread: the return address on it 0XFFFFFFFF80017449
+thread: the frame pointer under it 0X0000000000000000
