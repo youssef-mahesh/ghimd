@@ -16,11 +16,21 @@
 #
 # This file is the one exception to (3): it names the identifiers it looks for.
 set -u
-cd "$(dirname "$0")/.." || exit 1
+# The root is an argument so the rule can be tested against fixtures that are not
+# this tree: a gate nobody can test is a gate nobody knows the shape of.
+root="${1:-$(dirname "$0")/..}"
+cd "$root" || exit 1
 
 # The identifiers that would change the licence of the project. Matched as words
 # with the punctuation variants real licences use.
 COPYLEFT='(GNU[[:space:]]+(Lesser[[:space:]]+|Affero[[:space:]]+)?General[[:space:]]+Public[[:space:]]+License|GPL-[0-9]|GPLv[0-9]|LGPL-[0-9]|LGPLv[0-9]|AGPL-[0-9]|AGPLv[0-9])'
+
+# The licences this project takes. A dual grant is not a copyleft grant: when a
+# file or a library offers "Apache-2.0 OR GPL-2.0-or-later", taking the Apache
+# branch is lawful and is what ADR 0006 records. The identifiers are listed here
+# so the two rules below can say which branch is being taken rather than trusting
+# a word in a comment.
+PERMISSIVE='(Apache-2\.0|MIT|BSD-2-Clause|BSD-3-Clause|0BSD|ISC)'
 
 status=0
 checked_manifests=0
@@ -55,9 +65,31 @@ for tree in vendor/*/; do
         continue
     fi
     if grep -qEi "$COPYLEFT" "$licence"; then
-        echo "FAIL: $licence is copyleft:"
-        grep -nEi "$COPYLEFT" "$licence" | head -3 | sed 's/^/    /'
-        status=1
+        # A licence file that names a copyleft option may still be permissive to
+        # take: mbedTLS's LICENSE offers "Apache-2.0 OR GPL-2.0-or-later". What
+        # makes that safe is a recorded choice in the tree, and the choice has to
+        # be one the licence actually offers - a TAKEN-UNDER file that names a
+        # licence the text does not grant is a lie, and this refuses it.
+        taken="${tree}TAKEN-UNDER"
+        if [ ! -f "$taken" ]; then
+            echo "FAIL: $licence offers a copyleft option and $tree records no choice:"
+            grep -nEi "$COPYLEFT" "$licence" | head -3 | sed 's/^/    /'
+            echo "    add $taken with the permissive licence this project takes from it"
+            status=1
+            continue
+        fi
+        choice=$(head -1 "$taken" | tr -d '[:space:]')
+        if ! echo "$choice" | grep -qE "^$PERMISSIVE$"; then
+            echo "FAIL: $taken names '$choice', which is not one of the permissive licences this project takes"
+            status=1
+            continue
+        fi
+        if ! grep -qF "$choice" "$licence"; then
+            echo "FAIL: $taken says '$choice' but $licence does not offer it"
+            status=1
+            continue
+        fi
+        echo "    $tree: $choice, taken from $licence which also offers a copyleft option"
         continue
     fi
     family="unknown"
@@ -99,9 +131,25 @@ while IFS= read -r source; do
     case "$source" in ./tools/check-licences.sh) continue ;; esac
     checked_sources=$((checked_sources + 1))
     hits=$(head -40 "$source" 2>/dev/null | grep -nEi "$COPYLEFT")
-    if [ -n "$hits" ]; then
+    [ -z "$hits" ] && continue
+    # A dual grant in an SPDX expression is not a copyleft notice: the file
+    # offers a permissive licence as one of its options, and that is the option
+    # this project takes. Every copyleft hit that is not such an expression is
+    # still a failure, including a prose GPL notice with no SPDX line at all.
+    unresolved=""
+    while IFS= read -r hit; do
+        line=${hit#*:}
+        if echo "$line" | grep -qE 'SPDX-License-Identifier:' &&
+           echo "$line" | grep -qEi "$PERMISSIVE" &&
+           echo "$line" | grep -qE '[[:space:]]OR[[:space:]]'; then
+            continue
+        fi
+        unresolved="$unresolved$hit
+"
+    done <<< "$hits"
+    if [ -n "$unresolved" ]; then
         echo "FAIL: $source carries a copyleft notice:"
-        echo "$hits" | sed 's/^/    /'
+        printf '%s' "$unresolved" | sed 's/^/    /'
         status=1
     fi
 done < <(find . -path ./target -prune -o \( -name '*.rs' -o -name '*.c' -o -name '*.h' -o -name '*.cpp' -o -name '*.hpp' \) -print | sort)

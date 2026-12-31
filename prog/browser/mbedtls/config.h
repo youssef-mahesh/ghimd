@@ -3,9 +3,10 @@
  * entropy, no timing from an OS: the kernel supplies the transport, the clock
  * and the entropy, and the browser supplies the rest.
  *
- * mbedTLS 3.6.4, taken under Apache-2.0 out of its Apache-2.0 OR
- * GPL-2.0-or-later licence (its LICENSE, first paragraph). This file is ours,
- * not theirs: it is the list of what gets compiled.
+ * mbedTLS 3.6.4, taken under Apache-2.0: its LICENSE offers two options and
+ * this project takes the Apache one, which vendor/mbedtls/TAKEN-UNDER records
+ * and ADR 0006 explains. This file is ours, not theirs: it is the list of what
+ * gets compiled.
  *
  * Measured on 1 January 2027, x86_64-unknown-linux-gnu gcc with the same flags
  * the port uses (-ffreestanding -fno-builtin): all 108 files of mbedTLS's
