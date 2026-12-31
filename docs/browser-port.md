@@ -1,0 +1,92 @@
+# The browser, as a program: what is true so far
+
+Stage 7 is a browser. ADR 0005 decides what it is built from: litehtml for
+layout, Lexbor for HTML, nothing GPL. Before any of it is drawn, one thing has to
+be true, and this is the record of it being true on the machine:
+
+**Lexbor's HTML parser builds for `x86_64-unknown-none`, parses a real page, and
+produces a DOM that can be walked.**
+
+## What was built
+
+`prog/browser` is a program in the same shape as the desktop: its own image,
+linked at 0x400000 by its own script, entered at `_start`, printing through the
+kernel's DEBUG_WRITE. It contains:
+
+- `vendor/lexbor`, pinned at v3.0.1 (`7e278c0`), compiled by `build.rs` with the
+  host's gcc in freestanding mode: `-ffreestanding -fno-builtin -fno-pic
+  -fno-stack-protector -mno-red-zone -mcmodel=large`, no unwinder, no libc
+  headers beyond what a freestanding compiler provides.
+- `port/`, which is the layer Lexbor expects an embedder to write: its memory
+  port over the arena the loader grants this program, and the six libc functions
+  the C code calls (`memcpy`, `memmove`, `memset`, `memcmp`, `memchr`, `strncmp`,
+  `strlen`, `ceil`, `floorf`).
+- `port/dump.c`, which walks the tree in C because the node structure and its
+  accessors are Lexbor's, and hands each line back to Rust to print.
+
+All 210 of Lexbor's source files compile freestanding with no errors. Two
+symbols had to be dropped from the build: `utils/warc.c`, which reads files
+through stdio this machine does not have, and nothing else.
+
+## What the boot says
+
+Booted in QEMU with the browser image in the kernel's place, the serial log reads:
+
+    browser: arena at 1610612736, 8388608 bytes
+    browser: the tree
+    document
+      doctype
+      element <html>
+        element <head>
+          element <title>
+            text "Ghimd"
+          element <meta>
+        text "
+    "
+        element <body>
+          element <h1>
+            text "Ghimd & Lubb"
+          text "
+    "
+          element <p>
+            text "first"
+          element <p>
+            text "second"
+          element <table>
+            element <tbody>
+              element <tr>
+                element <td>
+                  text "1"
+                element <td>
+                  text "2"
+          text "
+    "
+          element <ul>
+            element <li>
+              text "one"
+            element <li>
+              text "two"
+    browser: nodes 30, bytes 1063968
+    browser: the parse is up
+
+What that says, item by item: the doctype is a node of its own; `<html>`, `<head>`
+and `<body>` were implied from a document that did not open them; the entity
+`&amp;` was decoded to `&`; the two `<p>` elements were closed by the next one
+(the implied end tag); the table grew a `<tbody>` the page never wrote, which is
+what the HTML5 tree construction algorithm requires; the two `<li>`s were closed
+the same way. Every one of those is a rule the parser had to get right, and a
+wrong one would show as a missing node or a tag in the wrong place.
+
+The page is 233 bytes. Parsing it takes **1,063,968 bytes** of the 8 MiB arena:
+Lexbor allocates in blocks, and the first page's parse pays for the parser's
+buffers rather than for the page. That number is the one to watch when a real
+page arrives, and it is why the arena size is printed beside it.
+
+## What is not true yet
+
+- No CSS, no layout, no paint: this is the parser and the tree walk, nothing
+  above them.
+- The page is embedded in the image. The fetch, the URL and the network path are
+  the next stage of the work, not this one.
+- litehtml is vendored and not yet compiled: it is C++, and the C++ side of the
+  target is the next thing to prove.

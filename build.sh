@@ -36,5 +36,17 @@ for byte in open(sys.argv[1], "rb").read():
 print("==> program image %d (fnv-1a 64), %d bytes" % (hash, len(open(sys.argv[1], "rb").read())))
 HASHING
 
+# The browser program: the same shape, its own image. It is built here so a
+# boot can put it in the kernel's place and read what it says about a page,
+# which is the only way a parser is proved on this machine.
+echo "==> building the browser program"
+RUSTFLAGS="-C relocation-model=static -C link-arg=-T$PWD/prog/browser/browser.lds \
+  -C link-arg=-zmax-page-size=0x1000 -C strip=debuginfo \
+  -C target-feature=-soft-float,+sse,+sse2" \
+  cargo build --release --target x86_64-unknown-none -p ghimd-prog-browser
+cp target/x86_64-unknown-none/release/browser-program build/browser.elf
+chmod 0644 build/browser.elf
+echo "==> browser image: $(wc -c < build/browser.elf) bytes"
+
 echo "==> done: build/program.elf"
 echo "    to boot it: copy it to the lubb repository's build/ and run its build.sh"

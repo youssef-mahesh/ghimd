@@ -26,7 +26,10 @@ HOST=x86_64-unknown-linux-gnu
 # Built for the host only.
 HOST_ONLY=(ghimd-gallery)        # renders PNGs: std::fs, no bare-metal target
 # Built for the bare-metal target only.
-BARE_ONLY=(ghimd-prog-desktop)   # the program the kernel loads: std::system is target_os = "none"
+BARE_ONLY=(ghimd-prog-desktop ghimd-prog-browser)
+# the two programs the kernel loads: both link at 0x400000 through their own
+# linker script, which this script does not pass, and both are std::system-free
+# because there is no system under them
 
 members=$(cargo metadata --no-deps --format-version 1 \
     | python3 -c 'import json,sys; print("\n".join(sorted(p["name"] for p in json.load(sys.stdin)["packages"])))')

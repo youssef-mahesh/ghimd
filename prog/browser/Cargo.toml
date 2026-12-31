@@ -1,0 +1,16 @@
+[package]
+name = "ghimd-prog-browser"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+description = "The browser as a program: Lexbor parses, and the tree it builds is printed."
+build = "build.rs"
+
+[[bin]]
+name = "browser-program"
+path = "src/main.rs"
+test = false
+bench = false
+
+[dependencies]
+abi = { package = "ghimd-abi", path = "../../crates/abi" }
