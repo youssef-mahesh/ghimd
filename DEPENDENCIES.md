@@ -168,3 +168,19 @@ licence (the faces are embedded bytes) and this project's own MIT notice. None o
 the 17 reaches it, so none of their notices has to travel in the image. If a
 future change turns one of them into a normal dependency, this section is the one
 that changes first, and the artifact needs a `NOTICE`.
+
+---
+
+## 7. Vendored source: the browser (added 31 December 2026, ADR 0005)
+
+Stage 7 vendors two source trees rather than linking them from a package index.
+Both are read from their own licence files, and both are pinned to a commit.
+
+| tree | upstream | tag | commit | licence (from the tree) | obligation |
+| --- | --- | --- | --- | --- | --- |
+| `vendor/litehtml` | litehtml/litehtml | `v0.10` | `9bc84b8` | BSD-3-Clause, "Copyright (c) 2013, Yuri Kobets (tordex)" | keep the copyright line, the three conditions and the disclaimer in the source and in a binary's documentation |
+| `vendor/lexbor` | lexbor/lexbor | `v3.0.1` | `7e278c0` | Apache-2.0, "Copyright 2018-2020 Alexander Borisov" | keep `LICENSE` and `NOTICE`, state the changes made, and carry the patent grant |
+
+Neither is GPL: NetSurf's engine, which is the obvious alternative, is GPL-2.0
+with an OpenSSL exception, and that is what ADR 0005 rules out. The check is
+`tools/check-licences.sh`, run by CI on every push.

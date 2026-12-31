@@ -33,6 +33,9 @@ jobs:
           repository: youssef-mahesh/lubb
           path: lubb
 
+      - name: no GPL in the tree
+        run: ./tools/check-licences.sh
+
       - name: the tools a boot needs
         run: |
           sudo apt-get update
