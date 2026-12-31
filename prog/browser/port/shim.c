@@ -13,6 +13,12 @@
 #include <stddef.h>
 #include <stdbool.h>
 
+/* printf lives in format.c, where it is compared against the host's on a matrix
+ * of formats. It is declared here because the two checked wrappers below are
+ * what glibc's fortify layer calls into. */
+typedef __builtin_va_list va_list;
+int vsnprintf(char *out, size_t size, const char *format, va_list args);
+
 void *
 memcpy(void *dst, const void *src, size_t count)
 {
@@ -98,186 +104,6 @@ strlen(const char *text)
         length++;
     }
     return length;
-}
-
-/* printf, as far as this system needs it: %s, %d, %u, %zu, %c and %%. A string
- * that is formatted here is a number being spelled out, and a format this
- * function does not know says so rather than printing nothing. */
-int
-vsnprintf(char *out, size_t size, const char *format, __builtin_va_list args)
-{
-    size_t at = 0;
-    const char *cursor = format;
-
-    while (*cursor != '\0') {
-        if (*cursor != '%') {
-            if (at + 1 < size) {
-                out[at] = *cursor;
-            }
-            at++;
-            cursor++;
-            continue;
-        }
-
-        cursor++;
-        char spec[8];
-        size_t spec_at = 0;
-        while (*cursor != '\0' && spec_at + 1 < sizeof(spec)) {
-            spec[spec_at++] = *cursor;
-            if (*cursor == 's' || *cursor == 'd' || *cursor == 'u' || *cursor == 'c'
-                || *cursor == '%' || *cursor == 'x' || *cursor == 'X' || *cursor == 'f') {
-                cursor++;
-                break;
-            }
-            cursor++;
-        }
-        spec[spec_at] = '\0';
-
-        const char *text = NULL;
-        char digits[24];
-        size_t length = 0;
-
-        if (spec[spec_at - 1] == '%') {
-            digits[0] = '%';
-            text = digits;
-            length = 1;
-        } else if (spec[spec_at - 1] == 's') {
-            text = __builtin_va_arg(args, const char *);
-            if (text == NULL) {
-                text = "(null)";
-            }
-            while (text[length] != '\0') {
-                length++;
-            }
-        } else if (spec[spec_at - 1] == 'c') {
-            digits[0] = (char) __builtin_va_arg(args, int);
-            text = digits;
-            length = 1;
-        } else if (spec[spec_at - 1] == 'f') {
-            /* A float, six decimals, which is what printf does and what
-             * libstdc++'s std::to_string(float) asks for. Without it the
-             * specifier fell through to the integer branch, read a double as an
-             * int and printed the same garbage for every length: litehtml's
-             * font cache keys on a hash that contains two of these, so every
-             * font size collapsed onto the first font and a 66 px heading
-             * painted at 16. */
-            double value = __builtin_va_arg(args, double);
-            bool negative = value < 0;
-            if (negative) {
-                value = -value;
-            }
-            unsigned long long whole = (unsigned long long) value;
-            unsigned long long fraction =
-                (unsigned long long) ((value - (double) whole) * 1000000.0 + 0.5);
-            if (fraction >= 1000000ULL) {
-                whole += 1;
-                fraction -= 1000000ULL;
-            }
-            size_t at_digit = sizeof(digits);
-            for (int place = 0; place < 6; place++) {
-                digits[--at_digit] = (char) ('0' + (fraction % 10));
-                fraction /= 10;
-            }
-            digits[--at_digit] = '.';
-            if (whole == 0) {
-                digits[--at_digit] = '0';
-            }
-            while (whole > 0) {
-                digits[--at_digit] = (char) ('0' + (whole % 10));
-                whole /= 10;
-            }
-            if (negative) {
-                digits[--at_digit] = '-';
-            }
-            text = &digits[at_digit];
-            length = sizeof(digits) - at_digit;
-        } else if (spec[spec_at - 1] == 'x' || spec[spec_at - 1] == 'X') {
-            /* Hex, with a zero-padded width: %02X is how a colour is spelled. */
-            unsigned long long magnitude =
-                (unsigned long long) __builtin_va_arg(args, unsigned int);
-            const char *alphabet = (spec[spec_at - 1] == 'X')
-                                       ? "0123456789ABCDEF" : "0123456789abcdef";
-            size_t width = 0;
-            for (size_t at_spec = 0; at_spec + 1 < spec_at; at_spec++) {
-                if (spec[at_spec] >= '0' && spec[at_spec] <= '9') {
-                    width = width * 10 + (size_t) (spec[at_spec] - '0');
-                }
-            }
-            size_t at_digit = sizeof(digits);
-            if (magnitude == 0) {
-                digits[--at_digit] = '0';
-            }
-            while (magnitude > 0) {
-                digits[--at_digit] = alphabet[magnitude % 16];
-                magnitude /= 16;
-            }
-            while (sizeof(digits) - at_digit < width) {
-                digits[--at_digit] = '0';
-            }
-            text = &digits[at_digit];
-            length = sizeof(digits) - at_digit;
-        } else {
-            long long value;
-            if (spec[spec_at - 1] == 'u') {
-                value = (long long) __builtin_va_arg(args, unsigned long long);
-            } else if (spec[spec_at - 2] == 'z') {
-                value = (long long) __builtin_va_arg(args, size_t);
-            } else {
-                value = (long long) __builtin_va_arg(args, int);
-            }
-            bool negative = value < 0;
-            unsigned long long magnitude = negative ? (unsigned long long) (-value)
-                                                    : (unsigned long long) value;
-            size_t at_digit = sizeof(digits);
-            if (magnitude == 0) {
-                digits[--at_digit] = '0';
-            }
-            while (magnitude > 0) {
-                digits[--at_digit] = (char) ('0' + (magnitude % 10));
-                magnitude /= 10;
-            }
-            if (negative) {
-                digits[--at_digit] = '-';
-            }
-            text = &digits[at_digit];
-            length = sizeof(digits) - at_digit;
-        }
-
-        for (size_t i = 0; i < length; i++) {
-            if (at + 1 < size) {
-                out[at] = text[i];
-            }
-            at++;
-        }
-    }
-
-    if (size > 0) {
-        out[at < size ? at : size - 1] = '\0';
-    }
-    return (int) at;
-}
-
-int
-snprintf(char *out, size_t size, const char *format, ...)
-{
-    __builtin_va_list args;
-    __builtin_va_start(args, format);
-    int written = vsnprintf(out, size, format, args);
-    __builtin_va_end(args);
-    return written;
-}
-
-int
-__snprintf_chk(char *out, size_t size, int flag, size_t object_size,
-               const char *format, ...)
-{
-    (void) flag;
-    (void) object_size;
-    __builtin_va_list args;
-    __builtin_va_start(args, format);
-    int written = vsnprintf(out, size, format, args);
-    __builtin_va_end(args);
-    return written;
 }
 
 /* ---------------------------------------------------------------------------
@@ -424,7 +250,7 @@ __ctype_b_loc(void)
 
 int
 __vsnprintf_chk(char *out, size_t size, int flag, size_t object_size, const char *format,
-                __builtin_va_list args)
+                va_list args)
 {
     (void) flag;
     (void) object_size;

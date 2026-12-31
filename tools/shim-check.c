@@ -51,6 +51,9 @@
 #define abs sh_abs
 
 #include "../prog/browser/port/shim.c"
+/* printf is its own file now: it is large enough to be worth one, and the
+ * comparison below is the reason it exists. */
+#include "../prog/browser/port/format.c"
 
 #undef memcpy
 #undef memmove
@@ -271,11 +274,14 @@ static void compare_format(void)
     struct int_case { const char *format; long value; };
     struct real_case { const char *format; double value; };
     struct text_case { const char *format; const char *value; };
+    struct long_case { const char *format; long value; };
+    const struct long_case longs[] = {
+        {"%ld", -1234567890123L}, {"%lu", 1234567890123UL}, {"%lx", 0x123456789abcdefL},
+    };
     const struct int_case ints[] = {
         {"%d", 0}, {"%d", -2147483647 - 1}, {"%d", 2147483647}, {"%5d", 42},
         {"%-5d|", 42}, {"%05d", 42}, {"%+d", 42}, {"%x", 255}, {"%X", 3735928559u},
-        {"%08x", 255}, {"%o", 8}, {"%#o", 8}, {"%u", 4294967295u}, {"%ld", -1234567890123L},
-        {"%lu", 1234567890123UL}, {"%%", 0},
+        {"%08x", 255}, {"%o", 8}, {"%#o", 8}, {"%u", 4294967295u}, {"%%", 0},
     };
     const struct real_case reals[] = {
         {"%f", 0.0}, {"%f", -0.0}, {"%f", 1.5}, {"%f", -1234.5678}, {"%.2f", 3.14159},
@@ -298,6 +304,22 @@ static void compare_format(void)
         checks++;
         if (host_length != our_length) {
             printf("FAIL format %s length: ours %d host %d\n", ints[i].format, our_length,
+                   host_length);
+            failures++;
+        }
+    }
+    for (size_t i = 0; i < sizeof(longs) / sizeof(longs[0]); i++) {
+        char host[256], ours[256];
+        int host_length = snprintf(host, sizeof(host), longs[i].format, longs[i].value);
+        int our_length = sh_snprintf(ours, sizeof(ours), longs[i].format, longs[i].value);
+        checks++;
+        if (strcmp(host, ours) != 0) {
+            printf("FAIL format %s: ours [%s] host [%s]\n", longs[i].format, ours, host);
+            failures++;
+        }
+        checks++;
+        if (host_length != our_length) {
+            printf("FAIL format %s length: ours %d host %d\n", longs[i].format, our_length,
                    host_length);
             failures++;
         }
