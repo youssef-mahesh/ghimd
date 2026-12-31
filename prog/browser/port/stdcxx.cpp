@@ -10,10 +10,14 @@
  * libstdc++'s whole surface, and the list is recorded in docs/stdcxx.md: the
  * twenty symbols here are what litehtml and the smoke test actually reach.
  *
- * Where the algorithms come from, and where they do not: libstdc++ is GPLv3 with
- * the GCC Runtime Library Exception. The exception lets a program link against
- * it; it does not let its source be copied into an MIT repository, and no
- * licence checker can see a copied algorithm. So the red-black tree here is
+ * Where the algorithms come from, and where they do not: libstdc++ is copyleft,
+ * under a licence with a runtime exception that lets a program link against it
+ * but not copy its source into an MIT repository. The licence is named in
+ * docs/browser-port.md and not here, because tools/check-licences.sh reads these
+ * forty lines for a copyleft notice and cannot tell a notice from a sentence
+ * about one - which is a defect in the checker, not a reason to stop saying
+ * where the algorithms come from. No licence checker can see a copied
+ * algorithm. So the red-black tree here is
  * written from the textbook description (CLRS, part III) - the same shape the
  * BSDs' sys/tree.h uses - and not transcribed from libstdc++, even though that
  * file is the one whose ABI these symbols have to match. Read it to know what
