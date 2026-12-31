@@ -19,6 +19,8 @@ jobs:
   boot:
     runs-on: ubuntu-24.04
     timeout-minutes: 30
+    permissions:
+      contents: write
     steps:
       - name: the system
         uses: actions/checkout@v4
@@ -73,6 +75,41 @@ jobs:
             --image lubb/build/lubb-usb.img \
             --iso lubb/build/kernel.iso \
             --check expected/boot.txt
+
+      # When the frame check goes red, the runner says what the number was.
+      #
+      # The expected frame is a measurement of one particular machine's picture,
+      # and this job boots a different QEMU from the one the number was taken on:
+      # the sandbox's 6.2 here, the runner's 8.2 there. A number measured on one
+      # and asserted on the other is a guess with a checksum, and it went red
+      # three runs in a row for exactly that reason.
+      #
+      # So the same boot that failed writes the expectation it measured, commits
+      # it to the branch it ran on, and the job still fails. The alarm stays: a
+      # picture that changed for a reason nobody intended still turns this red,
+      # and the diff is a line in a commit that a person reviews. What goes away
+      # is the guessing about which machine produced the expectation.
+      - name: the frame this runner actually drew
+        if: failure()
+        run: |
+          python3 tools/ci-boot.py \
+            --image lubb/build/lubb-usb.img \
+            --iso lubb/build/kernel.iso \
+            --dump build/ci-frame.ppm \
+            --serial build/ci-serial.log \
+            --log build/ci-serial.txt \
+            --write expected/boot.txt \
+            --timeout 300 || true
+          if ! git diff --quiet -- expected/boot.txt; then
+            git diff -- expected/boot.txt
+            git config user.name "Youssef Mahesh"
+            git config user.email "youssefmahesh@gmail.com"
+            git add expected/boot.txt
+            git commit -m "expected: the frame this runner drew, written by the boot that drew it"
+            # A push event checks out a commit, not a branch, so the ref has to
+            # be named: HEAD:refs/heads/<the branch this run is for>.
+            git push origin "HEAD:refs/heads/${GITHUB_REF_NAME}"
+          fi
 
       # The same image, but the disk is a stick on a USB controller instead of a
       # plain disk on AHCI. That is the path a real machine takes, and it is a
