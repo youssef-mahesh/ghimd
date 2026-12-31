@@ -58,6 +58,8 @@ fn main() {
             .arg("-I").arg(vendor.join("litehtml/src/gumbo"))
             .arg("-I").arg(vendor.join("litehtml/src/gumbo/include"))
             .arg("-I").arg(vendor.join("litehtml/src/gumbo/include/gumbo"))
+            .arg("-I").arg(vendor.join("libwebp"))
+            .arg("-I").arg(vendor.join("libwebp/src"))
             .arg(source)
             .arg("-o").arg(&object)
             .status()
@@ -89,6 +91,37 @@ fn main() {
         objects.push(object);
     }
 
+    // libwebp, decoder only: his site serves WebP and nothing else, so a
+    // photograph on the page needs a decoder. BSD-3 (vendor/libwebp/COPYING),
+    // pinned at 1.4.0, with the SIMD variants left out of the tree because this
+    // build defines none of WEBP_USE_SSE2/NEON/MIPS/MSA: the C paths are what
+    // run, and a file that compiles to nothing is a file that is not there.
+    let webp = vendor.join("libwebp");
+    let mut webp_sources: Vec<PathBuf> = Vec::new();
+    collect(&webp.join("src/dec"), &mut webp_sources);
+    collect(&webp.join("src/dsp"), &mut webp_sources);
+    collect(&webp.join("src/utils"), &mut webp_sources);
+    webp_sources.sort();
+    for source in &webp_sources {
+        let name = "webp_".to_string()
+            + &source.to_string_lossy().replace('/', "_").replace('.', "_")
+            + ".o";
+        let object = obj.join(name);
+        let status = Command::new("gcc")
+            .args(["-c", "-O2", "-std=gnu11", "-ffreestanding", "-fno-builtin"])
+            .args(["-fno-stack-protector", "-fno-pic", "-mno-red-zone"])
+            .args(["-fno-asynchronous-unwind-tables", "-fno-unwind-tables"])
+            .args(["-mcmodel=large"])
+            .arg("-I").arg(&webp)
+            .arg("-I").arg(webp.join("src"))
+            .arg(source)
+            .arg("-o").arg(&object)
+            .status()
+            .expect("gcc");
+        assert!(status.success(), "gcc failed on {}", source.display());
+        objects.push(object);
+    }
+
     let archive = out.join("liblexbor_bare.a");
     let _ = std::fs::remove_file(&archive);
     let status = Command::new("ar")
@@ -102,6 +135,7 @@ fn main() {
     println!("cargo:rustc-link-search=native={}", out.display());
     println!("cargo:rustc-link-lib=static=lexbor_bare");
     println!("cargo:rerun-if-changed=port");
+    println!("cargo:rerun-if-changed={}", webp.join("src").display());
     println!("cargo:rerun-if-changed={}", vendor.join("lexbor/source").display());
 }
 

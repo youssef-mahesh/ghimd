@@ -456,6 +456,60 @@ nearbyint(double value)
     return floor_value;
 }
 
+/* The fortified variants: the vendored C is compiled against the host's glibc
+ * headers, which rewrite memcpy into __memcpy_chk when the compiler was built
+ * with _FORTIFY_SOURCE. The check is a length comparison this program's
+ * callers already satisfy; there is no way to fail it here, so it is a memcpy
+ * with the extra argument dropped. */
+void *
+__memcpy_chk(void *dst, const void *src, size_t count, size_t dst_size)
+{
+    (void) dst_size;
+    return memcpy(dst, src, count);
+}
+
+void *
+__memset_chk(void *dst, int value, size_t count, size_t dst_size)
+{
+    (void) dst_size;
+    return memset(dst, value, count);
+}
+
+/* Shell sort: libwebp's palette code sorts a few hundred entries and asks for
+ * qsort. Shell sort is O(n log^2 n) with no allocation and no recursion, which
+ * is what a freestanding sort should be. */
+void
+qsort(void *base, size_t count, size_t size, int (*compare)(const void *, const void *))
+{
+    unsigned char *bytes = (unsigned char *) base;
+    size_t gap = count / 2;
+    while (gap > 0) {
+        for (size_t i = gap; i < count; i++) {
+            size_t j = i;
+            while (j >= gap) {
+                unsigned char *a = bytes + (j - gap) * size;
+                unsigned char *b = bytes + j * size;
+                if (compare(a, b) <= 0) {
+                    break;
+                }
+                for (size_t k = 0; k < size; k++) {
+                    unsigned char temporary = a[k];
+                    a[k] = b[k];
+                    b[k] = temporary;
+                }
+                j -= gap;
+            }
+        }
+        gap /= 2;
+    }
+}
+
+int
+abs(int value)
+{
+    return value < 0 ? -value : value;
+}
+
 int
 isspace(int c)
 {

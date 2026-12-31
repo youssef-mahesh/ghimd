@@ -28,6 +28,12 @@ void ghimd_paint_rect(int x, int y, int width, int height, unsigned int rgba);
 void ghimd_paint_text(int x, int baseline, const char *text, size_t length, int px,
                       unsigned int rgba);
 int ghimd_text_width(const char *text, size_t length, int px);
+void ghimd_paint_image(int x, int y, int width, int height, const unsigned char *pixels,
+                       int source_width, int source_height);
+int ghimd_decode_webp(const unsigned char *bytes, size_t length, unsigned char **pixels,
+                      int *width, int *height);
+int ghimd_image_bytes(const char *url, size_t length, const unsigned char **bytes,
+                      size_t *out_length);
 }
 
 namespace {
@@ -167,19 +173,86 @@ public:
                          rgba_of(marker.color));
     }
 
-    void load_image(const char *, const char *, bool) override {}
-
-    void get_image_size(const char *, const char *, litehtml::size &size) override
+    /* The page's photographs. litehtml asks for an image by URL before it lays
+     * the page out, so the decode happens here and the paint is a blit. The
+     * table is fixed rather than a vector: this program bundles one photograph
+     * and a container that allocates while laying out is a container whose
+     * allocations have to be reasoned about. */
+    struct image_entry
     {
+        std::string url;
+        unsigned char *pixels = nullptr;
+        int width = 0;
+        int height = 0;
+    };
+    image_entry images[8];
+    int image_count = 0;
+
+    image_entry *find_image(const char *url) const
+    {
+        if (url == nullptr) {
+            return nullptr;
+        }
+        for (int i = 0; i < image_count; i++) {
+            if (images[i].url == url) {
+                return const_cast<image_entry *>(&images[i]);
+            }
+        }
+        return nullptr;
+    }
+
+    void load_image(const char *src, const char * /*baseurl*/, bool /*redraw_on_ready*/) override
+    {
+        if (src == nullptr || find_image(src) != nullptr || image_count >= 8) {
+            return;
+        }
+        size_t length = 0;
+        while (src[length] != '\0') {
+            length++;
+        }
+        const unsigned char *bytes = nullptr;
+        size_t byte_count = 0;
+        if (ghimd_image_bytes(src, length, &bytes, &byte_count) != 1) {
+            return;
+        }
+        unsigned char *pixels = nullptr;
+        int width = 0;
+        int height = 0;
+        if (ghimd_decode_webp(bytes, byte_count, &pixels, &width, &height) != 0) {
+            ghimd_say("image: the page asked for a photograph and the decode failed\n", 58);
+            return;
+        }
+        images[image_count].url = src;
+        images[image_count].pixels = pixels;
+        images[image_count].width = width;
+        images[image_count].height = height;
+        image_count++;
+        say_number("image: loaded width ", (long long) width);
+        say_number("image: loaded height ", (long long) height);
+    }
+
+    void get_image_size(const char *src, const char * /*baseurl*/, litehtml::size &size) override
+    {
+        image_entry *entry = find_image(src);
+        if (entry != nullptr) {
+            size.width = entry->width;
+            size.height = entry->height;
+            return;
+        }
         size.width = 0;
         size.height = 0;
     }
 
-    void draw_image(litehtml::uint_ptr, const litehtml::background_layer &, const std::string &,
-                    const std::string &) override
+    void draw_image(litehtml::uint_ptr, const litehtml::background_layer &layer,
+                    const std::string &url, const std::string & /*base_url*/) override
     {
-        /* No decoder on this machine yet: the box is laid out, the picture is not
-         * painted. Said here rather than silently skipped. */
+        image_entry *entry = find_image(url.c_str());
+        if (entry == nullptr) {
+            return;
+        }
+        ghimd_paint_image((int) layer.border_box.x, (int) layer.border_box.y,
+                          (int) layer.border_box.width, (int) layer.border_box.height,
+                          entry->pixels, entry->width, entry->height);
     }
 
     void draw_solid_fill(litehtml::uint_ptr, const litehtml::background_layer &layer,

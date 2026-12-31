@@ -133,6 +133,8 @@ extern "C" {
     fn ghimd_document_root(document: Document) -> *mut core::ffi::c_void;
     /// C++ on the target: a string, a shared pointer and a litehtml colour.
     fn ghimd_cxx_smoke();
+    /// WebP in, RGBA out, through the vendored libwebp.
+    fn ghimd_image_probe(bytes: *const u8, length: usize);
 
 }
 
@@ -172,6 +174,10 @@ extern "C" fn emit(text: *const u8, length: usize) {
 /// because there is no fetch here yet. It is embedded rather than served, and
 /// docs/browser-port.md says why and what that costs.
 const PAGE: &[u8] = include_bytes!("../page/index.html");
+/// His portrait, the same bytes the site serves at
+/// /assets/opt/portrait-560.webp. Bundled because this stack has no fetch: the
+/// asset travels with the page until a file system and a network are in place.
+static PORTRAIT: &[u8] = include_bytes!("../page/portrait-560.webp");
 
 /// The typeface, in the image: IBM Plex Sans, the same face the desktop uses.
 const FONT: &[u8] = include_bytes!("../../../assets/fonts/IBMPlexSans-Regular.ttf");
@@ -210,6 +216,95 @@ pub extern "C" fn ghimd_paint_rect(x: i32, y: i32, width: i32, height: i32, rgba
             surface.fill_rect(Rect::new(x, y, width, height), color);
         }
     }
+}
+
+/// litehtml's photograph: scaled RGBA, alpha-blended into the screen.
+///
+/// Nearest-neighbour on purpose: the page asks for 560x700 at 560x700, and a
+/// filter that is not there is a filter nobody measured. Alpha is composited
+/// over what is already on the screen, which is what a portrait with a
+/// transparent background needs.
+#[no_mangle]
+pub extern "C" fn ghimd_paint_image(
+    x: i32,
+    y: i32,
+    width: i32,
+    height: i32,
+    pixels: *const u8,
+    source_width: i32,
+    source_height: i32,
+) {
+    if width <= 0 || height <= 0 || source_width <= 0 || source_height <= 0 || pixels.is_null() {
+        return;
+    }
+    // SAFETY: the container decoded this buffer and keeps it alive for the
+    // whole paint; the length is the stride the decoder wrote.
+    let source = unsafe {
+        core::slice::from_raw_parts(pixels, (source_width as usize) * (source_height as usize) * 4)
+    };
+    unsafe {
+        if let Some(surface) = TARGET.as_ref() {
+            let clip = surface.bounds().intersect(Rect::new(x, y, width, height));
+            for row in clip.y..clip.y + clip.h {
+                let sy = ((row - y) as i64 * source_height as i64 / height as i64) as i32;
+                for column in clip.x..clip.x + clip.w {
+                    let sx = ((column - x) as i64 * source_width as i64 / width as i64) as i32;
+                    let at = ((sy * source_width + sx) * 4) as usize;
+                    let alpha = source[at + 3] as u32;
+                    if alpha == 0 {
+                        continue;
+                    }
+                    let under = surface.read(column, row);
+                    let blend = |foreground: u8, background: u8| -> u8 {
+                        ((foreground as u32 * alpha + background as u32 * (255 - alpha)) / 255) as u8
+                    };
+                    surface.write(
+                        column,
+                        row,
+                        Color {
+                            r: blend(source[at], under.r),
+                            g: blend(source[at + 1], under.g),
+                            b: blend(source[at + 2], under.b),
+                            a: 255,
+                        },
+                    );
+                }
+            }
+        }
+    }
+}
+
+/// The bytes of an image the page names, if this build carries them.
+///
+/// The page is a bundle: his stylesheet inlined, and the photograph beside it,
+/// because there is no fetch in this stack yet. The lookup is by name so that
+/// the day a file system or a network arrives, only this function changes.
+#[no_mangle]
+pub extern "C" fn ghimd_image_bytes(
+    url: *const u8,
+    url_length: usize,
+    bytes: *mut *const u8,
+    length: *mut usize,
+) -> i32 {
+    let name = unsafe { core::slice::from_raw_parts(url, url_length) };
+    let portrait = b"portrait-560";
+    let mut found = false;
+    if name.len() >= portrait.len() {
+        for start in 0..=name.len() - portrait.len() {
+            if &name[start..start + portrait.len()] == portrait {
+                found = true;
+                break;
+            }
+        }
+    }
+    if found {
+        unsafe {
+            *bytes = PORTRAIT.as_ptr();
+            *length = PORTRAIT.len();
+        }
+        return 1;
+    }
+    0
 }
 
 /// litehtml's text, through the same type the desktop draws with.
@@ -419,6 +514,7 @@ pub extern "C" fn _start() -> ! {
             say("\n");
         }
     }
+    unsafe { ghimd_image_probe(PORTRAIT.as_ptr(), PORTRAIT.len()) };
     let container = unsafe { ghimd_container_create(screen_width as i32, screen_height as i32) };
     let height = unsafe {
         ghimd_render_page(
