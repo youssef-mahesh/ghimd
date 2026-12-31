@@ -297,6 +297,12 @@ jobs:
       - name: which QEMU this is
         run: qemu-system-x86_64 --version
 
+      # The boot itself, and then one step per assertion.
+      #
+      # Why it is split: a job's step names and their conclusions are readable
+      # without any rights, while its log is not. One step that checks six things
+      # says only "failed"; six steps say which one, in public, and that is the
+      # difference between a red job and a red job somebody can act on.
       - name: boot it with no PS/2 controller and a USB keyboard, and press keys
         run: |
           python3 tools/ci-boot.py \
@@ -308,22 +314,37 @@ jobs:
             --log build/kbd-serial.txt \
             --dump build/kbd-frame.ppm \
             --timeout 300
-          log=build/kbd-serial.txt
-          grep -a "machine: input" $log
-          # The device was found, and on the controller this machine has.
-          grep -a -q "usb: device discovered on port " $log || { echo "no HID device was discovered"; exit 1; }
-          # The interrupt transfer was armed and the poll that drains it runs.
-          grep -a -q "usb: armed trb " $log || { echo "the interrupt endpoint was never armed"; exit 1; }
-          grep -a -q "usb: poll running" $log || { echo "the event ring was never polled"; exit 1; }
-          # And a key arrived: the kernel prints the modifier byte of every report
-          # it decodes. Three keys were sent, so at least one report has to be
-          # there.
-          reports=$(grep -a -c "usb: report modifiers " $log || true)
+
+      - name: the machine has no PS/2 controller and says so
+        run: |
+          grep -a "machine: input" build/kbd-serial.txt
+          if grep -a -q "machine: input ps2" build/kbd-serial.txt; then
+            echo "the machine still reports PS/2 input, so this is not the machine the job asked for"
+            exit 1
+          fi
+
+      - name: the keyboard was discovered on a port
+        run: |
+          grep -a -q "usb: device discovered on port " build/kbd-serial.txt || { echo "no HID device was discovered"; exit 1; }
+
+      - name: the interrupt endpoint was armed
+        run: |
+          grep -a -q "usb: armed trb " build/kbd-serial.txt || { echo "the interrupt endpoint was never armed"; exit 1; }
+
+      - name: the event ring is being polled
+        run: |
+          grep -a -q "usb: poll running" build/kbd-serial.txt || { echo "the event ring was never polled"; exit 1; }
+
+      - name: a key report reached the kernel
+        run: |
+          reports=$(grep -a -c "usb: report modifiers " build/kbd-serial.txt || true)
           echo "key reports decoded: $reports"
           test "$reports" -ge 1 || { echo "no key report reached the kernel"; exit 1; }
-          if grep -a -q "usb: DEFECT" $log; then
-            echo "the keyboard path reported a defect:"
-            grep -a "usb: DEFECT" $log
+
+      - name: the keyboard path reported no defect
+        run: |
+          if grep -a -q "usb: DEFECT" build/kbd-serial.txt; then
+            grep -a "usb: DEFECT" build/kbd-serial.txt
             exit 1
           fi
 
