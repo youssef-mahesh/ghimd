@@ -125,7 +125,7 @@ vsnprintf(char *out, size_t size, const char *format, __builtin_va_list args)
         while (*cursor != '\0' && spec_at + 1 < sizeof(spec)) {
             spec[spec_at++] = *cursor;
             if (*cursor == 's' || *cursor == 'd' || *cursor == 'u' || *cursor == 'c'
-                || *cursor == '%' || *cursor == 'x' || *cursor == 'X') {
+                || *cursor == '%' || *cursor == 'x' || *cursor == 'X' || *cursor == 'f') {
                 cursor++;
                 break;
             }
@@ -153,6 +153,44 @@ vsnprintf(char *out, size_t size, const char *format, __builtin_va_list args)
             digits[0] = (char) __builtin_va_arg(args, int);
             text = digits;
             length = 1;
+        } else if (spec[spec_at - 1] == 'f') {
+            /* A float, six decimals, which is what printf does and what
+             * libstdc++'s std::to_string(float) asks for. Without it the
+             * specifier fell through to the integer branch, read a double as an
+             * int and printed the same garbage for every length: litehtml's
+             * font cache keys on a hash that contains two of these, so every
+             * font size collapsed onto the first font and a 66 px heading
+             * painted at 16. */
+            double value = __builtin_va_arg(args, double);
+            bool negative = value < 0;
+            if (negative) {
+                value = -value;
+            }
+            unsigned long long whole = (unsigned long long) value;
+            unsigned long long fraction =
+                (unsigned long long) ((value - (double) whole) * 1000000.0 + 0.5);
+            if (fraction >= 1000000ULL) {
+                whole += 1;
+                fraction -= 1000000ULL;
+            }
+            size_t at_digit = sizeof(digits);
+            for (int place = 0; place < 6; place++) {
+                digits[--at_digit] = (char) ('0' + (fraction % 10));
+                fraction /= 10;
+            }
+            digits[--at_digit] = '.';
+            if (whole == 0) {
+                digits[--at_digit] = '0';
+            }
+            while (whole > 0) {
+                digits[--at_digit] = (char) ('0' + (whole % 10));
+                whole /= 10;
+            }
+            if (negative) {
+                digits[--at_digit] = '-';
+            }
+            text = &digits[at_digit];
+            length = sizeof(digits) - at_digit;
         } else if (spec[spec_at - 1] == 'x' || spec[spec_at - 1] == 'X') {
             /* Hex, with a zero-padded width: %02X is how a colour is spelled. */
             unsigned long long magnitude =

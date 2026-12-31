@@ -329,6 +329,95 @@ _Rb_tree_decrement(_Rb_tree_node_base *node) noexcept
     return node;
 }
 
+/* std::to_string, written out.
+ *
+ * libstdc++'s <string> defines to_string inline over __to_xstring, which
+ * formats with vsnprintf and builds the string from the length it returns. The
+ * vsnprintf on this machine is port/shim.c's, and it is not good enough for
+ * that contract: every to_string call on the target produced the same garbage
+ * number (sz=4408848 in every font description's hash), so litehtml's font
+ * cache - which keys on font_description::hash() - collapsed every size onto
+ * the first font it created, and a page that lays out 66 px headings painted
+ * them at 16. The layout knew the size; the paint had lost it.
+ *
+ * These do the formatting themselves so nothing about the cache depends on a
+ * printf.
+ */
+namespace {
+
+void append_unsigned(std::string &out, unsigned long long value)
+{
+    char digits[24];
+    size_t at = sizeof(digits);
+    if (value == 0) {
+        digits[--at] = '0';
+    }
+    while (value > 0) {
+        digits[--at] = (char) ('0' + (value % 10));
+        value /= 10;
+    }
+    out.append(&digits[at], sizeof(digits) - at);
+}
+
+std::string signed_string(long long value)
+{
+    std::string out;
+    if (value < 0) {
+        out += '-';
+        append_unsigned(out, (unsigned long long) (-(value + 1)) + 1);
+    } else {
+        append_unsigned(out, (unsigned long long) value);
+    }
+    return out;
+}
+
+std::string fixed_string(double value, int places)
+{
+    std::string out;
+    if (value != value) {
+        return "nan";
+    }
+    if (value < 0) {
+        out += '-';
+        value = -value;
+    }
+    if (value > 1e18) {
+        return out + "inf";
+    }
+    unsigned long long scale = 1;
+    for (int i = 0; i < places; i++) {
+        scale *= 10;
+    }
+    unsigned long long whole = (unsigned long long) value;
+    double fraction = value - (double) whole;
+    unsigned long long part = (unsigned long long) (fraction * (double) scale + 0.5);
+    if (part >= scale) {
+        whole += 1;
+        part -= scale;
+    }
+    append_unsigned(out, whole);
+    if (places > 0) {
+        out += '.';
+        unsigned long long divisor = scale / 10;
+        for (int i = 0; i < places; i++) {
+            out += (char) ('0' + (part / divisor) % 10);
+            divisor /= 10;
+        }
+    }
+    return out;
+}
+
+}  // namespace
+
+std::string to_string(int value) { return signed_string(value); }
+std::string to_string(long value) { return signed_string(value); }
+std::string to_string(long long value) { return signed_string(value); }
+std::string to_string(unsigned value) { std::string out; append_unsigned(out, value); return out; }
+std::string to_string(unsigned long value) { std::string out; append_unsigned(out, value); return out; }
+std::string to_string(unsigned long long value) { std::string out; append_unsigned(out, value); return out; }
+std::string to_string(float value) { return fixed_string((double) value, 6); }
+std::string to_string(double value) { return fixed_string(value, 6); }
+
 }  // namespace std
 
 // ---------------------------------------------------------------------------

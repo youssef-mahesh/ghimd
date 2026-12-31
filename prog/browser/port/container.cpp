@@ -119,6 +119,12 @@ public:
                  * size the layout engine actually computed. */
                 say_number("font: raw ", (long long) descr.size);
                 say_number("font: clamped ", (long long) px);
+                {
+                    std::string key = descr.hash();
+                    ghimd_say("font: key ", 10);
+                    ghimd_say(key.c_str(), key.size());
+                    ghimd_say("\n", 1);
+                }
                 seen++;
             }
         }
