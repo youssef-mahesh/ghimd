@@ -74,7 +74,19 @@ the price of keeping the licence, and it was chosen with the price known.
 3. **Pinned, not tracked.** Both are vendored at the commits above and fetched by
    a recorded command (`vendor/README.md`). A moving upstream is not a dependency;
    a commit is.
-4. **The fallback is named.** If litehtml's C++ turns out to be unworkable on the
+4. **Gumbo is in the tree for a proof, not for the long run.** litehtml v0.10
+   has one way in from a document - `document::createFromString` - and it is
+   built on gumbo, litehtml's own HTML parser, vendored inside its tree at
+   `src/gumbo` (Apache-2.0, Google). Gumbo is permissive, so nothing about the
+   licence changes by compiling it. It is also archived upstream: Google stopped
+   work on it years ago. That is no reason to refuse it for a proof and every
+   reason not to settle on it. Once a page is laid out and painted, the decision
+   to revisit is a public `document::createFromDOM` that takes the root element
+   built through the container, at which point Lexbor - maintained, and already
+   parsing on this target with a proved DOM - becomes the parser litehtml eats
+   and gumbo leaves the tree.
+
+5. **The fallback is named.** If litehtml's C++ turns out to be unworkable on the
    target - no exceptions, no RTTI, no heap worth the name - the next option is
    NetSurf's MIT libraries only, with our own layout engine on top of them. That
    is option 3, and it is a fallback, not a preference.

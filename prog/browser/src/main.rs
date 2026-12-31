@@ -36,6 +36,14 @@ fn debug_write(text: &[u8]) {
     }
 }
 
+/// The C and C++ side prints through this, so a line from the port and a line
+/// from Rust arrive in the log the same way.
+#[no_mangle]
+pub extern "C" fn ghimd_say(text: *const u8, length: usize) {
+    // SAFETY: the caller hands a pointer to its own bytes and their length.
+    debug_write(unsafe { core::slice::from_raw_parts(text, length) });
+}
+
 fn say(text: &str) {
     debug_write(text.as_bytes());
 }
@@ -97,6 +105,7 @@ extern "C" {
     fn ghimd_dump_dom(root: *mut core::ffi::c_void, out: Out, count: *mut usize);
     /// The document's node, reached through Lexbor's own header in the port.
     fn ghimd_document_root(document: Document) -> *mut core::ffi::c_void;
+
 }
 
 /// One line of the dump, assembled before it is written.

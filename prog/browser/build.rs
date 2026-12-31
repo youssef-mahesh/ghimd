@@ -32,6 +32,9 @@ fn main() {
     let litehtml = prepare_litehtml(&vendor, &out);
     let mut litehtml_sources: Vec<PathBuf> = Vec::new();
     collect_cpp(&litehtml.join("src"), &mut litehtml_sources);
+    // The port's own C++ too: the runtime operators and the smoke test that
+    // proves a string, a shared pointer and a colour work before a page does.
+    collect_cpp(&root.join("port"), &mut litehtml_sources);
     litehtml_sources.sort();
 
     let mut objects = Vec::new();
