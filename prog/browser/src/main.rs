@@ -251,11 +251,26 @@ pub extern "C" fn ghimd_paint_text(
 /// How wide a word is, in the same type.
 #[no_mangle]
 pub extern "C" fn ghimd_text_width(text: *const u8, length: usize, px: i32) -> i32 {
+    static CALLS: AtomicUsize = AtomicUsize::new(0);
+    let seen = CALLS.fetch_add(1, Ordering::Relaxed);
     let bytes = unsafe { core::slice::from_raw_parts(text, length) };
     let Ok(text) = core::str::from_utf8(bytes) else {
         return 0;
     };
-    ty::text::width(text, style_for(px))
+    let width = ty::text::width(text, style_for(px));
+    if width > 4096 || width < 0 {
+        say("measure: px ");
+        say_number(if px < 0 { 0 } else { px as usize });
+        say(" len ");
+        say_number(length);
+        say(" width ");
+        say_number(if width < 0 { 0 } else { width as usize });
+        if width < 0 {
+            say(" NEGATIVE");
+        }
+        say("\n");
+    }
+    width
 }
 
 /// The machine page: the loader publishes the screen, the arena and the
