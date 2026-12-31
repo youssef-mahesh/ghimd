@@ -75,8 +75,17 @@ fn main() {
             + &source.to_string_lossy().replace('/', "_").replace('.', "_")
             + ".o";
         let object = obj.join(name);
+        // No `-ffreestanding` here, and that is deliberate. libstdc++ 13 refuses
+        // its own headers in freestanding mode - `bits/requires_hosted.h` is a
+        // single `#error` when __STDC_HOSTED__ is 0 - and litehtml includes
+        // <cmath>, so the build failed on a machine with a newer libstdc++ than
+        // the one it was written on. The C sources keep `-ffreestanding`; these
+        // do not, because what freestanding buys a C++ translation unit is
+        // nothing and what it costs is its own standard headers. The link is
+        // still freestanding: -fno-exceptions, -fno-rtti, no unwinder, no PIC,
+        // no red zone, and every libc symbol comes from port/.
         let status = Command::new("g++")
-            .args(["-c", "-O2", "-std=c++17", "-ffreestanding", "-fno-builtin"])
+            .args(["-c", "-O2", "-std=c++17", "-fno-builtin"])
             .args(["-fno-exceptions", "-fno-rtti", "-fno-threadsafe-statics"])
             .args(["-fno-stack-protector", "-fno-pic", "-mno-red-zone", "-mcmodel=large"])
             .args(["-fno-asynchronous-unwind-tables", "-fno-unwind-tables"])
