@@ -71,13 +71,84 @@ def main():
             return match.group(0)
         return "%.2fpx" % value
 
-    # Only the length units, and only where a number is followed by one.
+    # Only the length units, and only where a number is followed by one. The
+    # small/dynamic/large viewport variants are the same length for a viewport
+    # that never changes size, which is what this page is drawn into.
     text = re.sub(r"(?<![\w.-])-?[0-9.]+(?:rem|vw|vh)\b", do_length, text)
+    def do_viewport_variant(match):
+        number = float(re.match(r"-?[0-9.]+", match.group(0)).group(0))
+        horizontal = match.group(0).endswith("w")
+        return "%.2fpx" % (number * (vw if horizontal else vh))
+
+    text = re.sub(r"(?<![\w.-])-?[0-9.]+(?:svh|dvh|lvh|svw|dvw|lvw)\b", do_viewport_variant, text)
+
+    # Declarations the engine cannot evaluate are dropped, not left in place: a
+    # property it fails to parse still wins the cascade against the declaration
+    # above it, which is how his hero lost its 800 px min-height to
+    # `min-height:max(100svh, var(--vhpx,0px))`. Removing the declaration leaves
+    # the resolvable one in front of the engine instead.
+    dropped = [0]
+
+    def drop_unevaluable(match):
+        dropped[0] += 1
+        return ""
+
+    text = re.sub(r"[a-zA-Z-]+\s*:\s*[^;{}]*(?:var|max|min|calc|env)\s*\([^;{}]*?(?=[;}])", drop_unevaluable, text)
+
+    # @layer: Tailwind v4 wraps every utility in `@layer utilities{...}`, and
+    # litehtml v0.10 does not know the at-rule, so it drops the whole block -
+    # which is why `hidden` and `absolute` did nothing and the page painted its
+    # desktop and mobile stages on top of each other. The cascade order the
+    # layers encode is already the order the blocks appear in, so unwrapping
+    # them keeps the result the browser would have produced for this one
+    # stylesheet.
+    layers = [0]
+
+    def unwrap_layers(css):
+        while True:
+            css = re.sub(r"@layer[^;{}]*;", "", css)
+            match = re.search(r"@layer[\s\w,-]*\{", css)
+            if match is None:
+                break
+            start = match.end() - 1
+            depth = 0
+            end = None
+            for index in range(start, len(css)):
+                if css[index] == "{":
+                    depth += 1
+                elif css[index] == "}":
+                    depth -= 1
+                    if depth == 0:
+                        end = index
+                        break
+            if end is None:
+                break
+            layers[0] += 1
+            css = css[:match.start()] + css[start + 1:end] + css[end + 1:]
+        # `@layer theme, base, components, utilities;` declares order only.
+        return re.sub(r"@layer[^;{}]*;", "", css)
+
+    text = unwrap_layers(text)
+
+    # Media queries in the range syntax: `(width>=1024px)`, which litehtml's
+    # parser does not read. Rewritten to the min/max form it does.
+    def do_range(match):
+        name, operator, value = match.group(1), match.group(2), float(match.group(3))
+        if operator in (">=", "=>"):
+            return "(%s:%gpx)" % ("min-" + name, value)
+        if operator in ("<=", "=<"):
+            return "(%s:%gpx)" % ("max-" + name, value)
+        if operator == ">":
+            return "(%s:%.2fpx)" % ("min-" + name, value + 0.02)
+        return "(%s:%.2fpx)" % ("max-" + name, value - 0.02)
+
+    text = re.sub(r"\(\s*(width|height)\s*(>=|<=|=>|=<|>|<)\s*([0-9.]+)px\s*\)", do_range, text)
 
     out = args.out or args.page
     open(out, "w", encoding="utf-8").write(text)
-    print("resolved %d clamp() and wrote %s for %gx%g at root %g" %
-          (resolved[0], out, args.width, args.height, args.root))
+    print("resolved %d clamp(), unwrapped %d @layer blocks, dropped %d unevaluable declarations, "
+          "and wrote %s for %gx%g at root %g" %
+          (resolved[0], layers[0], dropped[0], out, args.width, args.height, args.root))
 
 
 if __name__ == "__main__":
