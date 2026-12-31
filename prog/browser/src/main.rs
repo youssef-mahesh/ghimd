@@ -184,6 +184,11 @@ static PORTRAIT: &[u8] = include_bytes!("../page/portrait-560.webp");
 /// The background photograph behind him, and the one the "space" panel uses.
 static BACKGROUND: &[u8] = include_bytes!("../page/bg-new-800.webp");
 static SPACE: &[u8] = include_bytes!("../page/space-1200.webp");
+/// The page's own background: `background:#05060a url(space-2400.webp)` on the
+/// root. Without it the hero's left column was a flat #05060a, where his shows
+/// the texture of the space photograph through it. Bundled for the same reason
+/// as the others - there is no fetch here yet.
+static SPACE_WIDE: &[u8] = include_bytes!("../page/space-2400.webp");
 
 /// The typeface, in the image: IBM Plex Sans, the same face the desktop uses.
 const FONT: &[u8] = include_bytes!("../../../assets/fonts/IBMPlexSans-Regular.ttf");
@@ -307,10 +312,11 @@ pub extern "C" fn ghimd_image_bytes(
     length: *mut usize,
 ) -> i32 {
     let name = unsafe { core::slice::from_raw_parts(url, url_length) };
-    let bundle: [(&[u8], &[u8]); 3] = [
+    let bundle: [(&[u8], &[u8]); 4] = [
         (b"portrait-560", PORTRAIT),
         (b"bg-new-800", BACKGROUND),
         (b"space-1200", SPACE),
+        (b"space-2400", SPACE_WIDE),
     ];
     for (needle, asset) in bundle {
         if name.len() < needle.len() {
