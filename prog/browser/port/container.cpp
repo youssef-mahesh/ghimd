@@ -594,12 +594,31 @@ ghimd_render_page(litehtml::document_container *container, const char *html, siz
                     number(line, at, sizeof(line), (long long) item->width());
                     put(line, at, "\n", sizeof(line));
                     ghimd_say(line, at);
+                    /* The one block the page needs to fill its hero: what the
+                     * engine thinks its position is, and whether the offsets
+                     * that would give it a width arrived at all. */
+                    if (klass != nullptr && item->src_el() != nullptr) {
+                        bool interesting = false;
+                        for (size_t i = 0; klass[i] != '\0'; i++) {
+                            if (klass[i] == 'z' && klass[i + 1] == '-' && klass[i + 2] == '3') {
+                                interesting = true;
+                            }
+                        }
+                        if (interesting) {
+                            say_number("probe: position ", (long long) item->src_el()->css().get_position());
+                            say_number("probe: display ", (long long) item->src_el()->css().get_display());
+                            say_number("probe: left ", (long long) item->src_el()->css().get_offsets().left.val());
+                            say_number("probe: right ", (long long) item->src_el()->css().get_offsets().right.val());
+                            say_number("probe: css width ", (long long) item->src_el()->css().get_width().val());
+
+                        }
+                    }
                     for (const auto &child : item->children()) {
                         go(child, depth + 1, budget);
                     }
                 }
             };
-            int budget = 80;
+            int budget = 3000;
             Walk::go(document->root_render(), 0, &budget);
             put("page: root render width ", (long long) document->root_render()->width(), 24);
             put("page: root render height ", (long long) document->root_render()->height(), 25);

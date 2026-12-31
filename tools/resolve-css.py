@@ -82,6 +82,128 @@ def main():
 
     text = re.sub(r"(?<![\w.-])-?[0-9.]+(?:svh|dvh|lvh|svw|dvw|lvw)\b", do_viewport_variant, text)
 
+    # calc(): Tailwind v4 writes every spacing utility as
+    # `calc(var(--spacing)*-8)`, so a stylesheet with a var() in it is a
+    # stylesheet whose insets and paddings do not exist. The spacing variable is
+    # resolved first, then the arithmetic is evaluated to a number of pixels.
+    spacing = re.search(r"--spacing:\s*([0-9.]+)px", text)
+    spacing_px = float(spacing.group(1)) if spacing else 4.0
+    if spacing:
+        text = re.sub(r"var\(--spacing\)", "%.2fpx" % spacing_px, text)
+
+    calc_done = [0]
+
+    def calc_value(expression):
+        position = [0]
+
+        def skip():
+            while position[0] < len(expression) and expression[position[0]].isspace():
+                position[0] += 1
+
+        def number():
+            skip()
+            match = re.match(r"[0-9]*\.?[0-9]+", expression[position[0]:])
+            if not match:
+                raise ValueError(expression)
+            value = float(match.group(0))
+            position[0] += len(match.group(0))
+            unit = re.match(r"(px|rem|em|vw|vh)", expression[position[0]:])
+            if unit:
+                position[0] += len(unit.group(1))
+                kind = unit.group(1)
+                if kind == "px":
+                    return value
+                if kind in ("rem", "em"):
+                    return value * args.root
+                if kind == "vw":
+                    return value * vw
+                return value * vh
+            return value
+
+        def factor():
+            skip()
+            if position[0] < len(expression) and expression[position[0]] == "(":
+                position[0] += 1
+                value = additive()
+                skip()
+                if position[0] >= len(expression) or expression[position[0]] != ")":
+                    raise ValueError(expression)
+                position[0] += 1
+                return value
+            if position[0] < len(expression) and expression[position[0]] == "-":
+                position[0] += 1
+                return -factor()
+            return number()
+
+        def multiplicative():
+            value = factor()
+            while True:
+                skip()
+                if position[0] < len(expression) and expression[position[0]] in "*/":
+                    operator = expression[position[0]]
+                    position[0] += 1
+                    right = factor()
+                    value = value * right if operator == "*" else value / right
+                else:
+                    return value
+
+        def additive():
+            value = multiplicative()
+            while True:
+                skip()
+                if position[0] < len(expression) and expression[position[0]] in "+-":
+                    operator = expression[position[0]]
+                    position[0] += 1
+                    right = multiplicative()
+                    value = value + right if operator == "+" else value - right
+                else:
+                    return value
+
+        result = additive()
+        skip()
+        if position[0] != len(expression):
+            raise ValueError(expression)
+        return result
+
+    def do_calc(match):
+        try:
+            value = calc_value(match.group(1))
+        except (ValueError, ZeroDivisionError):
+            return match.group(0)
+        calc_done[0] += 1
+        return "%.2fpx" % value
+
+    text = re.sub(r"calc\(([^()]*)\)", do_calc, text)
+
+    # inset and its logical spellings: litehtml v0.10's property table has
+    # offsets and no inset, so `inset:0` is dropped on the floor and an
+    # absolutely positioned box with no offsets is 0x0 - which is what a correct
+    # engine does with no offsets, and not what the page meant.
+    def expand_inset(match):
+        value = match.group(2).strip()
+        property_name = match.group(1)
+        if property_name == "inset":
+            sides = ["top", "right", "bottom", "left"]
+        elif property_name == "inset-inline":
+            sides = ["left", "right"]
+        elif property_name == "inset-block":
+            sides = ["top", "bottom"]
+        elif property_name == "inset-inline-start":
+            sides = ["left"]
+        elif property_name == "inset-inline-end":
+            sides = ["right"]
+        elif property_name == "inset-block-start":
+            sides = ["top"]
+        else:
+            sides = ["bottom"]
+        expanded[0] += 1
+        return ";".join("%s:%s" % (side, value) for side in sides)
+
+    expanded = [0]
+    text = re.sub(r"(?<![a-z-])(inset|inset-inline|inset-block|inset-inline-start|"
+                  r"inset-inline-end|inset-block-start|inset-block-end)\s*:\s*([^;{}]+)",
+                  expand_inset, text)
+
     # Declarations the engine cannot evaluate are dropped, not left in place: a
     # property it fails to parse still wins the cascade against the declaration
     # above it, which is how his hero lost its 800 px min-height to
@@ -146,9 +268,10 @@ def main():
 
     out = args.out or args.page
     open(out, "w", encoding="utf-8").write(text)
-    print("resolved %d clamp(), unwrapped %d @layer blocks, dropped %d unevaluable declarations, "
-          "and wrote %s for %gx%g at root %g" %
-          (resolved[0], layers[0], dropped[0], out, args.width, args.height, args.root))
+    print("resolved %d clamp(), %d calc(), %d inset shorthands, unwrapped %d @layer blocks, "
+          "dropped %d unevaluable declarations, and wrote %s for %gx%g at root %g" %
+          (resolved[0], calc_done[0], expanded[0], layers[0], dropped[0], out,
+           args.width, args.height, args.root))
 
 
 if __name__ == "__main__":

@@ -98,3 +98,42 @@ the price of keeping the licence, and it was chosen with the price known.
 - https://git.netsurf-browser.org/netsurf.git - `COPYING` (GPL-2.0 with an
   OpenSSL exception) for the engine; the `COPYING` of `libhubbub`, `libcss`,
   `libdom`, `libparserutils` and `libwapcaplet` (MIT) for the libraries.
+
+## Route 2 evidence, measured on his page (31 December 2026)
+
+The proof of concept is litehtml v0.10 with Lexbor parsing. It lays out and
+paints a real page now - 8,523 px, text at the right sizes, three WebP
+photographs decoded and blitted - but the page it paints is not his page, and
+every gap below is a number from a boot rather than an opinion.
+
+What the stylesheet needed before the engine could read it at all, all fixed in
+`tools/resolve-css.py` rather than in the vendored tree:
+
+| construct | what litehtml v0.10 did | what it cost |
+| --- | --- | --- |
+| `@layer utilities{...}` (Tailwind v4 wraps every utility) | dropped the whole block | `hidden`, `absolute` and `w-full` did nothing; both hero stages painted, the document was 6,588 px of stacked words |
+| `max(100svh, var(--vhpx,0px))` on the hero | parsed neither form; the failed declaration still won the cascade | the hero was 211 px tall instead of 800 |
+| `inset:0` | `inset` is absent from the property table, so an absolutely positioned box had no offsets | every `absolute inset-0` box was 0x0 |
+| `calc(var(--spacing)*-8)` | no var(), no calc() | every Tailwind spacing utility was missing |
+| `@media (width>=1024px)` | the range syntax is not parsed | breakpoint rules never applied |
+
+With those resolved, the hero is 800 px, the background layer 1280x800, the
+header 64, the document 7,503.
+
+What is still wrong is layout, and it is not a parsing problem:
+
+- The hero's copy block (`position:absolute; inset:0` inside a
+  `display:flex; flex-direction:column` section, with `flex-1` and `w-full`)
+  does not appear in the render tree at all. Its siblings - the absolutely
+  positioned dissolve layer - do, and measure 800x1264. So a flex child that is
+  absolutely positioned is dropped, not mis-sized.
+- `h-full` inside an absolutely positioned box with auto height resolves to 0,
+  which is correct CSS and wrong for this page: the height has to come from the
+  inset it no longer has.
+
+That is the shape of the argument for route 2: the engine is good enough to
+paint a page and not good enough to paint *this* page without a preprocessor
+that rewrites a modern stylesheet into a 2015 one, and the next gap is flex
+layout rather than a property table entry. It does not settle the question - the
+preprocessor has got this far in an afternoon - but it is the evidence, with the
+numbers, and the next step is the flex child.
