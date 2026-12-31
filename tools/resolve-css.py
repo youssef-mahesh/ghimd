@@ -47,6 +47,8 @@ class Resolver:
         self.calcs = 0
         self.insets = 0
         self.layers = 0
+        self.vars_resolved = 0
+        self.shorthands = 0
         self.dropped = 0
 
     # -- one length token, in pixels -------------------------------------
@@ -95,8 +97,31 @@ class Resolver:
                 return value * self.vh
             return value
 
+        def call():
+            skip()
+            for name in ("max", "min"):
+                if expression[position[0]:position[0] + len(name)] == name and \
+                        expression[position[0] + len(name):].lstrip().startswith("("):
+                    position[0] += len(name)
+                    skip()
+                    position[0] += 1  # the opening paren
+                    values = [additive()]
+                    skip()
+                    while position[0] < len(expression) and expression[position[0]] == ",":
+                        position[0] += 1
+                        values.append(additive())
+                        skip()
+                    if position[0] >= len(expression) or expression[position[0]] != ")":
+                        raise ValueError(expression)
+                    position[0] += 1
+                    return max(values) if name == "max" else min(values)
+            return None
+
         def factor():
             skip()
+            result = call()
+            if result is not None:
+                return result
             if position[0] < len(expression) and expression[position[0]] == "(":
                 position[0] += 1
                 value = additive()
@@ -168,6 +193,25 @@ class Resolver:
         css = re.sub(r"(?<![\w.-])-?[0-9.]+(?:svh|dvh|lvh|svw|dvw|lvw)\b",
                      do_viewport_variant, css)
 
+        # var(--name, fallback): a variable the stylesheet defines is left to
+        # the engine (which cannot resolve it either), but a variable it never
+        # defines only ever has its fallback, and the fallback is a length we can
+        # evaluate. His hero stage is `calc(100vh * var(--stage-pct,.95))` and
+        # the page's own script sets --stage-pct to 1 at runtime; with no script
+        # the fallback is what the page meant.
+        defined = set(re.findall(r"(--[A-Za-z0-9_-]+)\s*:", css))
+
+        def do_var(match):
+            name = match.group(1)
+            fallback = match.group(2)
+            if fallback is None or name in defined:
+                return match.group(0)
+            self.vars_resolved += 1
+            return fallback.strip()
+
+        css = re.sub(r"var\(\s*(--[A-Za-z0-9_-]+)\s*(?:,\s*([^()]*(?:\([^()]*\))?[^()]*))?\)",
+                     do_var, css)
+
         spacing = re.search(r"--spacing:\s*([0-9.]+)px", css)
         if spacing:
             css = re.sub(r"var\(--spacing\)", "%.2fpx" % float(spacing.group(1)), css)
@@ -200,6 +244,32 @@ class Resolver:
         css = re.sub(r"(?<![a-z-])(inset-inline-start|inset-inline-end|inset-block-start|"
                      r"inset-block-end|inset-inline|inset-block|inset)\s*:\s*([^;{}]+)",
                      expand_inset, css)
+
+        # The logical margin and padding properties: the engine has the
+        # physical four and no notion of a writing mode, and the page is LTR
+        # here, so start is left and end is right. `ms-auto` is how his nav
+        # pushes the links to the right, and without this the whole header
+        # bunched at the left edge.
+        for logical, physical in (("margin-inline-start", "margin-left"),
+                                  ("margin-inline-end", "margin-right"),
+                                  ("padding-inline-start", "padding-left"),
+                                  ("padding-inline-end", "padding-right")):
+            css = css.replace(logical + ":", physical + ":")
+
+        # The two-sided shorthands: `px-6` is `padding-inline`, and the engine
+        # has neither, so the header ran flush to both edges and the last nav
+        # link was clipped. Expanded to the two physical sides.
+        def expand_shorthand(match):
+            name, value = match.group(1), match.group(2)
+            sides = {"padding-inline": ("padding-left", "padding-right"),
+                     "padding-block": ("padding-top", "padding-bottom"),
+                     "margin-inline": ("margin-left", "margin-right"),
+                     "margin-block": ("margin-top", "margin-bottom")}[name]
+            self.shorthands += 1
+            return ";".join("%s:%s" % (side, value) for side in sides)
+
+        css = re.sub(r"(?<![a-z-])(padding-inline|padding-block|margin-inline|margin-block)"
+                     r"\s*:\s*([^;{}]+)", expand_shorthand, css)
 
         def do_range(match):
             name, operator, value = match.group(1), match.group(2), float(match.group(3))
@@ -288,13 +358,34 @@ def main():
     for old_classes, new_classes in WORKAROUNDS:
         text = text.replace(old_classes, new_classes)
 
+    # Two more, both from litehtml sizing an absolutely positioned box after it
+    # has laid its children out:
+    #
+    # * the hero's photograph is `h-full` inside a chain of `absolute inset-0`
+    #   boxes. The boxes measure 760x884 and the image measures 0 tall, because
+    #   100% of a parent whose height is decided later is 0. It is given the
+    #   stage's own height instead, which is the number the stage resolved to.
+    # * `.skip-link` is moved off-screen with `transform:translateY(-200%)`,
+    #   and litehtml has no transforms, so it sat over the nav. His own site
+    #   computes top: -64px for it; that is the number here.
+    stage_height = resolver.vh * 95.0
+    extra = ("\n/* resolve-css.py: the engine sizes an absolutely positioned box after its "
+             "children, so a percentage height inside it resolves to zero while the box is "
+             "laid out; and it has no transforms. */\n"
+             ".hero-stage img{height:" + "%.2f" % stage_height + "px}\n"
+             ".skip-link{top:-64px}\n")
+    last_style = text.rfind("</style>")
+    if last_style != -1:
+        text = text[:last_style] + extra + text[last_style:]
+
     out = args.out or args.page
     open(out, "w", encoding="utf-8").write(text)
-    print("in %d style block(s): %d clamp(), %d calc(), %d inset shorthands, "
-          "%d @layer blocks unwrapped, %d unevaluable declarations dropped; "
+    print("in %d style block(s): %d clamp(), %d calc(), %d var() fallbacks, %d inset "
+          "shorthands, %d @layer blocks unwrapped, %d unevaluable declarations dropped; "
           "wrote %s for %gx%g at root %g" %
-          (count, resolver.clamps, resolver.calcs, resolver.insets, resolver.layers,
-           resolver.dropped, out, args.width, args.height, args.root))
+          (count, resolver.clamps, resolver.calcs, resolver.vars_resolved,
+           resolver.insets, resolver.layers, resolver.dropped, out, args.width,
+           args.height, args.root))
 
 
 if __name__ == "__main__":
