@@ -105,6 +105,8 @@ extern "C" {
     fn ghimd_dump_dom(root: *mut core::ffi::c_void, out: Out, count: *mut usize);
     /// The document's node, reached through Lexbor's own header in the port.
     fn ghimd_document_root(document: Document) -> *mut core::ffi::c_void;
+    /// C++ on the target: a string, a shared pointer and a litehtml colour.
+    fn ghimd_cxx_smoke();
 
 }
 
@@ -183,6 +185,7 @@ pub extern "C" fn _start() -> ! {
     say(", bytes ");
     say_number(ghimd_used());
     say("\n");
+    unsafe { ghimd_cxx_smoke() };
     say("browser: the parse is up\n");
     exit()
 }

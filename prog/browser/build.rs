@@ -30,6 +30,10 @@ fn main() {
     // vendored sources stay upstream's and the patches are a diff a reader can
     // check (vendor/patches/README.md).
     let litehtml = prepare_litehtml(&vendor, &out);
+    // Gumbo, litehtml's own HTML parser, which document::createFromString is
+    // built on. It is Apache-2.0 and archived upstream: in the tree for the
+    // proof, and the thing route 2 removes (ADR 0005).
+    collect(&litehtml.join("src/gumbo"), &mut sources);
     let mut litehtml_sources: Vec<PathBuf> = Vec::new();
     collect_cpp(&litehtml.join("src"), &mut litehtml_sources);
     // The port's own C++ too: the runtime operators and the smoke test that
@@ -51,6 +55,9 @@ fn main() {
             // every reference is a full 64-bit one.
             .args(["-mcmodel=large"])
             .arg("-I").arg(&include)
+            .arg("-I").arg(vendor.join("litehtml/src/gumbo"))
+            .arg("-I").arg(vendor.join("litehtml/src/gumbo/include"))
+            .arg("-I").arg(vendor.join("litehtml/src/gumbo/include/gumbo"))
             .arg(source)
             .arg("-o").arg(&object)
             .status()
