@@ -2056,11 +2056,13 @@ pub extern "C" fn _start() -> ! {
                 &mut damage,
                 &layers,
                 &mut |surface, region| {
+                    crumb(61);
                     let started = rdtsc();
                     desktop.paint(surface, region);
                     paint_ticks = paint_ticks.wrapping_add(rdtsc().wrapping_sub(started));
                 },
                 &mut |surface, region| {
+                    crumb(60);
                     let started = rdtsc();
                     desktop.paint_overlay(surface, region);
                     overlay_ticks = overlay_ticks.wrapping_add(rdtsc().wrapping_sub(started));
