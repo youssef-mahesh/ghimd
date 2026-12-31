@@ -217,6 +217,74 @@ jobs:
             --iso boot-image/kernel.iso \
             --check expected/boot.txt
 
+
+  # Stage two: a keyboard on a machine that has no PS/2 controller.
+  #
+  # This is the job the stage was waiting for. The kernel's HID driver was proved
+  # as far as the emulator here would take it - the endpoint configured and the
+  # transfer armed - but no report ever arrived, and the QEMU this machine has
+  # (6.2) has no `i8042` machine property, so it cannot even be asked for a
+  # machine without a PS/2 controller. The container below carries a newer QEMU,
+  # which has the property and a USB keyboard that actually sends reports.
+  #
+  # The keys go in through the monitor and the evidence comes out of the guest:
+  # the kernel prints what it discovered, what it armed, and every report it
+  # decodes. A green here means a key pressed on a USB keyboard reached the
+  # kernel on a machine with no PS/2 path at all.
+  usb-keyboard:
+    name: a keyboard on a machine with no PS/2 controller
+    runs-on: ubuntu-24.04
+    container: ubuntu:25.10
+    timeout-minutes: 20
+    needs: boot
+    steps:
+      - name: the system
+        uses: actions/checkout@v4
+
+      - name: the image the other job proved
+        uses: actions/download-artifact@v4
+        with:
+          name: boot-image
+          path: boot-image
+
+      - name: the tools a boot needs
+        run: |
+          apt-get update
+          apt-get install -y --no-install-recommends qemu-system-x86 ovmf python3 ca-certificates
+
+      - name: which QEMU this is
+        run: qemu-system-x86_64 --version
+
+      - name: boot it with no PS/2 controller and a USB keyboard, and press keys
+        run: |
+          python3 tools/ci-boot.py \
+            --usb \
+            --usb-keyboard \
+            --image boot-image/lubb-usb.img \
+            --iso boot-image/kernel.iso \
+            --serial build/kbd-serial.log \
+            --log build/kbd-serial.txt \
+            --dump build/kbd-frame.ppm \
+            --timeout 300
+          log=build/kbd-serial.txt
+          grep -a "machine: input" $log
+          # The device was found, and on the controller this machine has.
+          grep -a -q "usb: device discovered on port " $log || { echo "no HID device was discovered"; exit 1; }
+          # The interrupt transfer was armed and the poll that drains it runs.
+          grep -a -q "usb: armed trb " $log || { echo "the interrupt endpoint was never armed"; exit 1; }
+          grep -a -q "usb: poll running" $log || { echo "the event ring was never polled"; exit 1; }
+          # And a key arrived: the kernel prints the modifier byte of every report
+          # it decodes. Three keys were sent, so at least one report has to be
+          # there.
+          reports=$(grep -a -c "usb: report modifiers " $log || true)
+          echo "key reports decoded: $reports"
+          test "$reports" -ge 1 || { echo "no key report reached the kernel"; exit 1; }
+          if grep -a -q "usb: DEFECT" $log; then
+            echo "the keyboard path reported a defect:"
+            grep -a "usb: DEFECT" $log
+            exit 1
+          fi
+
   # The reproduction, kept so the coverage above is not decoration.
   #
   # It builds the kernel from before the fix and boots it on the newer QEMU. That

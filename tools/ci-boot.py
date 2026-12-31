@@ -82,7 +82,11 @@ def boot(args) -> tuple:
         accel = "kvm" if os.path.exists("/dev/kvm") and os.access("/dev/kvm", os.W_OK) else "tcg"
     command = [
         args.qemu,
-        "-machine", "q35", "-m", "512M", "-nic", "none",
+        # i8042=off when the machine is being asked to prove a USB keyboard: a
+        # machine that still has a PS/2 controller can pass a keyboard test on
+        # the wrong driver, and that is exactly the boot this job exists to rule
+        # out.
+        "-machine", "q35,i8042=off" if args.usb_keyboard else "q35", "-m", "512M", "-nic", "none",
         "-accel", accel,
         "-drive", "if=pflash,format=raw,unit=0,readonly=on,file=" + os.path.join(args.ovmf, "OVMF_CODE_4M.fd"),
         "-drive", "if=pflash,format=raw,unit=1,file=" + args.vars,
@@ -93,6 +97,7 @@ def boot(args) -> tuple:
             ["-device", "qemu-xhci,id=xhci",
              "-drive", "if=none,id=stick,format=raw,file=%s" % args.image,
              "-device", "usb-storage,bus=xhci.0,drive=stick"]
+            + (["-device", "usb-kbd,bus=xhci.0"] if args.usb_keyboard else [])
             if args.usb
             else ["-drive", "file=%s,format=raw,media=disk,index=0" % args.image]
         ),
@@ -146,6 +151,18 @@ def boot(args) -> tuple:
                 # PS/2 mouse takes. A pointer that never moves is a driver that
                 # never delivered a packet, and the kernel says which by
                 # printing the packets it decodes.
+                # The keyboard, the same way: keys go in through the monitor and
+                # the kernel's own report lines are what says they arrived. On a
+                # machine with no PS/2 controller (i8042=off) there is no other
+                # way in, which is the point of the job that asks for this.
+                if args.usb_keyboard:
+                    for key in ("a", "b", "c"):
+                        try:
+                            process.stdin.write(("sendkey %s\n" % key).encode())
+                            process.stdin.flush()
+                        except (BrokenPipeError, ValueError):
+                            break
+                        time.sleep(0.4)
                 if args.mouse:
                     for _ in range(6):
                         try:
@@ -230,6 +247,10 @@ def main() -> int:
                         help="attach the image as a USB stick on a qemu-xhci controller")
     parser.add_argument("--cpu", default="", help="the processor model the guest is given")
     parser.add_argument("--mouse", action="store_true", help="inject mouse movement before the dump")
+    parser.add_argument("--usb-keyboard", action="store_true",
+                        help="a machine with no PS/2 controller and a USB keyboard: "
+                             "-machine q35,i8042=off with usb-kbd, and three keys sent "
+                             "through the monitor before the dump")
     parser.add_argument("--qemu-dir", default="")
     parser.add_argument("--qemu-lib", default="")
     parser.add_argument("--accel", default="auto")
@@ -237,6 +258,11 @@ def main() -> int:
     parser.add_argument("--check", default="")
     parser.add_argument("--write", default="")
     args = parser.parse_args()
+    # A USB keyboard has to be on a controller, so asking for one asks for the
+    # stick's controller too - and for the machine with no PS/2 controller, which
+    # is the only configuration in which the answer means anything.
+    if args.usb_keyboard:
+        args.usb = True
     for directory in (os.path.dirname(args.serial), os.path.dirname(args.dump),
                       os.path.dirname(args.write) if args.write else ""):
         if directory:
