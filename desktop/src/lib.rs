@@ -465,6 +465,72 @@ pub const DESIGN_MAIN: Rect = Rect::new(112, 24, 828, 680);
 pub const DESIGN_RIGHT: Rect = Rect::new(956, 24, 300, 680);
 pub const DESIGN_BAR: Rect = Rect::new(24, 720, 1232, 56);
 
+/// Where the 1280x800 composition lands on a screen of this size.
+///
+/// One function, because it is the arithmetic two places have to agree on: the
+/// program draws there and copies there, and a screen larger than the design
+/// used to get the desktop in its top-left corner with the rest of the display
+/// holding whatever was in that memory before the program ran. At or below the
+/// design size the composition is scaled to fit and centred; at or above it, it
+/// is drawn at its own size and centred.
+pub fn composition_rect(screen_width: i32, screen_height: i32) -> Rect {
+    let design_width = Layout::DESIGN_WIDTH;
+    let design_height = Layout::DESIGN_HEIGHT;
+    if screen_width >= design_width && screen_height >= design_height {
+        return Rect::new(
+            ((screen_width - design_width) / 2).max(0),
+            ((screen_height - design_height) / 2).max(0),
+            design_width,
+            design_height,
+        );
+    }
+    let by_width = screen_width as f32 / design_width as f32;
+    let by_height = screen_height as f32 / design_height as f32;
+    let scale = if by_width < by_height { by_width } else { by_height };
+    let width = (design_width as f32 * scale) as i32;
+    let height = (design_height as f32 * scale) as i32;
+    Rect::new(
+        (screen_width - width) / 2,
+        (screen_height - height) / 2,
+        width,
+        height,
+    )
+}
+
+#[cfg(test)]
+mod composition {
+    use super::*;
+
+    #[test]
+    fn a_screen_the_size_of_the_design_draws_at_the_origin() {
+        let rect = composition_rect(1280, 800);
+        assert_eq!((rect.x, rect.y, rect.w, rect.h), (0, 0, 1280, 800));
+    }
+
+    #[test]
+    fn a_larger_screen_centres_the_composition() {
+        for (width, height) in [(1920, 1080), (2560, 1440), (3840, 2160), (1600, 900)] {
+            let rect = composition_rect(width, height);
+            assert_eq!((rect.w, rect.h), (1280, 800), "size at {}x{}", width, height);
+            assert_eq!(rect.x, (width - 1280) / 2, "x at {}x{}", width, height);
+            assert_eq!(rect.y, (height - 800) / 2, "y at {}x{}", width, height);
+            assert!(rect.x + rect.w <= width && rect.y + rect.h <= height);
+        }
+    }
+
+    #[test]
+    fn a_smaller_screen_scales_to_fit_and_stays_inside() {
+        for (width, height) in [(1024, 768), (800, 600), (1280, 720), (1024, 600)] {
+            let rect = composition_rect(width, height);
+            assert!(rect.w <= width && rect.h <= height, "fits at {}x{}", width, height);
+            assert!(rect.x >= 0 && rect.y >= 0);
+            // Aspect kept to within a pixel of rounding.
+            let expected = (rect.w as f32 / rect.h as f32 - 1280.0 / 800.0).abs();
+            assert!(expected < 0.01, "aspect at {}x{}", width, height);
+        }
+    }
+}
+
 impl Layout {
     pub const DESIGN_WIDTH: i32 = 1280;
     pub const DESIGN_HEIGHT: i32 = 800;

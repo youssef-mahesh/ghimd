@@ -1249,21 +1249,7 @@ pub extern "C" fn _start() -> ! {
     }
     // Where the composition lands on the screen. 1:1 at the origin when it
     // fits, otherwise the largest 8:5 box that fits, centred.
-    let dest = if one_to_one {
-        abi::surface::Rect::new(0, 0, 1280, 800)
-    } else {
-        let by_width = screen_width as f32 / 1280.0;
-        let by_height = screen_height as f32 / 800.0;
-        let scale = if by_width < by_height { by_width } else { by_height };
-        let width = (1280.0 * scale) as i32;
-        let height = (800.0 * scale) as i32;
-        abi::surface::Rect::new(
-            (screen_width as i32 - width) / 2,
-            (screen_height as i32 - height) / 2,
-            width,
-            height,
-        )
-    };
+    let dest = desktop::composition_rect(screen_width as i32, screen_height as i32);
     {
         let mut line = Line::new();
         line.push_str("program: drawing ")
@@ -2129,13 +2115,33 @@ pub extern "C" fn _start() -> ! {
             // and the damage of the first frame covers only the windows and the
             // cursor. Copying only the damage leaves the rest of the display
             // holding whatever was there before this program ran.
+            // The canvas is 1280x800 and the screen may be larger, so the copy
+            // is offset by where the composition lands - the same rectangle in
+            // both surfaces was only right while the desktop sat at the origin.
             let union = if reported {
-                union.intersect(screen.bounds())
+                union.intersect(canvas.bounds())
             } else {
-                screen.bounds()
+                canvas.bounds()
             };
             if !union.is_empty() {
-                screen.copy_rect(union, &canvas, union);
+                // The first frame paints the whole screen: the margin around a
+                // centred desktop is not the canvas's to fill, and leaving it
+                // alone means it holds whatever was in that memory.
+                if !reported && (dest.x > 0 || dest.y > 0) {
+                    let corner = canvas.read_raw(0, 0);
+                    for y in 0..screen.height as i32 {
+                        for x in 0..screen.width as i32 {
+                            screen.write_raw(x, y, corner);
+                        }
+                    }
+                }
+                let to = abi::surface::Rect::new(
+                    union.x + dest.x,
+                    union.y + dest.y,
+                    union.w,
+                    union.h,
+                );
+                screen.copy_rect(to, &canvas, union);
             }
             desktop.stats.copy_ms =
                 (rdtsc().wrapping_sub(copy_started) as f64 / per_millisecond as f64) as f32;
