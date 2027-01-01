@@ -111,20 +111,6 @@ fn net_probe() {
             break;
         }
         let read = net_recv(handle, &mut buffer[total..]);
-        // The first few answers, said out loud: a count of bytes that arrives as
-        // zero has two very different causes - a read that failed and a read
-        // that succeeded with nothing - and this tells them apart.
-        if total == 0 {
-            static mut SEEN: usize = 0;
-            unsafe {
-                if SEEN < 4 {
-                    SEEN += 1;
-                    say("net: read ");
-                    say_number(read as usize);
-                    say("\n");
-                }
-            }
-        }
         if read > 0 {
             total += read as usize;
         }
