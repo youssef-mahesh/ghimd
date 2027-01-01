@@ -8,13 +8,30 @@
 set -euo pipefail
 cd "$(dirname "$0")"
 
+# A cargo that fails and then succeeds with nothing changed is a real thing on
+# this machine, measured on 1 Jan 2027: two "can't find crate for std" failures
+# on an unchanged tree, then a clean build on the next call. A flake that turns
+# into a silent success is the worst kind, so a failure is retried exactly once
+# and the retry says so where the log can see it.
+cargo_once() {
+  local first=0
+  if ! cargo "$@"; then
+    first=1
+  fi
+  if [ "$first" = "1" ]; then
+    echo "==> cargo: the first attempt failed; retrying once (a flake, not a fix)" >&2
+    echo "cargo: RETRIED ONCE after a failure - this build is not a clean first try" >&2
+    cargo "$@"
+  fi
+}
+
 PROGRAM=target/x86_64-unknown-none/release/desktop-program
 
 echo "==> building the desktop program"
 RUSTFLAGS="-C relocation-model=static -C link-arg=-T$PWD/prog/desktop/desktop.lds \
   -C link-arg=-zmax-page-size=0x1000 -C strip=debuginfo \
   -C target-feature=-soft-float,+sse,+sse2" \
-  cargo build --release --target x86_64-unknown-none -p ghimd-prog-desktop
+  cargo_once build --release --target x86_64-unknown-none -p ghimd-prog-desktop
 
 # The program is a build output with one fixed name, because that is what the
 # kernel embeds: lubb's build.sh copies build/program.elf into its own tree and
@@ -43,7 +60,7 @@ echo "==> building the browser program"
 RUSTFLAGS="-C relocation-model=static -C link-arg=-T$PWD/prog/browser/browser.lds \
   -C link-arg=-zmax-page-size=0x1000 -C strip=debuginfo \
   -C target-feature=-soft-float,+sse,+sse2" \
-  cargo build --release --target x86_64-unknown-none -p ghimd-prog-browser
+  cargo_once build --release --target x86_64-unknown-none -p ghimd-prog-browser
 cp target/x86_64-unknown-none/release/browser-program build/browser.elf
 chmod 0644 build/browser.elf
 echo "==> browser image: $(wc -c < build/browser.elf) bytes"
