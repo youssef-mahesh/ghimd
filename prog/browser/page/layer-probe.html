@@ -35,6 +35,15 @@
              strength OVER red already drawn at half strength, which is
              (127,63,191) - a different picture, and the number that says the
              layer is real rather than a per-element alpha.
+    #modal  200x200 at (20,260), opacity: 0.5, holding an absolutely positioned
+            240x120 child at (60,300) that overhangs the box on the right. The
+            child is #00a000, so full strength is (0,160,0) and half strength
+            over black is (0,80,0) - the box sits below the white stage, so what
+            is under it is the page's black.
+            => (60,300), inside the box: (0,80,0) means the positioned child is
+            INSIDE the group; (0,160,0) would mean it escaped at full strength.
+            (280,340), the overhang outside the parent's box: the honest answer
+            is half strength, and what this measures is which way it is wrong.
 
   What the boot said, 1280x800, one frame, and the serial line with it:
     layer: opened alpha 255 and layer: opened alpha 128 - two real buffers, one
@@ -52,6 +61,21 @@
     over red already at half strength and produced (127,63,191) - a different
     picture, and this frame is not that.
 
+  What the second boot said, after the pop moved to the stacking context:
+    layer: opened alpha 255, 128 and 128 - three real buffers, no decline, no
+    mismatched pop
+    identity: 40000 compared, 40000 identical, 0 different - still exact with
+    the group closing later
+    #half unchanged: (255,127,127), (127,127,255), (127,127,255)
+    #modal (60,300) (0,80,0): half of #00a000 over the page's black, so the
+    absolutely positioned child is INSIDE the group now. Before the move, this
+    same shape came out at full strength.
+    #modal (280,340) and (290,400) (0,0,0): the overhang outside the parent's
+    box is not drawn at all. The layer is the element's box, so a descendant
+    that overflows it is clipped by the layer rather than composited at half
+    strength. That is the next gap, and the fix is for the layer's box to be the
+    union of the element's box and its descendants' boxes.
+
   What the first boot of this probe said, and why the children are in flow: the
   children were absolutely positioned, and #half came out (255,0,0) - full
   strength, no group at all. The reason is a real limitation of where the hooks
@@ -66,10 +90,13 @@
   .box { position: absolute; width: 200px; height: 200px; }
   .red { width: 120px; height: 120px; background: #ff0000; }
   .blue { width: 120px; height: 120px; background: #0000ff; margin-left: 60px; margin-top: -60px; }
+  /* The modal shape: a positioned child that overhangs its half-opaque parent. */
+  .over { position: absolute; left: 40px; top: 40px; width: 240px; height: 120px; background: #00a000; }
 </style></head>
 <body>
   <div id="stage" style="position:absolute;left:0;top:0;width:900px;height:300px;background:#ffffff"></div>
   <div id="control" class="box" style="left:20px;top:20px"><div class="red"></div><div class="blue"></div></div>
   <div id="opaque"  class="box" style="left:260px;top:20px;opacity:0.999"><div class="red"></div><div class="blue"></div></div>
   <div id="half"    class="box" style="left:500px;top:20px;opacity:0.5"><div class="red"></div><div class="blue"></div></div>
+  <div id="modal"   class="box" style="left:20px;top:260px;opacity:0.5"><div class="over"></div></div>
 </body></html>

@@ -140,15 +140,38 @@ one.
  	{
 --- a/src/render_item.cpp
 +++ b/src/render_item.cpp
-@@ -936,6 +936,14 @@
+@@ -806,6 +806,14 @@
+             }
+         }
+     }
++
++    // Everything this element draws has now drawn, positioned descendants
++    // included, so an opacity group opened for it closes here.
++    const string& opacity = src_el()->css().get_opacity();
++    if(!opacity.empty() && opacity != "1")
++    {
++        src_el()->get_document()->container()->pop_layer(hdc, src_el().get());
++    }
+ }
+ 
+ void litehtml::render_item::draw_children(uint_ptr hdc, pixel_t x, pixel_t y, const position* clip, draw_flag flag, int zindex)
+@@ -936,6 +944,22 @@
      {
          doc->container()->pop_clip_path(hdc);
      }
 +
-+    // The other half of the opacity group opened in html_tag::draw for this
-+    // element: its children have drawn, so the group can be composited.
++    // The other half of the opacity group opened in html_tag::draw_background
++    // for this element - but only when this is the last thing drawn for it. An
++    // element that is positioned, floated or an inline-block is drawn through
++    // draw_stacking_context, which draws its positioned descendants AFTER this
++    // function returns; closing the group here would leave them outside it,
++    // which is the modal-shaped hole this was measured with.
 +    const string& opacity = src_el()->css().get_opacity();
-+    if(!opacity.empty() && opacity != "1")
++    if(!opacity.empty() && opacity != "1"
++       && !src_el()->is_positioned()
++       && src_el()->css().get_float() == float_none
++       && src_el()->css().get_display() != display_inline_block
++       && src_el()->css().get_display() != display_inline_flex)
 +    {
 +        doc->container()->pop_layer(hdc, src_el().get());
 +    }
