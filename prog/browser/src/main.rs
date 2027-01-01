@@ -40,6 +40,105 @@ fn debug_write(text: &[u8]) {
     }
 }
 
+/// NET_CONNECT, number 50: name in rdi, length in rsi, port in rdx.
+fn net_connect(name: &[u8], port: u32) -> i64 {
+    let result: i64;
+    unsafe {
+        asm!("syscall",
+            inout("rax") 50u64 => result,
+            inout("rdi") name.as_ptr() as u64 => _,
+            inout("rsi") name.len() as u64 => _,
+            inout("rdx") port as u64 => _,
+            out("rcx") _, out("r11") _, out("r8") _, out("r9") _, out("r10") _);
+    }
+    result
+}
+
+/// NET_SEND, number 51: handle in rdi, bytes in rsi, length in rdx.
+fn net_send(handle: i64, bytes: &[u8]) -> i64 {
+    let result: i64;
+    unsafe {
+        asm!("syscall",
+            inout("rax") 51u64 => result,
+            inout("rdi") handle as u64 => _,
+            inout("rsi") bytes.as_ptr() as u64 => _,
+            inout("rdx") bytes.len() as u64 => _,
+            out("rcx") _, out("r11") _, out("r8") _, out("r9") _, out("r10") _);
+    }
+    result
+}
+
+/// NET_RECV, number 52: handle in rdi, buffer in rsi, length in rdx.
+fn net_recv(handle: i64, out: &mut [u8]) -> i64 {
+    let result: i64;
+    unsafe {
+        asm!("syscall",
+            inout("rax") 52u64 => result,
+            inout("rdi") handle as u64 => _,
+            inout("rsi") out.as_mut_ptr() as u64 => _,
+            inout("rdx") out.len() as u64 => _,
+            out("rcx") _, out("r11") _, out("r8") _, out("r9") _, out("r10") _);
+    }
+    result
+}
+
+/// A page fetched from ring 3, which is the whole point of the connection: the
+/// kernel's own chain prints the same status line, so the two are a comparison
+/// and not a claim.
+fn net_probe() {
+    const REQUEST: &[u8] = b"GET / HTTP/1.1\r\nHost: example.com\r\nConnection: close\r\n\r\n";
+    let handle = net_connect(b"example.com", 80);
+    if handle < 0 {
+        say("net: DEFECT, the connection was refused, ");
+        say_number(handle as usize);
+        say("\n");
+        return;
+    }
+    say("net: connected from ring 3, handle ");
+    say_number(handle as usize);
+    say("\n");
+    let sent = net_send(handle, REQUEST);
+    if sent <= 0 {
+        say("net: DEFECT, the request was not sent, ");
+        say_number(sent as usize);
+        say("\n");
+        return;
+    }
+    let mut buffer = [0u8; 512];
+    let mut total = 0usize;
+    for _ in 0..2000 {
+        if total >= buffer.len() {
+            break;
+        }
+        let read = net_recv(handle, &mut buffer[total..]);
+        // The first few answers, said out loud: a count of bytes that arrives as
+        // zero has two very different causes - a read that failed and a read
+        // that succeeded with nothing - and this tells them apart.
+        if total == 0 {
+            static mut SEEN: usize = 0;
+            unsafe {
+                if SEEN < 4 {
+                    SEEN += 1;
+                    say("net: read ");
+                    say_number(read as usize);
+                    say("\n");
+                }
+            }
+        }
+        if read > 0 {
+            total += read as usize;
+        }
+    }
+    let end = buffer[..total].iter().position(|byte| *byte == b'\r').unwrap_or(total);
+    say("net: ");
+    say_number(total);
+    say(" bytes from ring 3, first line: ");
+    if let Ok(line) = core::str::from_utf8(&buffer[..end]) {
+        say(line);
+    }
+    say("\n");
+}
+
 /// The C and C++ side prints through this, so a line from the port and a line
 /// from Rust arrive in the log the same way.
 #[no_mangle]
@@ -490,6 +589,7 @@ pub extern "C" fn _start() -> ! {
     // not really running on this machine, this line says so before anything
     // claims a TLS client exists.
     unsafe { ghimd_tls_probe() };
+    net_probe();
 
     // The screen, and the type, and then the page.
     let machine = Page::at(0x0000_0000_7000_0000);
