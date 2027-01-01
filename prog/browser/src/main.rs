@@ -366,6 +366,76 @@ static mut LAYER_ELEMENT: [usize; LAYER_MAX] = [0; LAYER_MAX];
 
 /// Opens a group for `element`: 1 when a layer was started, 0 when it was
 /// declined, and a decline always says which element, why, and how big.
+/// Tries to open a layer over `rect`. Returns 0 and says why when it cannot.
+unsafe fn layer_open(element: usize, rect: Rect, alpha: i32, what: &str) -> i32 {
+    if rect.is_empty() {
+        say("layer: declined, the ");
+        say(what);
+        say(" box is empty or off the screen\n");
+        return 0;
+    }
+    let bytes = (rect.w as usize) * (rect.h as usize) * 4;
+    if bytes > LAYER_MAX_BYTES {
+        say("layer: declined, the ");
+        say(what);
+        say(" box is ");
+        say_number(bytes);
+        say(" bytes, over the per-layer ceiling\n");
+        return 0;
+    }
+    let slot = LAYER_DEPTH;
+    if bytes > LAYER_CAPACITY[slot] {
+        let used = ARENA_USED.load(Ordering::Relaxed);
+        let budget = ARENA_BYTES / 4;
+        if used + bytes > budget {
+            say("layer: declined, the ");
+            say(what);
+            say(" box is ");
+            say_number(bytes);
+            say(" bytes and would take the arena past a quarter, used ");
+            say_number(used);
+            say(" of ");
+            say_number(budget);
+            say("\n");
+            return 0;
+        }
+        let fresh = ghimd_alloc(bytes) as usize;
+        if fresh == 0 {
+            say("layer: declined, the arena refused ");
+            say_number(bytes);
+            say(" bytes\n");
+            return 0;
+        }
+        LAYER_BASE[slot] = fresh;
+        LAYER_CAPACITY[slot] = bytes;
+    }
+    let screen = SCREEN_SURFACE.as_ref().unwrap();
+    let layer = Surface::from_buffer(
+        LAYER_BASE[slot] as *mut u32,
+        rect.w as usize,
+        rect.h as usize,
+        screen.format,
+    )
+    .with_origin(rect.x, rect.y);
+    for row in rect.y..rect.bottom() {
+        for column in rect.x..rect.right() {
+            layer.write(column, row, screen.read(column, row));
+        }
+    }
+    TARGET = Some(layer);
+    LAYER_RECT[slot] = rect;
+    LAYER_ALPHA[slot] = if alpha < 0 {
+        0
+    } else if alpha > 255 {
+        255
+    } else {
+        alpha as u8
+    };
+    LAYER_ELEMENT[slot] = element;
+    LAYER_DEPTH = slot + 1;
+    1
+}
+
 #[no_mangle]
 pub extern "C" fn ghimd_layer_begin(
     element: usize,
@@ -373,6 +443,10 @@ pub extern "C" fn ghimd_layer_begin(
     y: i32,
     width: i32,
     height: i32,
+    fallback_x: i32,
+    fallback_y: i32,
+    fallback_width: i32,
+    fallback_height: i32,
     alpha: i32,
 ) -> i32 {
     // SAFETY: called from the container while the frame is being drawn, on this
@@ -384,70 +458,36 @@ pub extern "C" fn ghimd_layer_begin(
             say(" layers\n");
             return 0;
         }
-        let Some(screen) = SCREEN_SURFACE.as_ref() else {
+        if SCREEN_SURFACE.is_none() {
             say("layer: declined, there is no screen to composite onto\n");
             return 0;
-        };
-        let rect = screen.bounds().intersect(Rect::new(x, y, width, height));
-        if rect.is_empty() {
-            say("layer: declined, the box is empty or off the screen\n");
+        }
+        let screen = SCREEN_SURFACE.as_ref().unwrap();
+        // The group must cover everything its descendants paint, so the union
+        // is tried first. A positioned descendant can sit anywhere on the page,
+        // which makes the union most of the screen; when that does not fit, the
+        // element's own box is used instead and the overhang is clipped by the
+        // layer. A modal that is half strength except for a clipped overhang
+        // still reads as a modal, while an element with no opacity at all does
+        // not - so the fallback is the second try, not a decline.
+        let subtree = screen.bounds().intersect(Rect::new(x, y, width, height));
+        if layer_open(element, subtree, alpha, "subtree") == 1 {
+            return 1;
+        }
+        if LAYER_DEPTH >= LAYER_MAX {
             return 0;
         }
-        let bytes = (rect.w as usize) * (rect.h as usize) * 4;
-        if bytes > LAYER_MAX_BYTES {
-            say("layer: declined, ");
-            say_number(bytes);
-            say(" bytes is over the per-layer ceiling\n");
+        let own = screen.bounds().intersect(Rect::new(
+            fallback_x,
+            fallback_y,
+            fallback_width,
+            fallback_height,
+        ));
+        if own == subtree {
             return 0;
         }
-        let slot = LAYER_DEPTH;
-        if bytes > LAYER_CAPACITY[slot] {
-            let used = ARENA_USED.load(Ordering::Relaxed);
-            let budget = ARENA_BYTES / 4;
-            if used + bytes > budget {
-                say("layer: declined, ");
-                say_number(bytes);
-                say(" bytes would take the arena past a quarter, used ");
-                say_number(used);
-                say(" of ");
-                say_number(budget);
-                say("\n");
-                return 0;
-            }
-            let fresh = ghimd_alloc(bytes) as usize;
-            if fresh == 0 {
-                say("layer: declined, the arena refused ");
-                say_number(bytes);
-                say(" bytes\n");
-                return 0;
-            }
-            LAYER_BASE[slot] = fresh;
-            LAYER_CAPACITY[slot] = bytes;
-        }
-        let layer = Surface::from_buffer(
-            LAYER_BASE[slot] as *mut u32,
-            rect.w as usize,
-            rect.h as usize,
-            screen.format,
-        )
-        .with_origin(rect.x, rect.y);
-        for row in rect.y..rect.bottom() {
-            for column in rect.x..rect.right() {
-                layer.write(column, row, screen.read(column, row));
-            }
-        }
-        TARGET = Some(layer);
-        LAYER_RECT[slot] = rect;
-        LAYER_ALPHA[slot] = if alpha < 0 {
-            0
-        } else if alpha > 255 {
-            255
-        } else {
-            alpha as u8
-        };
-        LAYER_ELEMENT[slot] = element;
-        LAYER_DEPTH = slot + 1;
-        1
+        say("layer: falling back to the element's own box, the overhang will be clipped\n");
+        layer_open(element, own, alpha, "element")
     }
 }
 

@@ -100,7 +100,7 @@ one.
  			add_parsed_property(name, property_value(str, important));
 --- a/include/litehtml/document_container.h
 +++ b/include/litehtml/document_container.h
-@@ -62,6 +62,13 @@
+@@ -62,6 +62,18 @@
  		// children, because a clip path belongs to the element and not to one box.
  		virtual void				push_clip_path(litehtml::uint_ptr /*hdc*/, const litehtml::position& /*box*/, const litehtml::string& /*path*/) {}
  		virtual void				pop_clip_path(litehtml::uint_ptr /*hdc*/) {}
@@ -109,14 +109,63 @@ one.
 +		// have drawn, so the group's alpha is applied once to the composite rather
 +		// than once per primitive. The element pointer is what lets the embedder
 +		// check that the pop it is given closes the group it opened.
-+		virtual void				push_layer(litehtml::uint_ptr /*hdc*/, const void* /*element*/, const litehtml::position& /*box*/, const litehtml::string& /*opacity*/) {}
++		// Two boxes, and the second is the reason there are two: an opacity group
++		// must cover everything its descendants paint, which can be much larger
++		// than the element itself, and an embedder that cannot afford that buffer
++		// needs the element's own box to fall back to rather than losing the
++		// effect entirely.
++		virtual void				push_layer(litehtml::uint_ptr /*hdc*/, const void* /*element*/, const litehtml::position& /*subtree*/, const litehtml::position& /*element_box*/, const litehtml::string& /*opacity*/) {}
 +		virtual void				pop_layer(litehtml::uint_ptr /*hdc*/, const void* /*element*/) {}
  
  		virtual	void				set_caption(const char* caption) = 0;
  		virtual	void				set_base_url(const char* base_url) = 0;
 --- a/src/html_tag.cpp
 +++ b/src/html_tag.cpp
-@@ -869,6 +869,21 @@
+@@ -862,6 +862,43 @@
+ 	return false;
+ }
+ 
++// The box an opacity group has to cover: the element's own border box and
++// everything its descendants paint, unioned. An element's box alone is not
++// enough - a positioned child that overhangs its parent is still part of the
++// parent's group in CSS, and a layer sized to the parent alone would clip that
++// child away rather than composite it.
++static void opacity_union_box(const std::shared_ptr<litehtml::render_item>& item,
++							  litehtml::pixel_t x, litehtml::pixel_t y,
++							  litehtml::position& box)
++{
++	if(!item) return;
++	litehtml::position pos = item->pos();
++	pos.x += x;
++	pos.y += y;
++	pos += item->get_paddings();
++	pos += item->get_borders();
++	if(pos.width > 0 && pos.height > 0)
++	{
++		if(box.width <= 0 || box.height <= 0)
++		{
++			box = pos;
++		}
++		else
++		{
++			litehtml::pixel_t right	= box.right()	> pos.right()	? box.right()	: pos.right();
++			litehtml::pixel_t bottom	= box.bottom()	> pos.bottom()	? box.bottom()	: pos.bottom();
++			if(pos.x < box.x) box.x = pos.x;
++			if(pos.y < box.y) box.y = pos.y;
++			box.width	= right - box.x;
++			box.height	= bottom - box.y;
++		}
++	}
++	for(const auto& child : item->children())
++	{
++		opacity_union_box(child, pos.x, pos.y, box);
++	}
++}
++
+ void litehtml::html_tag::draw_background(uint_ptr hdc, pixel_t x, pixel_t y, const position *clip,
+ 										 const std::shared_ptr<render_item> &ri)
+ {
+@@ -869,6 +906,23 @@
  	// borders here and the children in render_item::draw_children. The box it is
  	// measured against is the border box, which is CSS Masking 1's default
  	// reference box.
@@ -127,12 +176,14 @@ one.
 +	const string& opacity = m_css.get_opacity();
 +	if(!opacity.empty() && opacity != "1")
 +	{
-+		position layer_box = ri->pos();
-+		layer_box.x	+= x;
-+		layer_box.y	+= y;
-+		layer_box += ri->get_paddings();
-+		layer_box += ri->get_borders();
-+		get_document()->container()->push_layer(hdc, this, layer_box, opacity);
++		position element_box = ri->pos();
++		element_box.x	+= x;
++		element_box.y	+= y;
++		element_box += ri->get_paddings();
++		element_box += ri->get_borders();
++		position subtree_box;
++		opacity_union_box(ri, x, y, subtree_box);
++		get_document()->container()->push_layer(hdc, this, subtree_box, element_box, opacity);
 +	}
 +
  	const string& clip_path = m_css.get_clip_path();

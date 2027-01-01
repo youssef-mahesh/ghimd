@@ -41,7 +41,8 @@ void *lexbor_free(void *block);
 void ghimd_clip_set(int first_row, int rows, const int *from, const int *to,
                     const unsigned char *counts, int left, int right);
 void ghimd_clip_clear(void);
-int ghimd_layer_begin(size_t element, int x, int y, int width, int height, int alpha);
+int ghimd_layer_begin(size_t element, int x, int y, int width, int height, int fallback_x,
+                      int fallback_y, int fallback_width, int fallback_height, int alpha);
 void ghimd_layer_end(size_t element);
 }
 
@@ -1337,8 +1338,8 @@ public:
     const void *layer_stack[layer_stack_capacity];
     int layer_depth = 0;
 
-    void push_layer(litehtml::uint_ptr, const void *element, const litehtml::position &box,
-                    const litehtml::string &opacity) override
+    void push_layer(litehtml::uint_ptr, const void *element, const litehtml::position &subtree,
+                    const litehtml::position &element_box, const litehtml::string &opacity) override
     {
         unsigned char alpha = 255;
         if (!cssvalues::parse_opacity(opacity.c_str(), alpha)) {
@@ -1355,16 +1356,20 @@ public:
             ghimd_say("layer: declined, the port's own stack is full\n", 44);
             return;
         }
-        if (ghimd_layer_begin((size_t) element, (int) box.x, (int) box.y, (int) box.width,
-                              (int) box.height, (int) alpha) == 0) {
+        if (ghimd_layer_begin((size_t) element, (int) subtree.x, (int) subtree.y,
+                              (int) subtree.width, (int) subtree.height, (int) element_box.x,
+                              (int) element_box.y, (int) element_box.width,
+                              (int) element_box.height, (int) alpha) == 0) {
             return;                 /* the layer said why */
         }
         layer_stack[layer_depth++] = element;
         say_number("layer: opened alpha ", (long long) alpha);
-        say_number("layer: opened box x ", (long long) box.x);
-        say_number("layer: opened box y ", (long long) box.y);
-        say_number("layer: opened box w ", (long long) box.width);
-        say_number("layer: opened box h ", (long long) box.height);
+        say_number("layer: opened box x ", (long long) subtree.x);
+        say_number("layer: opened box y ", (long long) subtree.y);
+        say_number("layer: opened box w ", (long long) subtree.width);
+        say_number("layer: opened box h ", (long long) subtree.height);
+        say_number("layer: element box w ", (long long) element_box.width);
+        say_number("layer: element box h ", (long long) element_box.height);
     }
 
     void pop_layer(litehtml::uint_ptr, const void *element) override

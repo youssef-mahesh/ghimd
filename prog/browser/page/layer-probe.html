@@ -61,6 +61,25 @@
     over red already at half strength and produced (127,63,191) - a different
     picture, and this frame is not that.
 
+  What the third boot said, with the layer's box taken as the union of the
+  element and its descendants:
+    three buffers opened, no decline, no fallback, no mismatched pop
+    identity: 40000 compared, 40000 identical, 0 different - still exact
+    #half unchanged: (255,127,127), (127,127,255), (127,127,255)
+    #modal (60,300) (0,80,0) - the child inside the box, at group strength
+    #modal (280,340), (290,400), (280,310) all (0,80,0): the OVERHANG outside
+    the parent's box is now drawn at half strength. On the previous boot the
+    same pixels were (0,0,0), which is the layer clipping the child away.
+
+  The fallback path this probe cannot reach, and why: if the union does not fit
+  the budget the layer falls back to the element's own box, which is the
+  previous boot's behaviour, and says so on the serial line. On a 1280x800
+  screen the largest possible union is 4096000 bytes, half the 8 MiB ceiling and
+  an eighth of the arena's quarter, so nothing on this screen can trigger it. It
+  would take a smaller arena or a larger screen, and until one of those is in
+  front of it, the fallback is written and unmeasured - which is said here
+  rather than left to look tested.
+
   What the second boot said, after the pop moved to the stacking context:
     layer: opened alpha 255, 128 and 128 - three real buffers, no decline, no
     mismatched pop
