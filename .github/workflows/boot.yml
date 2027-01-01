@@ -221,6 +221,12 @@ jobs:
       - name: every member, for its target
         run: ./tools/build-workspace.sh
 
+      # The known answers for the CSS values the browser parses itself. A second,
+      # not a boot: a parser that walks off an array kills the browser before it
+      # prints a line, and four faults of that shape landed in one day.
+      - name: the browser's CSS values, against the spec's own examples
+        run: ./tools/check-css-values.sh
+
   # The same image, booted by a QEMU that is not the one the runner ships.
   #
   # This job exists because a real machine failed a kernel that two other

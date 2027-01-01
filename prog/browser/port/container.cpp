@@ -22,6 +22,7 @@
 #include <math.h>
 #include <litehtml.h>
 #include <litehtml/render_item.h>
+#include "css_values.h"
 
 extern "C" {
 void ghimd_say(const char *text, size_t length);
@@ -38,6 +39,12 @@ int ghimd_image_bytes(const char *url, size_t length, const unsigned char **byte
 void *lexbor_malloc(size_t size);
 void *lexbor_free(void *block);
 }
+
+using cssvalues::find_text;
+using cssvalues::is_space;
+using cssvalues::parse_colour;
+using cssvalues::parse_shadow;
+using cssvalues::read_number;
 
 namespace {
 
@@ -312,11 +319,6 @@ static bool same_text(const char *a, const char *b)
     return *a == *b;
 }
 
-static bool is_space(char c)
-{
-    return c == ' ' || c == '\t' || c == '\n' || c == '\r';
-}
-
 /* How many images and how many pieces of text a masked element holds. */
 static void collect_content(const std::shared_ptr<litehtml::render_item> &item, int &images, int &texts)
 {
@@ -377,132 +379,8 @@ struct mask_layer {
 static mask_layer mask_layers[8];
 static int mask_layer_count = 0;
 
-static const char *find_text(const char *hay, const char *needle)
-{
-    if (needle[0] == '\0') return hay;
-    for (const char *at = hay; *at != '\0'; at++) {
-        const char *a = at;
-        const char *b = needle;
-        while (*a != '\0' && *b != '\0' && *a == *b) { a++; b++; }
-        if (*b == '\0') return at;
-    }
-    return nullptr;
-}
-
-static int read_number(const char **at)
-{
-    int value = 0;
-    while (**at >= '0' && **at <= '9') {
-        value = value * 10 + (**at - '0');
-        (*at)++;
-    }
-    return value;
-}
-
 /* #rgb, #rrggbb, #rrggbbaa, rgb(), rgba(), transparent, and the two names the
  * page uses. Returns false on anything else, and the caller declines. */
-static bool parse_colour(const char **at, litehtml::web_color &out)
-{
-    const char *p = *at;
-    while (is_space(*p)) p++;
-    if (*p == '#') {
-        p++;
-        int digits = 0;
-        unsigned int value = 0;
-        while ((*p >= '0' && *p <= '9') || (*p >= 'a' && *p <= 'f') || (*p >= 'A' && *p <= 'F')) {
-            char c = *p;
-            unsigned int nibble = (c >= '0' && c <= '9') ? (unsigned int) (c - '0')
-                                 : (unsigned int) ((c | 0x20) - 'a' + 10);
-            value = value * 16 + nibble;
-            digits++;
-            p++;
-        }
-        if (digits == 3) {
-            unsigned int r = (value >> 8) & 0xf, g = (value >> 4) & 0xf, b = value & 0xf;
-            out = litehtml::web_color((litehtml::byte) (r * 17), (litehtml::byte) (g * 17),
-                                      (litehtml::byte) (b * 17), 255);
-        } else if (digits == 6 || digits == 8) {
-            unsigned int r = (value >> (digits == 8 ? 24 : 16)) & 0xff;
-            unsigned int g = (value >> (digits == 8 ? 16 : 8)) & 0xff;
-            unsigned int b = (value >> (digits == 8 ? 8 : 0)) & 0xff;
-            unsigned int a = digits == 8 ? (value & 0xff) : 255;
-            out = litehtml::web_color((litehtml::byte) r, (litehtml::byte) g, (litehtml::byte) b,
-                                      (litehtml::byte) a);
-        } else {
-            return false;
-        }
-        *at = p;
-        return true;
-    }
-    if (find_text(p, "transparent") == p) {
-        out = litehtml::web_color(0, 0, 0, 0);
-        *at = p + 11;
-        return true;
-    }
-    if (find_text(p, "rgb") == p) {
-        while (*p != '(' && *p != '\0') p++;
-        if (*p == '\0') return false;
-        p++;
-        /* Three channels as integers and the fourth as a fraction: rgba's alpha
-         * is written 0.35, and reading it with the integer parser gives 0, which
-         * is a fully transparent colour. That is how a 50% shadow became
-         * invisible and a mask's first stop became nothing at all. */
-        int channel[4] = {0, 0, 0, 255};
-        int count = 0;
-        while (*p != '\0' && *p != ')') {
-            while (is_space(*p) || *p == ',') p++;
-            if (*p == ')' || *p == '\0') break;
-            int whole = 0;
-            while (*p >= '0' && *p <= '9') { whole = whole * 10 + (*p - '0'); p++; }
-            float fraction = 0.0f;
-            if (*p == '.') {
-                p++;
-                float scale = 0.1f;
-                while (*p >= '0' && *p <= '9') {
-                    fraction += (float) (*p - '0') * scale;
-                    scale *= 0.1f;
-                    p++;
-                }
-            }
-            float value = (float) whole + fraction;
-            if (*p == '%') {
-                value = value * 255.0f / 100.0f;
-                p++;
-            }
-            if (count == 3) {
-                channel[3] = (int) (value * 255.0f + 0.5f);
-            } else if (count < 3) {
-                channel[count] = (int) (value + 0.5f);
-            }
-            /* Four components at most: a fifth would write past the array, and a
-             * stack write past a colour is a crash in the middle of a page, which
-             * is what this cost once. */
-            if (count < 4) count++;
-        }
-        while (*p != ')' && *p != '\0') p++;
-        if (*p == ')') p++;
-        if (count < 1) return false;
-        int alpha = count >= 4 ? channel[3] : 255;
-        if (alpha < 0) alpha = 0;
-        if (alpha > 255) alpha = 255;
-        out = litehtml::web_color((litehtml::byte) channel[0], (litehtml::byte) channel[1],
-                                  (litehtml::byte) channel[2], (litehtml::byte) alpha);
-        *at = p;
-        return true;
-    }
-    if (find_text(p, "black") == p) {
-        out = litehtml::web_color(0, 0, 0, 255);
-        *at = p + 5;
-        return true;
-    }
-    if (find_text(p, "white") == p) {
-        out = litehtml::web_color(255, 255, 255, 255);
-        *at = p + 5;
-        return true;
-    }
-    return false;
-}
-
 /* The stops of `mask-image: linear-gradient(...)`, read out of an inline
  * style. The box fixes the line: a direction with no angle is enough for
  * every mask on this page, and an angle or a length stop is declined. */
@@ -529,7 +407,7 @@ static bool parse_mask_gradient(const char *style, const litehtml::position &box
     while (*at != '\0' && *at != ')' && count < 16) {
         while (is_space(*at) || *at == ',') at++;
         if (*at == ')' || *at == '\0') break;
-        litehtml::web_color colour;
+        cssvalues::colour colour;
         if (!parse_colour(&at, colour)) return false;
         while (is_space(*at)) at++;
         bool positioned = false;
@@ -724,76 +602,6 @@ static void collect_masks(const std::shared_ptr<litehtml::render_item> &item, in
  * line, because drawing the first and silently ignoring the rest is the kind of
  * near-right that makes a page look wrong everywhere it is not checked.
  */
-struct shadow_spec {
-    float offset_x;
-    float offset_y;
-    float blur;
-    float spread;
-    unsigned int rgba;
-    bool inset;
-};
-
-static bool parse_shadow(const char *text, shadow_spec &spec)
-{
-    spec.offset_x = 0.0f;
-    spec.offset_y = 0.0f;
-    spec.blur = 0.0f;
-    spec.spread = 0.0f;
-    spec.rgba = 0x000000ffu;
-    spec.inset = false;
-    const char *at = text;
-    float lengths[4];
-    int length_count = 0;
-    bool have_colour = false;
-    while (*at != '\0' && *at != ',') {
-        while (is_space(*at)) at++;
-        if (*at == '\0' || *at == ',') break;
-        if (find_text(at, "inset") == at) {
-            spec.inset = true;
-            at += 5;
-            continue;
-        }
-        if (find_text(at, "rgba") == at || find_text(at, "rgb") == at || *at == '#'
-            || find_text(at, "transparent") == at || find_text(at, "black") == at
-            || find_text(at, "white") == at) {
-            litehtml::web_color colour;
-            if (parse_colour(&at, colour)) {
-                spec.rgba = rgba_of(colour);
-                have_colour = true;
-                continue;
-            }
-        }
-        if ((*at >= '0' && *at <= '9') || *at == '-' || *at == '.') {
-            float sign = 1.0f;
-            if (*at == '-') { sign = -1.0f; at++; }
-            int whole = read_number(&at);
-            float fraction = 0.0f;
-            if (*at == '.') {
-                at++;
-                float scale = 0.1f;
-                while (*at >= '0' && *at <= '9') {
-                    fraction += (float) (*at - '0') * scale;
-                    scale *= 0.1f;
-                    at++;
-                }
-            }
-            /* A length here is CSS px, and the unit is dropped: px is the only
-             * unit a shadow uses on the pages this is measured against. */
-            while ((*at >= 'a' && *at <= 'z') || *at == '%') at++;
-            if (length_count < 4) lengths[length_count++] = sign * ((float) whole + fraction);
-            continue;
-        }
-        at++;
-    }
-    if (!have_colour || length_count < 2) return false;
-    spec.offset_x = lengths[0];
-    spec.offset_y = lengths[1];
-    if (length_count >= 3) spec.blur = lengths[2];
-    if (length_count >= 4) spec.spread = lengths[3];
-    if (spec.blur < 0.0f) spec.blur = 0.0f;
-    return true;
-}
-
 /* One rounded rectangle of one colour, the same span walk the fills use. */
 static void paint_rounded_rect(int x, int y, int width, int height, int radius, unsigned int rgba)
 {
@@ -1201,7 +1009,7 @@ public:
                          const litehtml::css_borders &borders, const litehtml::string &shadow,
                          bool on_top) override
     {
-        shadow_spec spec;
+        cssvalues::shadow spec;
         if (!parse_shadow(shadow.c_str(), spec)) {
             ghimd_say("shadow: not understood, nothing drawn\n", 37);
             return;
@@ -1233,7 +1041,10 @@ public:
         radiuses.bottom_right_x = borders.radius.bottom_right_x.val();
         radiuses.bottom_left_x = borders.radius.bottom_left_x.val();
         int rx = clamped_radius(radiuses, box);
-        const unsigned int rgba = spec.rgba;
+        const unsigned int rgba = ((unsigned int) spec.tint.red << 24)
+                                  | ((unsigned int) spec.tint.green << 16)
+                                  | ((unsigned int) spec.tint.blue << 8)
+                                  | (unsigned int) spec.tint.alpha;
         if (spec.inset) {
             /* An inset shadow is inside the box: rings of the shadow's colour
              * growing inwards, and the element's own background covers the
