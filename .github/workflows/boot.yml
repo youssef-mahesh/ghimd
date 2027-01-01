@@ -565,6 +565,7 @@ jobs:
       - name: boot it on a 1024x768 screen
         run: |
           python3 tools/ci-boot.py \
+            --ready "canvas and screen differ at " \
             --image lubb/build/lubb-usb.img \
             --iso lubb/build/kernel.iso \
             --serial build/scaling-serial.log \

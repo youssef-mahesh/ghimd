@@ -174,7 +174,13 @@ def boot(args) -> tuple:
             # boot that had failed. A detector that matches a word is a detector
             # that fires on the next person's sentence: this one waits for the
             # line the desktop prints when the frame is actually up.
-            if b"program: the frame is up" in log:
+            #
+            # The line is a knob because one job needs to wait longer than that
+            # one: the scaling job asserts the desktop's canvas-versus-screen
+            # readback, which the program prints on its next frame, and a job
+            # that dumps a second after "the frame is up" quits before that line
+            # exists - which is exactly what its first run did.
+            if args.ready.encode() in log:
                 # The mouse, when the check asks for it: movement injected
                 # through the monitor, which is the same path a hand on a
                 # PS/2 mouse takes. A pointer that never moves is a driver that
@@ -274,6 +280,8 @@ def main() -> int:
     parser.add_argument("--iso", default="", help="the bootable ISO the firmware starts from")
     parser.add_argument("--network", action="store_true",
                         help="give the guest the e1000e card on QEMU's user network")
+    parser.add_argument("--ready", default="program: the frame is up",
+                        help="the guest line to wait for before dumping the frame")
     parser.add_argument("--audio", default="",
                         help="record the HD Audio codec's output to this wav file")
     parser.add_argument("--usb", action="store_true",
