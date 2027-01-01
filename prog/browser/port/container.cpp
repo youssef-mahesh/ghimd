@@ -890,13 +890,29 @@ public:
              * frame is one line of arithmetic rather than another guess. */
             float centre_x = (float) box.x + (float) box.width / 2.0f;
             float centre_y = (float) box.y + (float) box.height / 2.0f;
+            /* Three probes, because a centre factor of 1 says nothing about the
+             * edges: the right edge is where a fade must reach zero, and the
+             * bottom is where the hero dissolves. */
+            float edge_x = (float) box.x + (float) box.width - 2.0f;
+            float bottom_y = (float) box.y + (float) box.height - 60.0f;
+            float product_centre = 1.0f, product_edge = 1.0f, product_bottom = 1.0f;
             for (int k = 0; k < covering_count; k++) {
                 const mask_layer &layer = mask_layers[covering[k]];
+                float centre = mask_factor_at(layer, centre_x, centre_y);
+                float edge = mask_factor_at(layer, edge_x, centre_y);
+                float bottom = mask_factor_at(layer, centre_x, bottom_y);
+                product_centre *= centre;
+                product_edge *= edge;
+                product_bottom *= bottom;
                 say_number("mask:   layer ", (long long) covering[k]);
                 say_number("mask:   stops ", (long long) layer.ramp.count);
-                say_number("mask:   centre factor x1000 ",
-                           (long long) (mask_factor_at(layer, centre_x, centre_y) * 1000.0f));
+                say_number("mask:   centre x1000 ", (long long) (centre * 1000.0f));
+                say_number("mask:   edge x1000 ", (long long) (edge * 1000.0f));
+                say_number("mask:   bottom x1000 ", (long long) (bottom * 1000.0f));
             }
+            say_number("mask:   product centre x1000 ", (long long) (product_centre * 1000.0f));
+            say_number("mask:   product edge x1000 ", (long long) (product_edge * 1000.0f));
+            say_number("mask:   product bottom x1000 ", (long long) (product_bottom * 1000.0f));
         }
         ghimd_paint_image((int) box.x, (int) box.y, (int) box.width, (int) box.height, masked,
                           entry->width, entry->height);
