@@ -1,0 +1,83 @@
+Applies to: litehtml v0.10, commit 9bc84b8b8d15a4e50f18b327aa30955048b441c2
+Files: include/litehtml/string_id.h, src/style.cpp, include/litehtml/css_properties.h,
+src/css_properties.cpp
+
+litehtml has no mask-image either, so a mask written in a stylesheet's class rule
+never reached the port: the declaration was dropped, and the port's mask code
+looked for `mask-image` in the element's own style attribute, which is where
+only the inline ones are.
+
+This patch is a pure table entry: the declaration is carried through as its own
+text, exactly as box-shadow and clip-path are, and the port reads it from the
+element's computed style with get_mask_image(). No document_container hook,
+because a mask is not drawn where litehtml draws - it is folded into the image
+underneath it, and that fold belongs to the embedder.
+
+Nothing here parses the value: `linear-gradient(...)` and `url(...)` are the
+embedder's business, and an embedder that cannot draw a mask ignores the string.
+
+--- a/include/litehtml/string_id.h
++++ b/include/litehtml/string_id.h
+@@ -281,6 +281,7 @@
+ 	_box_sizing_,
+ 	_box_shadow_,
+ 	_clip_path_,
++	_mask_image_,
+ 	_z_index_,
+ 	_float_,
+ 	_clear_,
+--- a/include/litehtml/css_properties.h
++++ b/include/litehtml/css_properties.h
+@@ -39,6 +39,7 @@
+ 		box_sizing				m_box_sizing;
+ 		string					m_box_shadow;
+ 		string					m_clip_path;
++		string					m_mask_image;
+ 		css_length				m_z_index;
+ 		vertical_align			m_vertical_align;
+ 		element_float			m_float;
+@@ -177,6 +178,7 @@
+ 		box_sizing get_box_sizing() const;
+ 		const string& get_box_shadow() const;
+ 		const string& get_clip_path() const;
++		const string& get_mask_image() const;
+ 		void set_box_sizing(box_sizing mBoxSizing);
+ 
+ 		int get_z_index() const;
+@@ -383,6 +385,11 @@
+ 		return m_clip_path;
+ 	}
+ 
++	inline const string& css_properties::get_mask_image() const
++	{
++		return m_mask_image;
++	}
++
+ 	inline void css_properties::set_box_sizing(box_sizing mBoxSizing)
+ 	{
+ 		m_box_sizing = mBoxSizing;
+--- a/src/css_properties.cpp
++++ b/src/css_properties.cpp
+@@ -22,6 +22,7 @@
+ 	m_box_sizing	 = (box_sizing)			el->get_property<int>( _box_sizing_,		false,	box_sizing_content_box,	 offset(m_box_sizing));
+ 	m_box_shadow	 = el->get_property<string>( _box_shadow_,		false,	"",						 offset(m_box_shadow));
+ 	m_clip_path		 = el->get_property<string>( _clip_path_,		false,	"",						 offset(m_clip_path));
++	m_mask_image	 = el->get_property<string>( _mask_image_,		false,	"",						 offset(m_mask_image));
+ 	m_overflow		 = (overflow)			el->get_property<int>( _overflow_,		false,	overflow_visible,		 offset(m_overflow));
+ 	m_text_align	 = (text_align)			el->get_property<int>( _text_align_,		true,	text_align_left,			offset(m_text_align));
+ 	m_vertical_align = (vertical_align)		el->get_property<int>( _vertical_align_,	false,	va_baseline,				 offset(m_vertical_align));
+--- a/src/style.cpp
++++ b/src/style.cpp
+@@ -439,6 +439,12 @@
+ 		add_parsed_property(name, property_value(get_repr(value, 0, -1, true), important));
+ 		break;
+ 
++	// And again: a mask image is a gradient or a url, and the embedder is what
++	// knows how to draw either.
++	case _mask_image_:
++		add_parsed_property(name, property_value(get_repr(value, 0, -1, true), important));
++		break;
++
+ 	case _font_family_:
+ 		if (parse_font_family(value, str))
+ 			add_parsed_property(name, property_value(str, important));

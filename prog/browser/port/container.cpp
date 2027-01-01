@@ -394,11 +394,9 @@ static int mask_layer_count = 0;
 /* The stops of `mask-image: linear-gradient(...)`, read out of an inline
  * style. The box fixes the line: a direction with no angle is enough for
  * every mask on this page, and an angle or a length stop is declined. */
-static bool parse_mask_gradient(const char *style, const litehtml::position &box, mask_layer &layer)
+static bool parse_mask_gradient(const char *text, const litehtml::position &box, mask_layer &layer)
 {
-    const char *at = find_text(style, "mask-image");
-    if (at == nullptr) return false;
-    at = find_text(at, "linear-gradient(");
+    const char *at = find_text(text, "linear-gradient(");
     if (at == nullptr) return false;
     at += 16;
 
@@ -550,8 +548,21 @@ static void collect_masks(const std::shared_ptr<litehtml::render_item> &item, in
     int x = offset_x + (int) item->pos().x;
     int y = offset_y + (int) item->pos().y;
     if (item->src_el() != nullptr) {
+        /* The mask as litehtml computed it, not as the element wrote it. That
+         * distinction is the whole point of patch 0005: ten of the nineteen
+         * mask declarations on his page live in class rules, which an element's
+         * style attribute never contains. The style attribute is still read as
+         * a fallback for a build without the patch. */
+        const litehtml::string &computed_mask = item->src_el()->css().get_mask_image();
         const char *style = item->src_el()->get_attr("style");
-        if (style != nullptr && find_text(style, "mask-image") != nullptr && mask_layer_count < 8) {
+        const char *mask_text = nullptr;
+        if (!computed_mask.empty()) {
+            mask_text = computed_mask.c_str();
+        } else if (style != nullptr) {
+            const char *found = find_text(style, "mask-image");
+            if (found != nullptr) mask_text = found;
+        }
+        if (mask_text != nullptr && mask_layer_count < 8) {
             /* The parent's rule, and the reason for it: a mask folded into one
              * image is exact; a mask applied to a subtree is a guess. So the
              * subtree is counted first - exactly one image, no text - and a
@@ -572,7 +583,7 @@ static void collect_masks(const std::shared_ptr<litehtml::render_item> &item, in
              * other content inside the masked element, and that is what the
              * count below declines. */
             if (images >= 1 && texts == 0 && layer.url_count >= 1
-                && parse_mask_gradient(style, box, layer)) {
+                && parse_mask_gradient(mask_text, box, layer)) {
                 mask_layers[mask_layer_count++] = layer;
                 say_number("mask: folded box x ", (long long) box.x);
                 say_number("mask: folded box y ", (long long) box.y);

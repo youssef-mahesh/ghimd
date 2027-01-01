@@ -1,0 +1,69 @@
+<!doctype html>
+<!--
+  mask-class probe: a mask written in a class rule, against the same mask
+  written inline.
+
+  Until patch 0005 the port found masks by searching an element's style
+  attribute for the text "mask-image". Ten of the nineteen mask declarations on
+  his page are in class rules, so they were never found at all, and the port
+  said nothing about them because it never saw them.
+
+  What the two boxes differ by, stated before measuring: the same element, the
+  same size, the same photograph, the same gradient value. #inline carries the
+  declaration in its style attribute, which the port has always read; #classed
+  carries it in a class rule, which it reads only through litehtml's computed
+  style. Anything that works on #inline and not on #classed is the class path.
+
+    both masks are linear-gradient(to right, #000 0%, transparent 100%)
+    => the left edge keeps the photograph, the right edge fades to the stage,
+       which is white here on purpose: a fade to transparent over black would
+       measure as nothing
+
+    #inline  box 200x200 at (20,20)
+             (30,120) the photograph, not the stage
+             (210,120) the stage, within a few levels of white
+    #classed box 200x200 at (260,20)
+             (270,120) the photograph, not the stage
+             (450,120) the stage, within a few levels of white
+    #plain   box 200x200 at (500,20), the same photograph with NO mask: the
+             control that says the mask does anything at all. #inline and
+             #classed must both differ from it, and must be identical to each
+             other pixel for pixel, since the only difference between them is
+             how the declaration reached the engine.
+
+  What the boot said, 1280x800, one frame:
+    the serial line folds two masks, one at (20,20,200,200) and one at
+    (260,20,200,200), each with 2 stops - so the class rule reached the engine
+    at all, which is the thing patch 0005 was for.
+
+    #inline against #classed: 40000 pixels compared, 40000 identical, 0
+    different. The only difference between the two boxes is how the declaration
+    reached the engine, and the pixels cannot tell them apart.
+
+    #inline against #plain (no mask): 9160 of 40000 pixels differ, by up to 184
+    of 255. So the mask is doing real work and the identity above is not two
+    nothings agreeing.
+
+    At (120,120) the photograph is (5,8,7) without a mask and (130,131,131) with
+    one. The gradient runs #000 at 0% to transparent at 100% across 200 px, so
+    at x=100 the factor is 0.5, and 0.5*5 + 0.5*255 = 130: the fold's arithmetic
+    lands on the level the eye reads as half.
+-->
+<html><head><meta charset="utf-8"><style>
+  html, body { margin: 0; padding: 0; }
+  .box { position: absolute; width: 200px; height: 200px; }
+  .fade { mask-image: linear-gradient(to right, #000 0%, transparent 100%); }
+  img { width: 200px; height: 200px; }
+</style></head>
+<body>
+  <div id="stage" style="position:absolute;left:0;top:0;width:900px;height:300px;background:#ffffff"></div>
+  <div id="inline" class="box" style="left:20px;top:20px;mask-image: linear-gradient(to right, #000 0%, transparent 100%)">
+    <img src="portrait-560" alt="">
+  </div>
+  <div id="classed" class="box fade" style="left:260px;top:20px">
+    <img src="portrait-560" alt="">
+  </div>
+  <div id="plain" class="box" style="left:500px;top:20px">
+    <img src="portrait-560" alt="">
+  </div>
+</body></html>
