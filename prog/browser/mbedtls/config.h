@@ -42,8 +42,24 @@
 /* Symmetric: AES-GCM is mandatory for 1.3, SHA-256 for the key schedule. */
 #define MBEDTLS_AES_C
 #define MBEDTLS_GCM_C
+/* SHA-1, for parsing and nothing else: most of Mozilla's older roots are
+ * self-signed with sha1WithRSAEncryption, and an AlgorithmIdentifier whose OID
+ * the library does not know is a certificate the parser refuses before any
+ * verification happens. Measured on the host against the bundle: 56 of 113
+ * anchors refused, 54 of them with -0x262E "signature algorithm (oid) is
+ * unsupported". A trust anchor's own signature is never verified - it is
+ * trusted because it is in the bundle - and the default verification profile
+ * still refuses SHA-1 for the signatures in a chain, so this widens what can be
+ * read without widening what is accepted. */
+#define MBEDTLS_SHA1_C
 #define MBEDTLS_SHA256_C
 #define MBEDTLS_SHA512_C
+/* SHA-384 is its own module in 3.6 and is not implied by SHA-512. Without it
+ * the OID table has no entry for sha384WithRSAEncryption or
+ * ecdsa-with-SHA384, and every certificate carrying one is refused at parse:
+ * 53 of Mozilla's 113 anchors, measured on the host, which is where this
+ * number came from rather than from a boot per guess. */
+#define MBEDTLS_SHA384_C
 #define MBEDTLS_MD_C
 #define MBEDTLS_CIPHER_C
 
@@ -64,6 +80,11 @@
 #define MBEDTLS_RSA_C
 #define MBEDTLS_PKCS1_V15
 #define MBEDTLS_PKCS1_V21
+/* RSASSA-PSS certificates. Without this the X.509 OID table has no entry for
+ * the PSS signature algorithm and the parser refuses the certificate with
+ * "signature algorithm (oid) is unsupported" before any verification: the
+ * remaining refused anchors of Mozilla's bundle are mostly signed that way. */
+#define MBEDTLS_X509_RSASSA_PSS_SUPPORT
 
 /* X.509, to walk a chain to a bundled anchor. */
 #define MBEDTLS_X509_USE_C
@@ -93,6 +114,7 @@
 #define PSA_WANT_ALG_HKDF
 #define PSA_WANT_ALG_HKDF_EXTRACT
 #define PSA_WANT_ALG_HKDF_EXPAND
+#define PSA_WANT_ALG_SHA_1
 #define PSA_WANT_ALG_SHA_256
 #define PSA_WANT_ALG_SHA_384
 #define PSA_WANT_ALG_ECDH

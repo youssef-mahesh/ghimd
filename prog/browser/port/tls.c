@@ -17,6 +17,7 @@
 #include "mbedtls/sha256.h"
 #include "mbedtls/ssl.h"
 #include "mbedtls/version.h"
+#include "mbedtls/x509_crt.h"
 #include "psa/crypto.h"
 #include "psa/crypto_platform.h"
 
@@ -216,6 +217,118 @@ static void probe_sha256(char *line, size_t size)
     }
 }
 
+
+/* The trust anchors: Mozilla's root list, compiled into the image by build.rs
+ * from vendor/mozilla-cacert/cacert.pem. A browser that cannot name what it
+ * trusts is a browser that trusts everything, and a VERIFY_NONE that says so in
+ * a log line is still VERIFY_NONE. */
+extern const char ghimd_ca_pem[];
+extern const unsigned long ghimd_ca_pem_length;
+
+static mbedtls_x509_crt anchors;
+
+/* Counted from the bytes rather than asserted: the number printed in the log is
+ * the number of certificate headers the parser was actually handed. */
+static unsigned long count_anchors(const char *pem, unsigned long length)
+{
+    static const char marker[] = "-----BEGIN CERTIFICATE-----";
+    unsigned long count = 0;
+    unsigned long at = 0;
+    while (at + sizeof marker - 1 <= length) {
+        unsigned long index = 0;
+        while (index < sizeof marker - 1 && pem[at + index] == marker[index]) {
+            index++;
+        }
+        if (index == sizeof marker - 1) {
+            count++;
+            at += sizeof marker - 1;
+        } else {
+            at++;
+        }
+    }
+    return count;
+}
+
+/* Why the chain was refused, in the library's own words. A handshake that fails
+ * with -0x2700 is a number; the flags say which check refused, and
+ * mbedtls_x509_crt_verify_info turns the flags into the sentence a person
+ * reads. Every refusal names itself, because a refusal that cannot be told
+ * apart from a different refusal costs a boot per guess. */
+static void say_verify(mbedtls_ssl_context *session)
+{
+    char line_text[320];
+    uint32_t flags = mbedtls_ssl_get_verify_result(session);
+    int at = snprintf(line_text, sizeof line_text,
+                      "tls: verify flags 0x%08lx\n", (unsigned long) flags);
+    if (at > 0) {
+        say(line_text, (unsigned long) at);
+    }
+    line_text[0] = '\0';
+    mbedtls_x509_crt_verify_info(line_text, sizeof line_text, "tls: ", flags);
+    {
+        unsigned long length = 0;
+        while (length < sizeof line_text && line_text[length] != '\0') {
+            length++;
+        }
+        if (length > 0 && flags != 0) {
+            line_text[length] = '\n';
+            say(line_text, length + 1);
+        }
+    }
+}
+
+/* One handshake with a real server, with certificate verification on. The name
+ * used to resolve the address and the name the certificate is checked against
+ * are separate arguments, because they are separate questions: the second is the
+ * one that decides whether the peer is who the URL said. */
+static int handshake_over_socket(mbedtls_ssl_config *config, const char *name,
+                                 unsigned long name_length, const char *hostname)
+{
+    static mbedtls_ssl_context session;
+    char line_text[256];
+    int at;
+    long handle = ghimd_net_connect((const unsigned char *) name, name_length, 443);
+    int attempts = 0;
+    int outcome = MBEDTLS_ERR_SSL_WANT_READ;
+
+    if (handle < 0) {
+        at = snprintf(line_text, sizeof line_text,
+                      "tls: DEFECT, no connection to 443 for %s\n", hostname);
+        if (at > 0) {
+            say(line_text, (unsigned long) at);
+        }
+        return -1;
+    }
+    mbedtls_ssl_init(&session);
+    if (mbedtls_ssl_setup(&session, config) != 0) {
+        say("tls: DEFECT, the live session would not set up\n", 46);
+        return -2;
+    }
+    mbedtls_ssl_set_hostname(&session, hostname);
+    mbedtls_ssl_set_bio(&session, (void *) (size_t) handle, bio_net_send, bio_net_recv, NULL);
+    while (attempts < 4000 && (outcome == MBEDTLS_ERR_SSL_WANT_READ ||
+                               outcome == MBEDTLS_ERR_SSL_WANT_WRITE)) {
+        outcome = mbedtls_ssl_handshake(&session);
+        attempts++;
+    }
+    if (outcome == 0) {
+        at = snprintf(line_text, sizeof line_text,
+                      "tls: handshake complete over the socket: %s, %s, %d attempts, "
+                      "checked against %s\n",
+                      mbedtls_ssl_get_version(&session),
+                      mbedtls_ssl_get_ciphersuite(&session), attempts, hostname);
+    } else {
+        at = snprintf(line_text, sizeof line_text,
+                      "tls: the handshake for %s stopped at -0x%04x after %d attempts\n",
+                      hostname, -outcome, attempts);
+    }
+    if (at > 0) {
+        say(line_text, (unsigned long) at);
+    }
+    say_verify(&session);
+    return outcome;
+}
+
 void ghimd_tls_probe(void)
 {
     char line[256];
@@ -287,10 +400,30 @@ void ghimd_tls_probe(void)
         return;
     }
     mbedtls_ssl_conf_min_tls_version(&conf, MBEDTLS_SSL_VERSION_TLS1_3);
-    /* Certificate checking is not in this probe: there is no trust store in the
-     * image yet, and a client that says VERIFY_NONE quietly would be the lie
-     * docs/tls.md refuses. The line printed below says so in words. */
-    mbedtls_ssl_conf_authmode(&conf, MBEDTLS_SSL_VERIFY_NONE);
+
+    /* The anchors, parsed once, and the auth mode that uses them. A handshake
+     * that completes under VERIFY_REQUIRED has a chain that reaches a root this
+     * image carries; a handshake that completes under VERIFY_NONE has nothing. */
+    mbedtls_x509_crt_init(&anchors);
+    result = mbedtls_x509_crt_parse(&anchors, (const unsigned char *) ghimd_ca_pem,
+                                    (size_t) ghimd_ca_pem_length + 1);
+    {
+        unsigned long anchors_seen = count_anchors(ghimd_ca_pem, ghimd_ca_pem_length);
+        at = snprintf(line, sizeof line,
+                      "tls: %lu anchors from Mozilla's list, parse %s (-0x%04x), "
+                      "dates not checked: no clock\n",
+                      anchors_seen, result == 0 ? "clean" : "reported", -result);
+        if (at > 0) {
+            say(line, (unsigned long) at);
+        }
+    }
+    /* A refused anchor is not a refused store: the parser returns minus the
+     * number of certificates it could not read, and the ones it could are in
+     * the chain it built. The count is printed rather than swallowed, and
+     * verification then says whether the chain in front of us reaches one of
+     * them - which is the only question that matters. */
+    mbedtls_ssl_conf_ca_chain(&conf, &anchors, NULL);
+    mbedtls_ssl_conf_authmode(&conf, MBEDTLS_SSL_VERIFY_REQUIRED);
     mbedtls_ssl_conf_rng(&conf, mbedtls_ctr_drbg_random, &drbg);
     mbedtls_ssl_conf_dbg(&conf, trace, NULL);
     mbedtls_debug_set_threshold(2);
@@ -337,42 +470,22 @@ void ghimd_tls_probe(void)
     if (at > 0) {
         say(line, (unsigned long) at);
     }
-    /* The handshake over the real socket, which is the thing the record above was
-     * only a rehearsal for. A new session, because the first one has already
-     * written its hello into a buffer that goes nowhere. */
+    /* The handshake over the real socket, with verification on, and then the
+     * same handshake against a name the certificate does not carry: a positive
+     * alone cannot tell "verified" apart from "not verified", and a check that
+     * never refuses is not a check. */
     {
-        static mbedtls_ssl_context live;
-        long handle = ghimd_net_connect((const unsigned char *) "example.com", 11, 443);
-        if (handle < 0) {
-            say("tls: DEFECT, no connection to 443\n", 34);
+        int outcome = handshake_over_socket(&conf, "example.com", 11, "example.com");
+        if (outcome != 0) {
+            say("tls: DEFECT, the verified handshake did not complete\n", 49);
             return;
         }
-        mbedtls_ssl_init(&live);
-        if (mbedtls_ssl_setup(&live, &conf) != 0) {
-            say("tls: DEFECT, the live session would not set up\n", 46);
-            return;
-        }
-        mbedtls_ssl_set_hostname(&live, "example.com");
-        mbedtls_ssl_set_bio(&live, (void *) (size_t) handle, bio_net_send, bio_net_recv, NULL);
-        int attempts = 0;
-        int outcome = MBEDTLS_ERR_SSL_WANT_READ;
-        while (attempts < 4000 && (outcome == MBEDTLS_ERR_SSL_WANT_READ ||
-                                   outcome == MBEDTLS_ERR_SSL_WANT_WRITE)) {
-            outcome = mbedtls_ssl_handshake(&live);
-            attempts++;
-        }
+        outcome = handshake_over_socket(&conf, "example.com", 11, "wrong.example");
         if (outcome == 0) {
-            at = snprintf(line, sizeof line,
-                          "tls: handshake complete over the socket: %s, %s, %d attempts\n",
-                          mbedtls_ssl_get_version(&live),
-                          mbedtls_ssl_get_ciphersuite(&live), attempts);
+            say("tls: DEFECT, a certificate for example.com was accepted for "
+                "wrong.example\n", 67);
         } else {
-            at = snprintf(line, sizeof line,
-                          "tls: DEFECT, the handshake stopped at -0x%04x after %d attempts\n",
-                          -outcome, attempts);
-        }
-        if (at > 0) {
-            say(line, (unsigned long) at);
+            say("tls: the name the certificate does not carry was refused\n", 53);
         }
         return;
     }
