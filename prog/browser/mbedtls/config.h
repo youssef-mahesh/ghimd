@@ -52,6 +52,12 @@
 #define MBEDTLS_ECDH_C
 #define MBEDTLS_ECDSA_C
 #define MBEDTLS_ECP_DP_SECP256R1_ENABLED
+/* P-384, because a chain is only as good as its worst certificate: the leaf
+ * example.com serves is P-256 and the transit CA above it is P-384, and without
+ * this curve the parser stops at the transit CA with -0x3A00, an unknown named
+ * curve, measured on the host before the target ever saw it. The signature that
+ * CA carries is ecdsa-with-SHA384, which is why SHA-384 is wanted below. */
+#define MBEDTLS_ECP_DP_SECP384R1_ENABLED
 #define MBEDTLS_ECP_DP_CURVE25519_ENABLED
 #define MBEDTLS_PK_C
 #define MBEDTLS_PK_PARSE_C
@@ -88,6 +94,7 @@
 #define PSA_WANT_ALG_HKDF_EXTRACT
 #define PSA_WANT_ALG_HKDF_EXPAND
 #define PSA_WANT_ALG_SHA_256
+#define PSA_WANT_ALG_SHA_384
 #define PSA_WANT_ALG_ECDH
 #define PSA_WANT_ALG_ECDSA
 #define PSA_WANT_ALG_RSA_PSS
@@ -97,6 +104,7 @@
 #define PSA_WANT_KEY_TYPE_ECC_KEY_PAIR_GENERATE
 #define PSA_WANT_KEY_TYPE_ECC_PUBLIC_KEY
 #define PSA_WANT_ECC_SECP_R1_256
+#define PSA_WANT_ECC_SECP_R1_384
 #define PSA_WANT_ECC_MONTGOMERY_255
 #define PSA_WANT_KEY_TYPE_RSA_KEY_PAIR_BASIC
 #define PSA_WANT_KEY_TYPE_RSA_PUBLIC_KEY
