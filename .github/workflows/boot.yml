@@ -403,7 +403,12 @@ jobs:
           git checkout -B ci-logs
           git add -f ci-logs
           git commit -m "ci: the guest's log from the keyboard boot, because the run log needs a sign-in" || true
-          git push "https://x-access-token:${GITHUB_TOKEN}@github.com/${GITHUB_REPOSITORY}.git" "HEAD:refs/heads/ci-logs"
+          # Forced: ci-logs is a rolling record, not a history. Every run
+          # replaces the previous run's log and the job starts from the default
+          # branch, so a plain push is always a non-fast-forward against the log
+          # already there. Measured on the runner: "! [rejected] HEAD -> ci-logs
+          # (fetch first)" after every assertion in the job had passed.
+          git push --force "https://x-access-token:${GITHUB_TOKEN}@github.com/${GITHUB_REPOSITORY}.git" "HEAD:refs/heads/ci-logs"
 
   # The fit check: a maintained stack driving the same card.
   #
@@ -528,7 +533,12 @@ jobs:
           git checkout -B ci-logs
           git add -f ci-logs
           git commit -m "ci: the guest's log from the smoltcp fit check" || true
-          git push "https://x-access-token:${GITHUB_TOKEN}@github.com/${GITHUB_REPOSITORY}.git" "HEAD:refs/heads/ci-logs"
+          # Forced: ci-logs is a rolling record, not a history. Every run
+          # replaces the previous run's log and the job starts from the default
+          # branch, so a plain push is always a non-fast-forward against the log
+          # already there. Measured on the runner: "! [rejected] HEAD -> ci-logs
+          # (fetch first)" after every assertion in the job had passed.
+          git push --force "https://x-access-token:${GITHUB_TOKEN}@github.com/${GITHUB_REPOSITORY}.git" "HEAD:refs/heads/ci-logs"
 
   # The reproduction, kept so the coverage above is not decoration.
   #
