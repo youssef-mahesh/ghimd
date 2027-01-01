@@ -1,0 +1,130 @@
+Applies to: litehtml v0.10, commit 9bc84b8b8d15a4e50f18b327aa30955048b441c2
+Files: include/litehtml/string_id.h, include/litehtml/css_properties.h,
+include/litehtml/document_container.h, src/css_properties.cpp, src/style.cpp,
+src/el_text.cpp
+
+litehtml has no `direction` property and never reads the `dir` attribute, so an
+element that asks to be laid out right to left was laid out left to right. With
+UAX#9 in the port that is worse than it sounds: the algorithm needs a paragraph
+level, the port had none to give it, and every paragraph was resolved as LTR -
+so `dir="rtl"` produced the LTR order with no error anywhere.
+
+Two halves, both small. The property travels as text like opacity, filter and
+mask-image, and `set_text_direction` is a container hook called just before each
+`draw_text`, carrying the direction of the element the text belongs to: the CSS
+property first, the HTML `dir` attribute when the property says nothing - which
+is the case on every page written with `dir="rtl"` and no CSS.
+
+A hook and not a change to `draw_text`'s signature: every embedder implements
+that function, and an embedder with no bidi should not have to change to keep
+compiling. The default is a no-op, so this patch is inert for anyone who ignores
+it - which is also how this tree's other property patches are written.
+
+--- a/include/litehtml/string_id.h
++++ b/include/litehtml/string_id.h
+@@ -283,6 +283,7 @@
+ 	_clip_path_,
+ 	_mask_image_,
+ 	_filter_,
++	_direction_,
+ 	_opacity_,
+ 	_z_index_,
+ 	_float_,
+--- a/include/litehtml/css_properties.h
++++ b/include/litehtml/css_properties.h
+@@ -41,6 +41,7 @@
+ 		string					m_clip_path;
+ 		string					m_mask_image;
+ 		string					m_filter;
++		string					m_direction;
+ 		string					m_opacity;
+ 		css_length				m_z_index;
+ 		vertical_align			m_vertical_align;
+@@ -182,6 +183,7 @@
+ 		const string& get_clip_path() const;
+ 		const string& get_mask_image() const;
+ 		const string& get_filter() const;
++		const string& get_direction() const;
+ 		const string& get_opacity() const;
+ 		void set_box_sizing(box_sizing mBoxSizing);
+ 
+@@ -399,6 +401,11 @@
+ 		return m_filter;
+ 	}
+ 
++	inline const string& css_properties::get_direction() const
++	{
++		return m_direction;
++	}
++
+ 	// One predicate for "this element needs a group of its own", and it is one
+ 	// function on purpose: a group opened for opacity and a group opened for a
+ 	// filter are the same group - the element and its subtree rendered apart and
+--- a/include/litehtml/document_container.h
++++ b/include/litehtml/document_container.h
+@@ -37,6 +37,11 @@
+ 		virtual void				delete_font(litehtml::uint_ptr hFont) = 0;
+ 		virtual pixel_t				text_width(const char* text, litehtml::uint_ptr hFont) = 0;
+ 		virtual void				draw_text(litehtml::uint_ptr hdc, const char* text, litehtml::uint_ptr hFont, litehtml::web_color color, const litehtml::position& pos) = 0;
++
++		// The direction the next draw_text runs in. A hook rather than a change to
++		// draw_text's signature, because every embedder implements draw_text and
++		// an embedder that does not care about bidi should not have to change.
++		virtual void				set_text_direction(bool /*right_to_left*/) {}
+ 		virtual pixel_t				pt_to_px(float pt) const = 0;
+ 		virtual pixel_t				get_default_font_size() const = 0;
+ 		virtual const char*			get_default_font_name() const = 0;
+--- a/src/css_properties.cpp
++++ b/src/css_properties.cpp
+@@ -24,6 +24,7 @@
+ 	m_clip_path		 = el->get_property<string>( _clip_path_,		false,	"",						 offset(m_clip_path));
+ 	m_mask_image	 = el->get_property<string>( _mask_image_,		false,	"",						 offset(m_mask_image));
+ 	m_filter	 = el->get_property<string>( _filter_,			false,	"",						 offset(m_filter));
++	m_direction	 = el->get_property<string>( _direction_,		false,	"",						 offset(m_direction));
+ 	m_opacity		 = el->get_property<string>( _opacity_,			false,	"",						 offset(m_opacity));
+ 	m_overflow		 = (overflow)			el->get_property<int>( _overflow_,		false,	overflow_visible,		 offset(m_overflow));
+ 	m_text_align	 = (text_align)			el->get_property<int>( _text_align_,		true,	text_align_left,			offset(m_text_align));
+--- a/src/style.cpp
++++ b/src/style.cpp
+@@ -453,6 +453,14 @@
+ 		add_parsed_property(name, property_value(get_repr(value, 0, -1, true), important));
+ 		break;
+ 
++	// `direction` decides which end of the line a run starts at, and the port
++	// needs it before it can place anything: UAX#9 resolves every run against a
++	// paragraph level, and without this the base level was always LTR and an RTL
++	// paragraph came out in the wrong order with no error anywhere.
++	case _direction_:
++		add_parsed_property(name, property_value(get_repr(value, 0, -1, true), important));
++		break;
++
+ 	case _opacity_:
+ 		add_parsed_property(name, property_value(get_repr(value, 0, -1, true), important));
+ 		break;
+--- a/src/el_text.cpp
++++ b/src/el_text.cpp
+@@ -124,6 +124,24 @@
+ 			if(font)
+ 			{
+ 				web_color color = el_parent->css().get_color();
++				// The paragraph direction for this run: the CSS property, and the
++				// HTML dir attribute when the property says nothing - which is the
++				// case on every page written with dir="rtl" and no CSS.
++				bool rtl = false;
++				const string& direction = el_parent->css().get_direction();
++				if(direction == "rtl")
++				{
++					rtl = true;
++				}
++				else if(direction.empty())
++				{
++					const char* dir = el_parent->get_attr("dir");
++					if(dir != nullptr && dir[0] == 'r' && dir[1] == 't' && dir[2] == 'l' && dir[3] == 0)
++					{
++						rtl = true;
++					}
++				}
++				doc->container()->set_text_direction(rtl);
+ 				doc->container()->draw_text(hdc, m_use_transformed ? m_transformed_text.c_str() : m_text.c_str(), font,
+ 											color, pos);
+ 			}

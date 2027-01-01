@@ -1408,6 +1408,20 @@ pub extern "C" fn ghimd_image_bytes(
 
 /// litehtml's text, through the same type the desktop draws with.
 #[no_mangle]
+/// The direction of the text run the container is about to draw, set by the port
+/// from the element's `direction` or its `dir` attribute (patch 0009).
+static mut TEXT_RTL: i32 = 0;
+
+/// The port says which way the next text run reads.
+#[no_mangle]
+pub extern "C" fn ghimd_set_text_direction(right_to_left: i32) {
+    // SAFETY: set and read on the drawing thread, between two paint calls.
+    unsafe {
+        TEXT_RTL = if right_to_left == 0 { 0 } else { 1 };
+    }
+}
+
+#[no_mangle]
 pub extern "C" fn ghimd_paint_text(
     x: i32,
     baseline: i32,
@@ -1450,6 +1464,7 @@ pub extern "C" fn ghimd_paint_text(
                 ty::text::face_for(px, weight),
                 color,
                 clip,
+                TEXT_RTL == 0,
             );
         }
     }

@@ -303,13 +303,14 @@ pub fn draw_face(
     face: &'static Face,
     color: Color,
     clip: Rect,
+    base_ltr: bool,
 ) {
     if color.a == 0 || text.is_empty() {
         return;
     }
     let mut pen = (x as i64) << 6;
     let mut previous: Option<char> = None;
-    for (character, right_to_left) in visual_order(text, true) {
+    for (character, right_to_left) in visual_order(text, base_ltr) {
         /* Kerning is a pair of neighbours in LOGICAL order; inside a reversed
          * run the neighbour relationship is different, so a right-to-left
          * character takes its advance and no kern until shaping exists. */

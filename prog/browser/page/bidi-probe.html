@@ -43,9 +43,13 @@
 
   #rtlpara (added after the first baseline, because the first three lines cannot
   prove order without an Arabic glyph - every Arabic code point draws the same
-  single pixel, so reversing them changes nothing a frame can see). In an RTL
-  paragraph "abc مرحبا def" must come out, left to right, as "def", then the five
-  Arabic marks, then "abc" - the two Latin runs swapped around the Arabic one.
+  single pixel, so reversing them changes nothing a frame can see). The Latin is
+  "iii" and "MMM" on purpose: 'i' leaves a one-pixel mark and 'M' a wide one, so
+  the marks alone say which run is on which side. In an RTL paragraph
+  "iii مرحبا MMM" must come out, left to right, as "MMM", then the five Arabic
+  marks, then "iii" - the two Latin runs swapped around the Arabic one. The first
+  attempt used "abc" and "def", whose top-row marks are the same widths, and it
+  could not tell the two orders apart: a measurement that cannot fail is not one.
 
   MEASURED, with unicode-bidi in and the paragraph direction hardcoded to LTR in
   the port (crates/type/src/text.rs, visual_order): #latin, #arabic and #rtl are
@@ -78,5 +82,5 @@
        paragraph the two Latin runs swap sides around the Arabic one, and Latin
        glyphs leave ink where it can be read. Expected visual order, left to
        right: "def", then the Arabic run (five 1-pixel marks), then "abc". -->
-  <div id="rtlpara" class="line" style="top:220px" dir="rtl">abc مرحبا def</div>
+  <div id="rtlpara" class="line" style="top:220px" dir="rtl">iii مرحبا MMM</div>
 </body></html>
