@@ -1040,8 +1040,16 @@ fn report_frame(
     rim: f32,
     top: usize,
     arena_used: usize,
+    scaled: bool,
 ) {
     let _ = (screen_width, screen_height);
+    // How a destination pixel maps back to the composition. At 1:1 the canvas
+    // sits at `dest` in the screen and the map is a subtraction; when the screen
+    // is smaller than the composition the desktop scales it, and this has to use
+    // the same multiply-and-shift `scale_rect` does or the comparison would
+    // disagree with the copy by rounding and report a fault that is not there.
+    let step_x = if scaled { ((1280i64) << 16) / dest.w.max(1) as i64 } else { 1 };
+    let step_y = if scaled { ((800i64) << 16) / dest.h.max(1) as i64 } else { 1 };
     let mut on_screen = 0u64;
     let mut screen_sum = 0u64;
     // The screen is read the same way the machine page is: a volatile load a
@@ -1077,9 +1085,21 @@ fn report_frame(
     let mut first = (usize::MAX, usize::MAX);
     for y in dest.y as usize..(dest.y + dest.h) as usize {
         for x in dest.x as usize..(dest.x + dest.w) as usize {
-            // SAFETY: as above, two mapped buffers read a word at a time.
-            let canvas_word =
-                unsafe { core::ptr::read_volatile((SURFACE as *const u32).add(y * 1280 + x)) };
+            let (canvas_x, canvas_y) = if scaled {
+                (
+                    (((x as i64 - dest.x as i64) * step_x) >> 16) as usize,
+                    (((y as i64 - dest.y as i64) * step_y) >> 16) as usize,
+                )
+            } else {
+                ((x - dest.x as usize), (y - dest.y as usize))
+            };
+            // SAFETY: as above, two mapped buffers read a word at a time. The
+            // composition is 1280x800 whatever the screen is, and both indices
+            // are inside it: at 1:1 by the rectangle, scaled by the same map the
+            // copy used.
+            let canvas_word = unsafe {
+                core::ptr::read_volatile((SURFACE as *const u32).add(canvas_y * 1280 + canvas_x))
+            };
             let screen_word =
                 unsafe { core::ptr::read_volatile((SCREEN as *const u32).add(y * stride_words + x)) };
             if canvas_word != screen_word {
@@ -1114,7 +1134,7 @@ fn report_frame(
         .push_u64(screen_sum & 0xffff_ffff)
         .push_str(", arena used ")
         .push_u64(arena_used as u64)
-        .push_str("\n");
+        .push_str(if scaled { ", drawn scaled\n" } else { ", drawn one to one\n" });
     debug_write(line.as_str().as_bytes());
 }
 
@@ -2162,6 +2182,7 @@ pub extern "C" fn _start() -> ! {
                     rim,
                     order[0],
                     arena.used(),
+                    false,
                 );
             }
         } else {
@@ -2172,6 +2193,25 @@ pub extern "C" fn _start() -> ! {
                 (rdtsc().wrapping_sub(copy_started) as f64 / per_millisecond as f64) as f32;
             if dragging && desktop.stats.drag_copy_ms < desktop.stats.copy_ms {
                 desktop.stats.drag_copy_ms = desktop.stats.copy_ms;
+            }
+            // The same readback as the 1:1 path, and for the same reason: a
+            // screen smaller than the composition was the one place where the
+            // program never read the display back, so the claim "what the copy
+            // put on the screen is what the canvas holds" was simply not made
+            // there and no boot could assert it. The mapping is scale_rect's.
+            if !reported {
+                reported = true;
+                report_frame(
+                    screen_width,
+                    screen_height,
+                    screen_stride,
+                    dest,
+                    window_count,
+                    rim,
+                    order[0],
+                    arena.used(),
+                    true,
+                );
             }
         }
         // The atlas and the file, side by side at the two sizes the panels use,
