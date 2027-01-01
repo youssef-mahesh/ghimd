@@ -60,6 +60,45 @@ for tree in vendor/*/; do
         [ -f "$tree$candidate" ] && licence="$tree$candidate" && break
     done
     if [ -z "$licence" ]; then
+        # A tree of data rather than code may carry its licence in the file's own
+        # header instead of a LICENSE beside it - Mozilla's CA bundle does, and it
+        # is not a licence this project takes for code (ADR 0007). The exception
+        # is a file in the tree that names the licence, the file it covers and the
+        # ADR that granted it, and every part of it is checked: the licence has to
+        # be the one the covered file's own header states, and the ADR has to
+        # exist. Naming MPL in this script in general would be a widening; this
+        # reads the record the tree carries and refuses one that does not hold up.
+        exception="${tree}LICENCE-EXCEPTION"
+        if [ -f "$exception" ]; then
+            covered=$(awk 'NR==1 {print $3}' "$exception")
+            named=$(awk 'NR==1 {print $1}' "$exception")
+            adr=$(awk 'NR==1 {print $2}' "$exception")
+            # The fourth field onwards is the sentence the covered file is
+            # expected to carry, because an SPDX id is not what a data file's
+            # header says: Mozilla's bundle says "Mozilla Public License 2.0".
+            stated=$(awk 'NR==1 {$1=""; $2=""; $3=""; sub(/^ +/, ""); print}' "$exception")
+            if [ -z "$covered" ] || [ ! -f "$tree$covered" ]; then
+                echo "FAIL: $exception names '$covered', which is not in the tree"
+                status=1
+                continue
+            fi
+            if [ -z "$stated" ]; then
+                stated="$named"
+            fi
+            if ! head -25 "$tree$covered" | grep -qF "$stated"; then
+                echo "FAIL: $exception says $named but $tree$covered does not state '$stated'"
+                status=1
+                continue
+            fi
+            number=$(echo "$adr" | sed 's/^ADR-//')
+            if ! ls docs/adr/"$number"* >/dev/null 2>&1; then
+                echo "FAIL: $exception cites $adr, which does not exist in docs/adr"
+                status=1
+                continue
+            fi
+            echo "    $tree: $named by $exception ($adr), stated in $covered's own header"
+            continue
+        fi
         echo "FAIL: $tree has no licence file, so what it is licensed under is unknown"
         status=1
         continue
