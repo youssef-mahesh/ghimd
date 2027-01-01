@@ -1291,17 +1291,17 @@ pub extern "C" fn _start() -> ! {
     // The screen itself, mapped as device memory by the loader: the same
     // buffer the display scans out. What is painted here is on the display
     // until something paints over it.
-    // The screen is created at the size it really is when the composition is
-    // being scaled into it, so that a write to the last row of the scaled box
-    // is a write inside the surface. At 1:1 it stays the design size, which is
-    // what every measurement so far was taken on.
-    let screen = unsafe {
-        if one_to_one {
-            abi::Surface::new(SCREEN as *mut u8, 1280, 800, screen_stride, format)
-        } else {
-            abi::Surface::new(SCREEN as *mut u8, screen_width, screen_height, screen_stride, format)
-        }
-    };
+    // The screen is the size it really is, at both paths.
+    //
+    // At 1:1 this used to be declared the design size, 1280x800, whatever the
+    // screen was - and at 1280x800 that is the same thing, which is why every
+    // measurement before this one agreed with it. On a 1920x1080 screen it was a
+    // surface that lied about itself: the first-frame fill covered 1280x800 of
+    // it, copy_rect clipped the composition to those bounds, and the readback
+    // walked a rectangle that ran past them. That is what 389,110 differing
+    // pixels and a composition sitting in the top left corner were made of.
+    let screen =
+        unsafe { abi::Surface::new(SCREEN as *mut u8, screen_width, screen_height, screen_stride, format) };
     // The desktop's own buffers, built by the same code the kernel uses, from
     // the memory this program was granted rather than from the kernel's heap.
     let arena = Bump::new(arena_base + 8, ARENA_BYTES - 8);
