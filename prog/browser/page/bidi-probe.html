@@ -1,0 +1,56 @@
+<!doctype html>
+<!--
+  bidi probe: the system does not write Arabic, and this is the page that says so
+  before anything is built.
+
+  What is true today, from the code and not from a guess: crates/type lays a line
+  out with `for character in text.chars()` - one glyph per code point, advances
+  running left to right, no shaping - and the only faces in assets/fonts are IBM
+  Plex Sans and Mono, which carry no Arabic glyphs at all. So an Arabic word has
+  no glyph to draw and no rule to place it.
+
+  The three lines differ by one thing each:
+
+    #latin   "abc def"                      - the control: six Latin glyphs
+    #arabic  "abc مرحبا def"                 - the same Latin on both sides of one
+                                              Arabic word
+    #rtl     "مرحبا"                        - the Arabic word alone
+
+  BASELINE PREDICTED, before any bidi or font work: #arabic draws exactly the
+  same ink as #latin - the Arabic contributes nothing, because there is no glyph
+  for any of its five code points - and #rtl draws nothing at all.
+
+  BASELINE MEASURED, and the prediction was wrong in a way worth keeping. The
+  Arabic does not contribute nothing; it contributes one pixel per code point.
+  Ink marks on the top row of each line, x and run length, 1280x800, one frame:
+    #latin   (24,3) (44,2) (59,2) (80,2) (97,2)          - six letters, real glyph tops
+    #arabic  (24,3) (44,2) (59,2) (80,1) (93,1) (107,1) (121,1) (135,1) (156,2) (173,2)
+    #rtl     (26,1) (39,1) (53,1) (67,1) (81,1)
+  So each Arabic code point advances 14 px and draws a single pixel - there is a
+  metric for it and no glyph - and the five of them run left to right, in logical
+  order, at x=26, 39, 53, 67, 81. That is the fact the work has to change: no
+  shape, and no right-to-left order. Predicted wrong, measured right, recorded as
+  both.
+
+  AFTER unicode-bidi and an Arabic face, the same three lines must give:
+    #rtl     the five letters of "مرحبا" in visual order right to left, ink
+             starting at the RIGHT edge of the line box and running leftward
+    #arabic  "abc" at the left, then the Arabic word, then "def" at the right,
+             with the word itself running right to left between them - an LTR
+             paragraph holding an RTL run, which is what UAX#9 gives for
+             dir="ltr" and a first strong character of L
+    #latin   unchanged, byte for byte
+
+  The columns of ink are the measurement, sampled as runs rather than points: the
+  leftmost and rightmost column carrying ink on each line, and the ink width.
+-->
+<html><head><meta charset="utf-8"><style>
+  html, body { margin: 0; padding: 0; background: #000000; }
+  .line { position: absolute; left: 20px; width: 900px; height: 40px;
+          font-size: 28px; color: #ffffff; background: #101010; }
+</style></head>
+<body>
+  <div id="latin"  class="line" style="top:40px"  dir="ltr">abc def</div>
+  <div id="arabic" class="line" style="top:100px" dir="ltr">abc مرحبا def</div>
+  <div id="rtl"    class="line" style="top:160px" dir="ltr">مرحبا</div>
+</body></html>
