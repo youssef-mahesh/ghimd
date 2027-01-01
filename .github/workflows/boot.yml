@@ -621,7 +621,7 @@ jobs:
     strategy:
       fail-fast: false
       matrix:
-        resolution: ["800x600", "1920x1080"]
+        resolution: ["800x600", "960x540", "1920x1080"]
     steps:
       - name: the system
         uses: actions/checkout@v4
