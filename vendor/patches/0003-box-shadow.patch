@@ -1,0 +1,137 @@
+Applies to: litehtml v0.10, commit 9bc84b8b8d15a4e50f18b327aa30955048b441c2
+Files: include/litehtml/string_id.h, src/style.cpp, include/litehtml/css_properties.h,
+src/css_properties.cpp, include/litehtml/document_container.h, src/html_tag.cpp
+
+litehtml has no box-shadow: the declaration is not in its property table, so the
+parser drops it and nothing downstream can draw it.
+
+This carries the declaration through as its own text and lets the embedder parse
+it. That is deliberate rather than lazy: the value is a list of lengths and a
+colour that litehtml has no use for - it does not lay anything out from a shadow -
+and an embedder that cannot draw one should be able to ignore it, which is what
+the hook's empty default body allows. The same shape carries any other
+declaration of that kind, which is why it is a table entry plus one virtual and
+not a parser inside the library.
+
+The hook is called twice per element: once before the background layers and once
+after them. An outer shadow is painted behind the box, an inset shadow in front
+of the element's own background, and drawing both before the background made
+every inset shadow invisible under the fill - which a probe page found and the
+eye would not have.
+
+The first version of this patch applied only its last hunk in the last file it
+named, because the build script's applier kept one hunk per patch. That is fixed
+in prog/browser/build.rs in the same commit, and the applier now verifies that
+every hunk in a patch file matched exactly once.
+
+--- a/include/litehtml/css_properties.h
++++ b/include/litehtml/css_properties.h
+@@ -37,6 +37,7 @@
+ 		visibility				m_visibility;
+ 		appearance				m_appearance;
+ 		box_sizing				m_box_sizing;
++		string					m_box_shadow;
+ 		css_length				m_z_index;
+ 		vertical_align			m_vertical_align;
+ 		element_float			m_float;
+@@ -173,6 +174,7 @@
+ 		void set_appearance(appearance mAppearance);
+ 
+ 		box_sizing get_box_sizing() const;
++		const string& get_box_shadow() const;
+ 		void set_box_sizing(box_sizing mBoxSizing);
+ 
+ 		int get_z_index() const;
+@@ -369,6 +371,11 @@
+ 		return m_box_sizing;
+ 	}
+ 
++	inline const string& css_properties::get_box_shadow() const
++	{
++		return m_box_shadow;
++	}
++
+ 	inline void css_properties::set_box_sizing(box_sizing mBoxSizing)
+ 	{
+ 		m_box_sizing = mBoxSizing;
+--- a/include/litehtml/document_container.h
++++ b/include/litehtml/document_container.h
+@@ -49,6 +49,12 @@
+ 		virtual void				draw_radial_gradient(litehtml::uint_ptr hdc, const background_layer& layer, const background_layer::radial_gradient& gradient) = 0;
+ 		virtual void				draw_conic_gradient(litehtml::uint_ptr hdc, const background_layer& layer, const background_layer::conic_gradient& gradient) = 0;
+ 		virtual void				draw_borders(litehtml::uint_ptr hdc, const litehtml::borders& borders, const litehtml::position& draw_pos, bool root) = 0;
++		// The declaration's own text, unparsed: an embedder that can draw a shadow
++		// parses it, and one that cannot is free to ignore it. Called twice, with
++		// on_top false before the background layers are drawn and true after them,
++		// because an outer shadow is behind the box and an inset one is in front of
++		// its background. Not pure virtual so that ignoring it is the default.
++		virtual void				draw_box_shadow(litehtml::uint_ptr /*hdc*/, const litehtml::position& /*box*/, const litehtml::css_borders& /*borders*/, const litehtml::string& /*shadow*/, bool /*on_top*/) {}
+ 
+ 		virtual	void				set_caption(const char* caption) = 0;
+ 		virtual	void				set_base_url(const char* base_url) = 0;
+--- a/include/litehtml/string_id.h
++++ b/include/litehtml/string_id.h
+@@ -279,6 +279,7 @@
+ 	_visibility_,
+ 	_appearance_,
+ 	_box_sizing_,
++	_box_shadow_,
+ 	_z_index_,
+ 	_float_,
+ 	_clear_,
+--- a/src/css_properties.cpp
++++ b/src/css_properties.cpp
+@@ -20,6 +20,7 @@
+ 	m_clear			 = (element_clear)		el->get_property<int>( _clear_,			false,	clear_none,				 offset(m_clear));
+ 	m_appearance	 = (appearance)			el->get_property<int>( _appearance_,		false,	appearance_none,			 offset(m_appearance));
+ 	m_box_sizing	 = (box_sizing)			el->get_property<int>( _box_sizing_,		false,	box_sizing_content_box,	 offset(m_box_sizing));
++	m_box_shadow	 = el->get_property<string>( _box_shadow_,		false,	"",						 offset(m_box_shadow));
+ 	m_overflow		 = (overflow)			el->get_property<int>( _overflow_,		false,	overflow_visible,		 offset(m_overflow));
+ 	m_text_align	 = (text_align)			el->get_property<int>( _text_align_,		true,	text_align_left,			offset(m_text_align));
+ 	m_vertical_align = (vertical_align)		el->get_property<int>( _vertical_align_,	false,	va_baseline,				 offset(m_vertical_align));
+--- a/src/html_tag.cpp
++++ b/src/html_tag.cpp
+@@ -881,6 +881,15 @@
+ 			pos.y += v_offset;
+ 			pos.height -= v_offset;
+ 
++			// The shadow is behind the background, which is what the CSS asks for:
++			// an outer shadow is painted outside the border box anyway, and an inset
++			// one is drawn again below, on top of the background.
++			const string& shadow = css().get_box_shadow();
++			if(!shadow.empty())
++			{
++				get_document()->container()->draw_box_shadow(hdc, border_box, css().get_borders(), shadow, false);
++			}
++
+ 			const background* bg = get_background();
+ 			if(bg)
+ 			{
+@@ -905,6 +914,11 @@
+ 				}
+ 			}
+ 
++			if(!shadow.empty())
++			{
++				get_document()->container()->draw_box_shadow(hdc, border_box, css().get_borders(), shadow, true);
++			}
++
+ 			borders bdr = m_css.get_borders();
+ 			if(bdr.is_visible())
+ 			{
+--- a/src/style.cpp
++++ b/src/style.cpp
+@@ -425,6 +425,13 @@
+ 		parse_font(value, important);
+ 		break;
+ 
++	// Carried through as its own text, not parsed here: the embedder draws it,
++	// so the embedder parses it. The same shape will carry any declaration whose
++	// value is a list of lengths and colours that litehtml has no use for.
++	case _box_shadow_:
++		add_parsed_property(name, property_value(get_repr(value, 0, -1, true), important));
++		break;
++
+ 	case _font_family_:
+ 		if (parse_font_family(value, str))
+ 			add_parsed_property(name, property_value(str, important));

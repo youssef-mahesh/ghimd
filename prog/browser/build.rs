@@ -74,6 +74,7 @@ fn main() {
     // litehtml, patched. The tree is copied out of the repository first, so the
     // vendored sources stay upstream's and the patches are a diff a reader can
     // check (vendor/patches/README.md).
+    let patches = vendor.join("patches");
     let litehtml = prepare_litehtml(&vendor, &out);
     // Gumbo, litehtml's own HTML parser, which document::createFromString is
     // built on. It is Apache-2.0 and archived upstream: in the tree for the
@@ -262,6 +263,10 @@ fn main() {
     println!("cargo:rustc-link-search=native={}", out.display());
     println!("cargo:rustc-link-lib=static=lexbor_bare");
     println!("cargo:rerun-if-changed=port");
+    // The patches are inputs to every litehtml object: adding or changing one has
+    // to re-run this script, or the object cache keeps units built from sources
+    // that no longer exist. It is also what makes the cache stamp notice them.
+    println!("cargo:rerun-if-changed={}", patches.display());
     println!("cargo:rerun-if-changed={}", webp.join("src").display());
     println!("cargo:rerun-if-changed={}", vendor.join("lexbor/source").display());
 }
@@ -349,18 +354,38 @@ fn collect_cpp(dir: &Path, into: &mut Vec<PathBuf>) {
 fn apply_patch(patch: &Path, root: &Path) {
     let text = std::fs::read_to_string(patch).unwrap();
     let mut file: Option<PathBuf> = None;
-    let mut hunks: Vec<(String, String)> = Vec::new();
+    // Every hunk in the patch, in order, each as (before, after). The first
+    // version of this kept only one, so a patch touching several files applied
+    // its last hunk to the last file it named and silently dropped the rest -
+    // which is how a property can be half-added and still build.
+    let mut hunks: Vec<(PathBuf, String, String)> = Vec::new();
     let mut before = String::new();
     let mut after = String::new();
+    let mut in_hunk = false;
+
+    let mut flush = |hunks: &mut Vec<(PathBuf, String, String)>, file: &Option<PathBuf>,
+                     before: &mut String, after: &mut String, in_hunk: &mut bool| {
+        if *in_hunk {
+            if let Some(name) = file {
+                hunks.push((name.clone(), before.clone(), after.clone()));
+            }
+            before.clear();
+            after.clear();
+            *in_hunk = false;
+        }
+    };
 
     for line in text.lines() {
         if let Some(rest) = line.strip_prefix("+++ ") {
-            let name = rest.trim();
+            flush(&mut hunks, &file, &mut before, &mut after, &mut in_hunk);
+            let name = rest.trim().split('\t').next().unwrap_or("").trim();
             let name = name.strip_prefix("b/").unwrap_or(name);
             file = Some(root.join(name));
         } else if line.starts_with("@@") {
-            before.clear();
-            after.clear();
+            flush(&mut hunks, &file, &mut before, &mut after, &mut in_hunk);
+            in_hunk = true;
+        } else if !in_hunk {
+            continue;
         } else if let Some(rest) = line.strip_prefix('-') {
             if !line.starts_with("--- ") {
                 before.push_str(rest);
@@ -375,28 +400,52 @@ fn apply_patch(patch: &Path, root: &Path) {
             after.push_str(rest);
             after.push('\n');
         } else if line.trim().is_empty() && !before.is_empty() {
-            // The blank line a diff uses to separate a context line that is
-            // itself blank from the header.
             before.push('\n');
             after.push('\n');
         }
     }
+    flush(&mut hunks, &file, &mut before, &mut after, &mut in_hunk);
 
-    hunks.push((before, after));
-
-    let path = file.unwrap_or_else(|| panic!("{} names no file", patch.display()));
-    let source = std::fs::read_to_string(&path)
-        .unwrap_or_else(|error| panic!("{} could not be read: {}", path.display(), error));
-    let (before, after) = &hunks[0];
-    let matches = source.matches(before.as_str()).count();
+    assert!(!hunks.is_empty(), "{} has no hunks", patch.display());
+    // Every hunk is applied, in the order the patch lists them, and each one has
+    // to match its file exactly once. A patch that applies some of itself and
+    // builds green is the failure this loop exists to make impossible: the count
+    // below is checked against the count the file declared, and the message names
+    // the patch and which hunk of it failed.
+    let declared = hunks.len();
+    let mut applied = 0usize;
+    for (index, (path, before, after)) in hunks.into_iter().enumerate() {
+        let source = std::fs::read_to_string(&path).unwrap_or_else(|error| {
+            panic!(
+                "{} hunk {} of {}: {} could not be read: {}",
+                patch.display(),
+                index + 1,
+                declared,
+                path.display(),
+                error
+            )
+        });
+        let matches = source.matches(before.as_str()).count();
+        assert!(
+            matches == 1,
+            "{} hunk {} of {} does not match exactly once in {} (found {}): the \
+             patch is written against a different source than the one in the tree",
+            patch.display(),
+            index + 1,
+            declared,
+            path.display(),
+            matches
+        );
+        std::fs::write(&path, source.replacen(before.as_str(), &after, 1)).unwrap();
+        applied += 1;
+    }
     assert!(
-        matches == 1,
-        "{} does not match exactly once in {} (found {})",
+        applied == declared,
+        "{} declared {} hunks and applied {}",
         patch.display(),
-        path.display(),
-        matches
+        declared,
+        applied
     );
-    std::fs::write(&path, source.replacen(before.as_str(), after, 1)).unwrap();
 }
 
 /// When a file was last modified, or None when it cannot be read.

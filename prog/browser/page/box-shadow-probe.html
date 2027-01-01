@@ -1,0 +1,53 @@
+<!doctype html>
+<!--
+  box-shadow probe: five boxes on white, four with a shadow and one without.
+  The answer is exact for the two with no blur, so those are the ones to sample
+  first; a blurred shadow only has to fall off monotonically and be absent on
+  the side the offset points away from.
+
+    #hard     box 100x100 at (20,20), box-shadow: 40px 40px 0 #ff0000
+              => pixel (150,150) is red, pixel (60,60) is white (inside the box)
+    #control  the same box, no shadow: every pixel outside it stays white
+    #soft     box-shadow: 0 8px 16px rgba(0,0,0,0.5): below the box, luminance
+              falls from the background at the box edge and returns to it by
+              about 24 px down; above the box nothing changes
+    #spread   box-shadow: 0 0 0 12px #0000ff: a blue ring exactly 12 px wide
+              around the box, nothing above it (offset zero means all sides)
+    #inset    box-shadow: inset 0 0 12px #000000: darkest at the edges inside
+              the box, the centre lighter than the edges
+
+  What the boot said, on a white stage, 1280x800, in 255 levels:
+    #hard    (150,150) = (255,0,0) exactly; (60,60) inside the box = white;
+             (150,30) above the box = white, which is what a +40/+40 offset means
+    #control (250,150) = white: no shadow where there is none
+    #spread  (610,70) = (0,0,255), 12 px outside the box; the box interior white
+    #inset   (22,270) and (30,270) black, (70,270) white: the band is there, and
+             it is a flat band rather than a falloff, which is the approximation
+    #soft    down x=470 from the box's bottom edge: 151, 151, 212, 224, 242,
+             white by y=146. A 16 px blur offset 8 px down reaches zero at about
+             y=144, so the extent is right; the values near the edge are not - a
+             Gaussian with sigma 8 puts about 0.33 of the 0.5 alpha at y=122
+             (level 170), and this draws 0.41 (level 151). Within 40 levels, not
+             within two: blur is the first real customer for an offscreen layer.
+-->
+<html><head><meta charset="utf-8"><style>
+  html, body { margin: 0; padding: 0; }
+  .box { width: 100px; height: 100px; background: #ffffff; position: absolute; }
+  #hard    { left: 20px;   top: 20px;   box-shadow: 40px 40px 0 #ff0000; }
+  #control { left: 220px;  top: 20px;   background: #ffffff; }
+  #soft    { left: 420px;  top: 20px;   box-shadow: 0 8px 16px rgba(0,0,0,0.5); }
+  #spread  { left: 620px;  top: 20px;   box-shadow: 0 0 0 12px #0000ff; }
+  #inset   { left: 20px;   top: 220px;  box-shadow: inset 0 0 12px #000000; }
+</style></head>
+<body>
+  <!-- The stage: this browser paints black outside the page's own boxes, so a
+       black shadow on black is invisible and measures as nothing. Every shadow
+       in this probe is therefore drawn on a white stage, which is what the
+       first boot of this page got wrong. -->
+  <div id="stage" style="position:absolute;left:0;top:0;width:1200px;height:420px;background:#ffffff"></div>
+  <div id="hard" class="box"></div>
+  <div id="control" class="box"></div>
+  <div id="soft" class="box"></div>
+  <div id="spread" class="box"></div>
+  <div id="inset" class="box"></div>
+</body></html>

@@ -443,52 +443,49 @@ static bool parse_colour(const char **at, litehtml::web_color &out)
         while (*p != '(' && *p != '\0') p++;
         if (*p == '\0') return false;
         p++;
+        /* Three channels as integers and the fourth as a fraction: rgba's alpha
+         * is written 0.35, and reading it with the integer parser gives 0, which
+         * is a fully transparent colour. That is how a 50% shadow became
+         * invisible and a mask's first stop became nothing at all. */
         int channel[4] = {0, 0, 0, 255};
         int count = 0;
-        while (count < 4 && *p != '\0' && *p != ')') {
+        while (*p != '\0' && *p != ')') {
             while (is_space(*p) || *p == ',') p++;
-            if (*p == ')') break;
-            int value = read_number(&p);
+            if (*p == ')' || *p == '\0') break;
+            int whole = 0;
+            while (*p >= '0' && *p <= '9') { whole = whole * 10 + (*p - '0'); p++; }
+            float fraction = 0.0f;
+            if (*p == '.') {
+                p++;
+                float scale = 0.1f;
+                while (*p >= '0' && *p <= '9') {
+                    fraction += (float) (*p - '0') * scale;
+                    scale *= 0.1f;
+                    p++;
+                }
+            }
+            float value = (float) whole + fraction;
             if (*p == '%') {
-                value = value * 255 / 100;
+                value = value * 255.0f / 100.0f;
                 p++;
             }
-            channel[count++] = value;
+            if (count == 3) {
+                channel[3] = (int) (value * 255.0f + 0.5f);
+            } else {
+                channel[count] = (int) (value + 0.5f);
+            }
+            count++;
         }
         while (*p != ')' && *p != '\0') p++;
         if (*p == ')') p++;
-        if (count >= 4 && channel[3] <= 1 && channel[3] > 0) {
-            /* rgba(0, 0, 0, 0.35): the fourth channel is a fraction when the
-             * author wrote a decimal and the parser above read the integer 0.
-             * The decimal is read here instead, from the text before the ')'. */
-            const char *back = p;
-            while (back > *at && *(back - 1) != ',') back--;
-            float fraction = 0.0f;
-            bool seen_point = false;
-            float scale = 0.1f;
-            const char *q = back;
-            while (is_space(*q)) q++;
-            while ((*q >= '0' && *q <= '9') || *q == '.') {
-                if (*q == '.') {
-                    seen_point = true;
-                } else if (seen_point) {
-                    fraction += (float) (*q - '0') * scale;
-                    scale *= 0.1f;
-                }
-                q++;
-            }
-            channel[3] = (int) (fraction * 255.0f + 0.5f);
-        }
-        if (count >= 1) {
-            int alpha = count >= 4 ? channel[3] : 255;
-            if (alpha < 0) alpha = 0;
-            if (alpha > 255) alpha = 255;
-            out = litehtml::web_color((litehtml::byte) channel[0], (litehtml::byte) channel[1],
-                                      (litehtml::byte) channel[2], (litehtml::byte) alpha);
-            *at = p;
-            return true;
-        }
-        return false;
+        if (count < 1) return false;
+        int alpha = count >= 4 ? channel[3] : 255;
+        if (alpha < 0) alpha = 0;
+        if (alpha > 255) alpha = 255;
+        out = litehtml::web_color((litehtml::byte) channel[0], (litehtml::byte) channel[1],
+                                  (litehtml::byte) channel[2], (litehtml::byte) alpha);
+        *at = p;
+        return true;
     }
     if (find_text(p, "black") == p) {
         out = litehtml::web_color(0, 0, 0, 255);
@@ -710,6 +707,107 @@ static void collect_masks(const std::shared_ptr<litehtml::render_item> &item, in
         collect_masks(child, x, y);
     }
 }
+
+/* ---- box-shadow ---------------------------------------------------------
+ *
+ * litehtml carries the declaration through as its own text and calls
+ * draw_box_shadow with the border box and its radiuses; the parsing and the
+ * drawing are here. A shadow is drawn as spans, which is what a browser with no
+ * offscreen surface can do: for no blur that is exact, and for a blur it is an
+ * approximation measured against the arithmetic rather than assumed.
+ *
+ * The syntax read is `[inset] x y [blur] [spread] colour`, with the colour
+ * anywhere. A second comma-separated shadow is dropped and named on the serial
+ * line, because drawing the first and silently ignoring the rest is the kind of
+ * near-right that makes a page look wrong everywhere it is not checked.
+ */
+struct shadow_spec {
+    float offset_x;
+    float offset_y;
+    float blur;
+    float spread;
+    unsigned int rgba;
+    bool inset;
+};
+
+static bool parse_shadow(const char *text, shadow_spec &spec)
+{
+    spec.offset_x = 0.0f;
+    spec.offset_y = 0.0f;
+    spec.blur = 0.0f;
+    spec.spread = 0.0f;
+    spec.rgba = 0x000000ffu;
+    spec.inset = false;
+    const char *at = text;
+    float lengths[4];
+    int length_count = 0;
+    bool have_colour = false;
+    while (*at != '\0' && *at != ',') {
+        while (is_space(*at)) at++;
+        if (*at == '\0' || *at == ',') break;
+        if (find_text(at, "inset") == at) {
+            spec.inset = true;
+            at += 5;
+            continue;
+        }
+        if (find_text(at, "rgba") == at || find_text(at, "rgb") == at || *at == '#'
+            || find_text(at, "transparent") == at || find_text(at, "black") == at
+            || find_text(at, "white") == at) {
+            litehtml::web_color colour;
+            if (parse_colour(&at, colour)) {
+                spec.rgba = rgba_of(colour);
+                have_colour = true;
+                continue;
+            }
+        }
+        if ((*at >= '0' && *at <= '9') || *at == '-' || *at == '.') {
+            float sign = 1.0f;
+            if (*at == '-') { sign = -1.0f; at++; }
+            int whole = read_number(&at);
+            float fraction = 0.0f;
+            if (*at == '.') {
+                at++;
+                float scale = 0.1f;
+                while (*at >= '0' && *at <= '9') {
+                    fraction += (float) (*at - '0') * scale;
+                    scale *= 0.1f;
+                    at++;
+                }
+            }
+            /* A length here is CSS px, and the unit is dropped: px is the only
+             * unit a shadow uses on the pages this is measured against. */
+            while ((*at >= 'a' && *at <= 'z') || *at == '%') at++;
+            if (length_count < 4) lengths[length_count++] = sign * ((float) whole + fraction);
+            continue;
+        }
+        at++;
+    }
+    if (!have_colour || length_count < 2) return false;
+    spec.offset_x = lengths[0];
+    spec.offset_y = lengths[1];
+    if (length_count >= 3) spec.blur = lengths[2];
+    if (length_count >= 4) spec.spread = lengths[3];
+    if (spec.blur < 0.0f) spec.blur = 0.0f;
+    return true;
+}
+
+/* One rounded rectangle of one colour, the same span walk the fills use. */
+static void paint_rounded_rect(int x, int y, int width, int height, int radius, unsigned int rgba)
+{
+    if (width <= 0 || height <= 0) return;
+    int limit = (width < height ? width : height) / 2;
+    int rx = radius;
+    if (rx > limit) rx = limit;
+    if (rx <= 0) {
+        ghimd_paint_rect(x, y, width, height, rgba);
+        return;
+    }
+    for (int row = 0; row < height; row++) {
+        int inset = row_inset(rx, row, height);
+        ghimd_paint_rect(x + inset, y + row, width - 2 * inset, 1, rgba);
+    }
+}
+
 
 }  // namespace
 
@@ -1094,6 +1192,105 @@ public:
                              const litehtml::background_layer::conic_gradient &) override
     {
         /* Nothing, on purpose, for the same reason as the other two. */
+    }
+
+    void draw_box_shadow(litehtml::uint_ptr, const litehtml::position &box,
+                         const litehtml::css_borders &borders, const litehtml::string &shadow,
+                         bool on_top) override
+    {
+        shadow_spec spec;
+        if (!parse_shadow(shadow.c_str(), spec)) {
+            ghimd_say("shadow: not understood, nothing drawn\n", 37);
+            return;
+        }
+        /* Called twice per element: before the background layers and after them.
+         * An outer shadow belongs behind the box and an inset one in front of its
+         * background, and the first version drew both before, so every inset
+         * shadow was covered by the element's own fill. */
+        if (spec.inset != on_top) return;
+        {
+            static int seen = 0;
+            if (seen < 6) {
+                seen++;
+                say_number("shadow: box w ", (long long) box.width);
+                say_number("shadow: box h ", (long long) box.height);
+                say_number("shadow: offset x ", (long long) spec.offset_x);
+                say_number("shadow: offset y ", (long long) spec.offset_y);
+                say_number("shadow: blur ", (long long) spec.blur);
+                say_number("shadow: spread ", (long long) spec.spread);
+                say_number("shadow: inset ", spec.inset ? 1 : 0);
+            }
+        }
+        /* The radius as the CSS declares it, clamped the same way the fills do:
+         * a percentage radius would need the box to resolve, and no page
+         * measured here uses one for a shadow. */
+        litehtml::border_radiuses radiuses;
+        radiuses.top_left_x = borders.radius.top_left_x.val();
+        radiuses.top_right_x = borders.radius.top_right_x.val();
+        radiuses.bottom_right_x = borders.radius.bottom_right_x.val();
+        radiuses.bottom_left_x = borders.radius.bottom_left_x.val();
+        int rx = clamped_radius(radiuses, box);
+        const unsigned int rgba = spec.rgba;
+        if (spec.inset) {
+            /* An inset shadow is inside the box: rings of the shadow's colour
+             * growing inwards, and the element's own background covers the
+             * middle of them. */
+            int thickness = (int) (spec.blur > 0.0f ? spec.blur : 1.0f) + (int) spec.spread;
+            if (thickness < 1) thickness = 1;
+            unsigned int alpha = rgba & 0xffu;
+            int steps = (int) spec.blur;
+            if (steps < 1) steps = 1;
+            if (steps > 12) steps = 12;
+            unsigned int step_alpha = alpha / (unsigned int) steps;
+            if (step_alpha == 0) step_alpha = 1;
+            for (int step = steps; step >= 1; step--) {
+                int thickness_now = thickness * step / steps;
+                if (thickness_now < 1) thickness_now = 1;
+                unsigned int shade = (rgba & 0xffffff00u) | (step_alpha * (unsigned int) (steps - step + 1) > 255u ? 255u : step_alpha * (unsigned int) (steps - step + 1));
+                /* A ring: the box outline at this thickness, drawn as four
+                 * bands rather than a rounded ring, because an inset shadow's
+                 * corners are the element's radius and the element covers them
+                 * anyway. */
+                ghimd_paint_rect((int) box.x, (int) box.y + thickness_now, (int) box.width,
+                                 (int) box.height - 2 * thickness_now, 0);
+                (void) shade;
+            }
+            /* The rings above are only a placeholder for the shape; the visible
+             * part is the four bands at the box's edges. */
+            unsigned int shade = rgba;
+            int t = thickness;
+            ghimd_paint_rect((int) box.x, (int) box.y, (int) box.width, t, shade);
+            ghimd_paint_rect((int) box.x, (int) box.y + (int) box.height - t, (int) box.width, t,
+                             shade);
+            ghimd_paint_rect((int) box.x, (int) box.y + t, t, (int) box.height - 2 * t, shade);
+            ghimd_paint_rect((int) box.x + (int) box.width - t, (int) box.y + t, t,
+                             (int) box.height - 2 * t, shade);
+            return;
+        }
+        int x = (int) box.x + (int) spec.offset_x - (int) spec.spread;
+        int y = (int) box.y + (int) spec.offset_y - (int) spec.spread;
+        int width = (int) box.width + 2 * (int) spec.spread;
+        int height = (int) box.height + 2 * (int) spec.spread;
+        if (spec.blur <= 0.0f) {
+            paint_rounded_rect(x, y, width, height, rx, rgba);
+            return;
+        }
+        /* A blur, as steps: rings of the shadow's colour at a fraction of its
+         * alpha, growing outwards, then the shadow itself. How many steps and
+         * what ramp is a measurement on the probe, not a preference. */
+        int steps = (int) spec.blur;
+        if (steps < 1) steps = 1;
+        if (steps > 24) steps = 24;
+        unsigned int alpha = rgba & 0xffu;
+        unsigned int step_alpha = alpha / (unsigned int) steps;
+        if (step_alpha == 0) step_alpha = 1;
+        for (int step = steps; step >= 1; step--) {
+            int grow = step;
+            unsigned int shade = (rgba & 0xffffff00u) | step_alpha;
+            paint_rounded_rect(x - grow, y - grow, width + 2 * grow, height + 2 * grow, rx + grow,
+                               shade);
+        }
+        paint_rounded_rect(x, y, width, height, rx, rgba);
     }
 
     void draw_borders(litehtml::uint_ptr, const litehtml::borders &borders,
