@@ -281,10 +281,15 @@ static void say_verify(mbedtls_ssl_context *session)
  * used to resolve the address and the name the certificate is checked against
  * are separate arguments, because they are separate questions: the second is the
  * one that decides whether the peer is who the URL said. */
+/* The live session, at file scope because the name check below reads the peer
+ * certificate out of it after the handshake. One live connection at a time, so
+ * one context. */
+static mbedtls_ssl_context live;
+
 static int handshake_over_socket(mbedtls_ssl_config *config, const char *name,
                                  unsigned long name_length, const char *hostname)
 {
-    static mbedtls_ssl_context session;
+    mbedtls_ssl_context *session = &live;
     char line_text[256];
     int at;
     long handle = ghimd_net_connect((const unsigned char *) name, name_length, 443);
@@ -293,30 +298,30 @@ static int handshake_over_socket(mbedtls_ssl_config *config, const char *name,
 
     if (handle < 0) {
         at = snprintf(line_text, sizeof line_text,
-                      "tls: DEFECT, no connection to 443 for %s\n", hostname);
+                      "tls: no connection to 443 for %s\n", hostname);
         if (at > 0) {
             say(line_text, (unsigned long) at);
         }
         return -1;
     }
-    mbedtls_ssl_init(&session);
-    if (mbedtls_ssl_setup(&session, config) != 0) {
+    mbedtls_ssl_init(session);
+    if (mbedtls_ssl_setup(session, config) != 0) {
         say("tls: DEFECT, the live session would not set up\n", 46);
         return -2;
     }
-    mbedtls_ssl_set_hostname(&session, hostname);
-    mbedtls_ssl_set_bio(&session, (void *) (size_t) handle, bio_net_send, bio_net_recv, NULL);
+    mbedtls_ssl_set_hostname(session, hostname);
+    mbedtls_ssl_set_bio(session, (void *) (size_t) handle, bio_net_send, bio_net_recv, NULL);
     while (attempts < 4000 && (outcome == MBEDTLS_ERR_SSL_WANT_READ ||
                                outcome == MBEDTLS_ERR_SSL_WANT_WRITE)) {
-        outcome = mbedtls_ssl_handshake(&session);
+        outcome = mbedtls_ssl_handshake(session);
         attempts++;
     }
     if (outcome == 0) {
         at = snprintf(line_text, sizeof line_text,
                       "tls: handshake complete over the socket: %s, %s, %d attempts, "
                       "checked against %s\n",
-                      mbedtls_ssl_get_version(&session),
-                      mbedtls_ssl_get_ciphersuite(&session), attempts, hostname);
+                      mbedtls_ssl_get_version(session),
+                      mbedtls_ssl_get_ciphersuite(session), attempts, hostname);
     } else {
         at = snprintf(line_text, sizeof line_text,
                       "tls: the handshake for %s stopped at -0x%04x after %d attempts\n",
@@ -325,7 +330,7 @@ static int handshake_over_socket(mbedtls_ssl_config *config, const char *name,
     if (at > 0) {
         say(line_text, (unsigned long) at);
     }
-    say_verify(&session);
+    say_verify(session);
     return outcome;
 }
 
@@ -479,6 +484,45 @@ void ghimd_tls_probe(void)
         if (outcome != 0) {
             say("tls: DEFECT, the verified handshake did not complete\n", 49);
             return;
+        }
+        /* The name check, asked a question it can answer wrongly. This is the
+         * same function the SSL layer calls, on the certificate the server
+         * actually sent: the handshake above proves the layer passed the right
+         * name in, and this proves the check refuses a wrong one. A check that
+         * has never refused is not a check, and a positive alone cannot tell
+         * "verified" apart from "not verified". */
+        {
+            const mbedtls_x509_crt *peer = mbedtls_ssl_get_peer_cert(&live);
+            uint32_t flags = 0;
+            char why[256];
+            int refused = peer == NULL
+                ? -1
+                : mbedtls_x509_crt_verify_with_profile(
+                      peer, &anchors, NULL, &mbedtls_x509_crt_profile_default,
+                      "wrong.example", &flags, NULL, NULL);
+            at = snprintf(line, sizeof line,
+                          "tls: name check, wrong.example against the certificate "
+                          "for example.com: %s, flags 0x%08lx\n",
+                          refused == 0 ? "ACCEPTED" : "refused", (unsigned long) flags);
+            if (at > 0) {
+                say(line, (unsigned long) at);
+            }
+            why[0] = '\0';
+            mbedtls_x509_crt_verify_info(why, sizeof why, "tls: ", flags);
+            {
+                unsigned long length = 0;
+                while (length < sizeof why && why[length] != '\0') {
+                    length++;
+                }
+                if (length > 0 && flags != 0) {
+                    why[length] = '\n';
+                    say(why, length + 1);
+                }
+            }
+            if (refused == 0) {
+                say("tls: DEFECT, the name check accepted a name the certificate "
+                    "does not carry\n", 69);
+            }
         }
         outcome = handshake_over_socket(&conf, "example.com", 11, "wrong.example");
         if (outcome == 0) {
