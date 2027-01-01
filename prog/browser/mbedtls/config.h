@@ -87,6 +87,13 @@
 #define PSA_WANT_KEY_TYPE_RSA_PUBLIC_KEY
 #define MBEDTLS_SSL_KEEP_PEER_CERTIFICATE
 
+/* PSA gets its randomness from the machine too. TLS 1.3 runs on PSA, PSA's own
+ * generator wants a platform entropy source, and this system has none by design,
+ * so the machine's RDRAND (or the counter when there is no RDRAND) is handed to
+ * PSA through this hook. Without it psa_crypto_init returns -148,
+ * insufficient entropy, which is what the first boot of the TLS probe printed. */
+#define MBEDTLS_PSA_CRYPTO_EXTERNAL_RNG
+
 /* Entropy comes from the machine, not from the platform. */
 #define MBEDTLS_ENTROPY_C
 #define MBEDTLS_CTR_DRBG_C

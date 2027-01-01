@@ -61,8 +61,12 @@ fn main() {
             .arg("-I").arg(vendor.join("libwebp"))
             .arg("-I").arg(vendor.join("libwebp/src"))
             // The port's own units include mbedTLS's headers when they use it
-            // (port/tls.c), so the path is here as well as in the mbedTLS loop.
+            // (port/tls.c), so the path is here as well as in the mbedTLS loop -
+            // and so is the configuration. Without it the port compiled against
+            // mbedTLS's stock config while the library compiled against ours, and
+            // a type our config defines was unknown to the unit that needed it.
             .arg("-I").arg(vendor.join("mbedtls/include"))
+            .arg(format!("-DMBEDTLS_CONFIG_FILE=\"{}\"", root.join("mbedtls/config.h").display()))
             .arg(source)
             .arg("-o").arg(&object)
             .status()

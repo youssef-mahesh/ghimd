@@ -18,6 +18,7 @@
 #include "mbedtls/ssl.h"
 #include "mbedtls/version.h"
 #include "psa/crypto.h"
+#include "psa/crypto_platform.h"
 
 /* The port's line out, implemented on the Rust side, and the port's formatter,
  * which is ours and has been compared against the host's. */
@@ -95,6 +96,25 @@ static int entropy_poll(void *data, unsigned char *out, size_t length, size_t *p
     }
     *produced = at;
     return 0;
+}
+
+/* PSA's random generator: the same machine randomness the entropy module gets,
+ * through the hook mbedtls_config.h documents for MBEDTLS_PSA_CRYPTO_EXTERNAL_RNG.
+ * The context is initialised to zero before the first call and this implementation
+ * keeps nothing in it, so it is ignored. */
+psa_status_t mbedtls_psa_external_get_random(mbedtls_psa_external_random_context_t *context,
+                                             uint8_t *output, size_t output_size,
+                                             size_t *output_length)
+{
+    size_t produced = 0;
+    (void) context;
+    *output_length = 0;
+    if (entropy_poll(NULL, output, output_size, &produced) != 0 ||
+        produced != output_size) {
+        return PSA_ERROR_INSUFFICIENT_ENTROPY;
+    }
+    *output_length = produced;
+    return PSA_SUCCESS;
 }
 
 /* The BIO: a send that writes into a buffer and counts, and a receive that has
@@ -241,16 +261,28 @@ void ghimd_tls_probe(void)
     mbedtls_ssl_set_hostname(&ssl, "example.com");
     mbedtls_ssl_set_bio(&ssl, &sink, bio_send, bio_recv, NULL);
 
-    result = mbedtls_ssl_handshake(&ssl);
+    /* Called until it stops asking for more output: a handshake can be flushed in
+     * more than one write, and a probe that prints after the first one reports a
+     * fraction of the ClientHello as if it were the whole of it. */
+    for (int attempt = 0; attempt < 8; attempt++) {
+        result = mbedtls_ssl_handshake(&ssl);
+        if (result != MBEDTLS_ERR_SSL_WANT_WRITE) {
+            break;
+        }
+    }
     /* WANT_READ is the answer that means "the ClientHello is out and I am
      * waiting for the server", which is what a client with no socket to read
      * from can say. */
     if (result == MBEDTLS_ERR_SSL_WANT_READ || result == 0) {
+        unsigned record = 0;
+        if (sink.written >= 5) {
+            record = ((unsigned) sink.bytes[3] << 8) | sink.bytes[4];
+        }
         at = snprintf(line, sizeof line,
-                      "tls: client hello %u bytes, first record 0x%02x 0x%02x 0x%02x, "
+                      "tls: client hello %u bytes, first record 0x%02x 0x%02x 0x%02x of %u, "
                       "tls 1.3, certificates NOT checked yet\n",
                       (unsigned) sink.written,
-                      sink.bytes[0], sink.bytes[1], sink.bytes[2]);
+                      sink.bytes[0], sink.bytes[1], sink.bytes[2], record);
     } else {
         at = snprintf(line, sizeof line,
                       "tls: DEFECT, the handshake would not start (-0x%04x), %u bytes out\n",
@@ -258,5 +290,22 @@ void ghimd_tls_probe(void)
     }
     if (at > 0) {
         say(line, (unsigned long) at);
+    }
+    /* The bytes themselves, sixteen to a line: a record whose length adds up is
+     * not the same thing as a ClientHello, and the difference is in the bytes. */
+    {
+        size_t index = 0;
+        size_t limit = sink.written < 96 ? sink.written : 96;
+        while (index < limit) {
+            int column = 0;
+            int row = snprintf(line, sizeof line, "tls: hello ");
+            for (column = 0; column < 16 && index < limit; column++, index++) {
+                row += snprintf(line + row, sizeof line - row, "%02x ", sink.bytes[index]);
+            }
+            row += snprintf(line + row, sizeof line - row, "\n");
+            if (row > 0) {
+                say(line, (unsigned long) row);
+            }
+        }
     }
 }
