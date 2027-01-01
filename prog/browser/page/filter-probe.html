@@ -52,6 +52,30 @@
     #shadow: (240,420) (0,0,0), (100,450) (255,255,255), (10,410) (0,0,0) - no red
     anywhere, the declaration ignored.
   That frame is the control the filter has to change.
+
+  MEASURED, after the filter path landed, 1280x800, one frame:
+    #blurred row 250, every column against its prediction, 0 levels out:
+      14 (29)  16 (57)  18 (95)  20 (137)  22 (178)  24 (212)  26 (235)
+      28 (247)  32 (255)  40 (255)  120 (255)
+    WORST column: 0 levels. The prediction was computed on the host from the same
+    integer pipeline the blur uses - blur/2 is sigma, k the smallest odd integer
+    with k*k >= blur*blur+1, three box passes each way, truncating divide - so
+    exact agreement is the expected answer and any other would have been the bug.
+    #zero against #control: 20000 pixels compared, 20000 identical.
+    #shadow: (240,420) (0,0,0), (100,450) (255,255,255), (10,410) (0,0,0) - the
+    drop-shadow is DECLINED, and the serial line says so by name: "filter:
+    drop-shadow is not applied yet". It is the one part of this customer that is
+    not done, and it is named rather than approximated.
+    The real page (index.html) is byte identical to the frame before the filter
+    path existed, so nothing already measured moved.
+
+  Two faults found by this probe, both silent before it:
+    the coverage plane was marked only when FILTER_KIND was pending, but the
+    layer consumes that before a pixel is painted, so nothing was marked and the
+    blurred box composited as a hole in the page - every column came out (0,0,0);
+    and blur(0px) was treated as a filter, which composited nothing and made the
+    identity control vanish. A zero blur is the identity and is now no filter at
+    all, which is what the control measures.
 -->
 <html><head><meta charset="utf-8"><style>
   html, body { margin: 0; padding: 0; background: #000000; }

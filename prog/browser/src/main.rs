@@ -622,6 +622,99 @@ static mut LAYER_ELEMENT: [usize; LAYER_MAX] = [0; LAYER_MAX];
 /// screen*(1-coverage), and a pixel it never painted gives back the screen
 /// unchanged. A mask therefore needs no compositing path of its own - it is the
 /// layer's alpha, made per-pixel instead of constant.
+/// The filter a layer carries, decided by the port before the layer opens.
+///
+/// 0 none, 1 blur. The blur is the customer the layer's design had to change
+/// for: a convolution over a screen-seeded buffer would mix the background into
+/// the element, so a filtered layer also carries a coverage plane and blurs
+/// premultiplied content. See docs/browser-offscreen-layer.md.
+/// Set to true for one boot when the coverage plane is in question: prints the
+/// first six mark_cover calls with depth, kind, coordinates and size. Off in any
+/// build anyone uses - it is a question, not a feature.
+const COVER_TRACE: bool = false;
+static mut COVER_CALLS: usize = 0;
+static mut FILTER_KIND: i32 = 0;
+static mut FILTER_BLUR: i32 = 0;
+static mut LAYER_FILTER: [i32; LAYER_MAX] = [0; LAYER_MAX];
+static mut LAYER_BLUR: [i32; LAYER_MAX] = [0; LAYER_MAX];
+static mut LAYER_COVER: [usize; LAYER_MAX] = [0; LAYER_MAX];
+static mut LAYER_COVER_CAPACITY: [usize; LAYER_MAX] = [0; LAYER_MAX];
+static mut FILTER_PLANE: usize = 0;
+static mut FILTER_PLANE_CAPACITY: usize = 0;
+static mut FILTER_SCRATCH: usize = 0;
+static mut FILTER_SCRATCH_CAPACITY: usize = 0;
+
+/// The port says what filter the layer that is about to open carries.
+/// Integers only: no float crosses this boundary (docs/browser-port.md).
+#[no_mangle]
+pub extern "C" fn ghimd_layer_filter(kind: i32, blur: i32) -> i32 {
+    // SAFETY: called from the container while the frame is drawn, on this thread.
+    unsafe {
+        FILTER_BLUR = if blur < 0 { 0 } else if blur > 64 { 64 } else { blur };
+        /* A zero blur is the identity, and the identity is what the layer already
+         * does at full strength: it is not a filter path at all. Treating it as
+         * one made blur(0) composite nothing and the control box vanish. */
+        FILTER_KIND = if kind == 1 && FILTER_BLUR > 0 { 1 } else { 0 };
+        FILTER_KIND
+    }
+}
+
+/// Marks the pixels a paint call covers, for a layer that carries a filter.
+/// The granularity is the call's rectangle, not the antialiased edge of what it
+/// drew, and that is a stated approximation: text inside a filtered element
+/// covers its glyph boxes, not its glyph shapes.
+#[inline]
+unsafe fn mark_cover(x: i32, y: i32, width: i32, height: i32) {
+    /* MEASUREMENT, removed once the question it answers is settled: how many
+     * times this is reached, from where, and in which coordinate space. A mark
+     * on a path that is not drawing, or one that lands outside the plane,
+     * would each explain a mostly-black page. */
+    COVER_CALLS += 1;
+    if COVER_TRACE && COVER_CALLS <= 6 {
+        say("cover call ");
+        say_number(COVER_CALLS);
+        say(" depth ");
+        say_number(LAYER_DEPTH);
+        say(" kind ");
+        say_number(FILTER_KIND as usize);
+        say(" at ");
+        say_number(x as usize);
+        say(",");
+        say_number(y as usize);
+        say(" size ");
+        say_number(width as usize);
+        say(",");
+        say_number(height as usize);
+        say("\n");
+    }
+    if LAYER_DEPTH == 0 {
+        return;
+    }
+    /* The layer's own filter, not the pending one: layer_open consumes the
+     * pending filter into the slot before a single pixel is painted, so a check
+     * against FILTER_KIND here marked nothing at all and the blurred box came
+     * out as a hole in the page. */
+    let slot = LAYER_DEPTH - 1;
+    if LAYER_FILTER[slot] == 0 {
+        return;
+    }
+    let base = LAYER_COVER[slot] as *mut u8;
+    if base == core::ptr::null_mut() {
+        return;
+    }
+    let rect = LAYER_RECT[slot];
+    let area = rect.intersect(Rect::new(x, y, width, height));
+    if area.is_empty() {
+        return;
+    }
+    for row in area.y..area.bottom() {
+        let line = base.add(((row - rect.y) * rect.w + (area.x - rect.x)) as usize);
+        for index in 0..area.w {
+            *line.add(index as usize) = 255;
+        }
+    }
+}
+
 static mut MASK_ACTIVE: bool = false;
 static mut MASK_ORIGIN_X: i32 = 0;
 static mut MASK_ORIGIN_Y: i32 = 0;
@@ -716,7 +809,18 @@ unsafe fn mask_coverage(x: i32, y: i32) -> u32 {
 /// Opens a group for `element`: 1 when a layer was started, 0 when it was
 /// declined, and a decline always says which element, why, and how big.
 /// Tries to open a layer over `rect`. Returns 0 and says why when it cannot.
-unsafe fn layer_open(element: usize, rect: Rect, alpha: i32, what: &str) -> i32 {
+unsafe fn layer_open(element: usize, mut rect: Rect, alpha: i32, what: &str) -> i32 {
+    /* A filtered layer is padded by the radius, with the padding seeded from the
+     * screen like everything else, because a convolution reads pixels outside
+     * the element and a buffer that stops at the element's edge does not show a
+     * smaller blur - it shows a cut-off one. */
+    let pad = if FILTER_KIND == 1 { FILTER_BLUR } else { 0 };
+    if pad > 0 {
+        rect = Rect::new(rect.x - pad, rect.y - pad, rect.w + 2 * pad, rect.h + 2 * pad);
+        if let Some(screen) = SCREEN_SURFACE.as_ref() {
+            rect = rect.intersect(screen.bounds());
+        }
+    }
     if rect.is_empty() {
         say("layer: declined, the ");
         say(what);
@@ -776,6 +880,28 @@ unsafe fn layer_open(element: usize, rect: Rect, alpha: i32, what: &str) -> i32 
             layer.write(column, row, screen.read(column, row));
         }
     }
+    /* The coverage plane: 255 where a paint call put something down. It is what
+     * makes a convolution mean "this element's content" rather than "everything
+     * that was on the screen here". */
+    if FILTER_KIND == 1 {
+        let cover_bytes = (rect.w as usize) * (rect.h as usize);
+        if cover_bytes > LAYER_COVER_CAPACITY[slot] {
+            let fresh = ghimd_alloc(cover_bytes) as usize;
+            if fresh == 0 {
+                say("layer: declined, the arena refused a coverage plane of ");
+                say_number(cover_bytes);
+                say("\n");
+                FILTER_KIND = 0;
+                return 0;
+            }
+            LAYER_COVER[slot] = fresh;
+            LAYER_COVER_CAPACITY[slot] = cover_bytes;
+        }
+        core::ptr::write_bytes(LAYER_COVER[slot] as *mut u8, 0, cover_bytes);
+    }
+    LAYER_FILTER[slot] = FILTER_KIND;
+    LAYER_BLUR[slot] = FILTER_BLUR;
+    FILTER_KIND = 0;
     TARGET = Some(layer);
     LAYER_RECT[slot] = rect;
     LAYER_ALPHA[slot] = if alpha < 0 {
@@ -845,6 +971,112 @@ pub extern "C" fn ghimd_layer_begin(
     }
 }
 
+/// Blurs a filtered layer's content and composites it over the parent.
+///
+/// Premultiplied on purpose: a box blur is a weighted sum, and summing straight
+/// colour weights an absent pixel's colour into the result. Three box passes
+/// each way, the same kernel the shadow uses and the same integer width rule, so
+/// there is one blur in this program and not two.
+unsafe fn blur_composite(layer: &Surface, parent: &mut Surface, rect: Rect, cover: *const u8,
+                         blur: i32) {
+    let w = rect.w;
+    let h = rect.h;
+    if w <= 0 || h <= 0 || blur <= 0 || cover.is_null() {
+        return;
+    }
+    let pixels = (w as usize) * (h as usize);
+    let need = pixels * 4;
+    let used = ARENA_USED.load(Ordering::Relaxed);
+    let budget = ARENA_BYTES / 4;
+    if used + need * 2 > budget {
+        say("filter: declined, ");
+        say_number(need * 2);
+        say(" bytes would take the arena past a quarter\n");
+        return;
+    }
+    if need > FILTER_PLANE_CAPACITY {
+        let fresh = ghimd_alloc(need) as usize;
+        if fresh == 0 {
+            say("filter: declined, the arena refused ");
+            say_number(need);
+            say(" bytes\n");
+            return;
+        }
+        FILTER_PLANE = fresh;
+        FILTER_PLANE_CAPACITY = need;
+    }
+    if need > FILTER_SCRATCH_CAPACITY {
+        let fresh = ghimd_alloc(need) as usize;
+        if fresh == 0 {
+            say("filter: declined, the arena refused a scratch buffer of ");
+            say_number(need);
+            say("\n");
+            return;
+        }
+        FILTER_SCRATCH = fresh;
+        FILTER_SCRATCH_CAPACITY = need;
+    }
+    let planes = FILTER_PLANE as *mut u8;
+    let scratch = FILTER_SCRATCH as *mut u8;
+    for row in 0..h {
+        for column in 0..w {
+            let px = rect.x + column;
+            let py = rect.y + row;
+            let index = (row * w + column) as usize;
+            let a = *cover.add(index) as u32;
+            let colour = layer.read(px, py);
+            *planes.add(index) = ((colour.r as u32 * a) / 255) as u8;
+            *planes.add(pixels + index) = ((colour.g as u32 * a) / 255) as u8;
+            *planes.add(2 * pixels + index) = ((colour.b as u32 * a) / 255) as u8;
+            *planes.add(3 * pixels + index) = a as u8;
+        }
+    }
+    let mut k = 1;
+    while k * k < blur * blur + 1 {
+        k += 1;
+    }
+    if k % 2 == 0 {
+        k += 1;
+    }
+    let half = k / 2;
+    for plane_index in 0..4 {
+        let plane = planes.add(plane_index * pixels);
+        let other = scratch.add(plane_index * pixels);
+        box_pass(plane, other, w, h, half, true);
+        box_pass(other, plane, w, h, half, true);
+        box_pass(plane, other, w, h, half, true);
+        box_pass(other, plane, w, h, half, false);
+        box_pass(plane, other, w, h, half, false);
+        box_pass(other, plane, w, h, half, false);
+    }
+    for row in 0..h {
+        for column in 0..w {
+            let index = (row * w + column) as usize;
+            let alpha = *planes.add(3 * pixels + index) as u32;
+            if alpha == 0 {
+                continue;
+            }
+            let px = rect.x + column;
+            let py = rect.y + row;
+            let red = (*planes.add(index) as u32 * 255 / alpha).min(255) as u8;
+            let green = (*planes.add(pixels + index) as u32 * 255 / alpha).min(255) as u8;
+            let blue = (*planes.add(2 * pixels + index) as u32 * 255 / alpha).min(255) as u8;
+            let under = parent.read(px, py);
+            let mix = |fg: u8, bg: u8| ((fg as u32 * alpha + bg as u32 * (255 - alpha)) / 255) as u8;
+            parent.write(
+                px,
+                py,
+                Color {
+                    r: mix(red, under.r),
+                    g: mix(green, under.g),
+                    b: mix(blue, under.b),
+                    a: 255,
+                },
+            );
+        }
+    }
+}
+
 /// Closes the group and composites it, at the group's alpha, onto whatever it
 /// was opened over.
 #[no_mangle]
@@ -862,6 +1094,8 @@ pub extern "C" fn ghimd_layer_end(element: usize) {
         }
         let rect = LAYER_RECT[slot];
         let group_alpha = LAYER_ALPHA[slot] as u32;
+        let filter = LAYER_FILTER[slot];
+        LAYER_FILTER[slot] = 0;
         let masked = MASK_ACTIVE;
         let Some(screen) = SCREEN_SURFACE.as_ref() else {
             return;
@@ -885,6 +1119,13 @@ pub extern "C" fn ghimd_layer_end(element: usize) {
             )
             .with_origin(below.x, below.y)
         };
+        if filter == 1 {
+            let cover = LAYER_COVER[slot] as *const u8;
+            let mut parent = parent;
+            blur_composite(&layer, &mut parent, rect, cover, LAYER_BLUR[slot]);
+            TARGET = Some(parent);
+            return;
+        }
         if group_alpha > 0 || masked {
             for row in rect.y..rect.bottom() {
                 for column in rect.x..rect.right() {
@@ -1029,6 +1270,7 @@ pub extern "C" fn ghimd_paint_rect(x: i32, y: i32, width: i32, height: i32, rgba
     // SAFETY: the container only paints while the frame is being drawn, on this
     // thread, into the surface set up in `_start`.
     unsafe {
+        mark_cover(x, y, width, height);
         if let Some(surface) = TARGET.as_ref() {
             let color = Color {
                 r: ((rgba >> 24) & 0xFF) as u8,
@@ -1168,6 +1410,9 @@ pub extern "C" fn ghimd_paint_text(
     rgba: u32,
 ) {
     // SAFETY: the container hands a pointer to its own string and its length.
+    // The coverage of a filtered layer is per paint call, so a run of text covers
+    // its own box and not its glyph shapes. That is stated, not hidden: text
+    // inside a blurred element blurs as boxes until a per-glyph coverage exists.
     let bytes = unsafe { core::slice::from_raw_parts(text, length) };
     let Ok(text) = core::str::from_utf8(bytes) else {
         return;

@@ -45,6 +45,7 @@ void ghimd_shadow_blur(int x, int y, int width, int height, int radius, int blur
                         unsigned int rgba);
 int ghimd_layer_mask(int origin_x, int origin_y, int axis_x, int axis_y,
                      const int *offsets, const unsigned char *alphas, int count);
+int ghimd_layer_filter(int kind, int blur);
 int ghimd_abi_check(float a, float b, int c);
 int ghimd_layer_begin(size_t element, int x, int y, int width, int height, int fallback_x,
                       int fallback_y, int fallback_width, int fallback_height, int alpha);
@@ -379,6 +380,38 @@ static void collect_content(const std::shared_ptr<litehtml::render_item> &item, 
  * Nested masks multiply, which is what the CSS does: three wrappers with a
  * fade each are one fade with all three in it.
  */
+/* `filter` as this port understands it today: a single blur, in whole pixels.
+ * Everything else is named and declined rather than approximated - a filter that
+ * is silently ignored draws the element as if the declaration were not there,
+ * and a filter that is half-applied draws something no browser would. */
+static bool parse_filter(const char *text, int &kind, int &blur)
+{
+    kind = 0;
+    blur = 0;
+    if (text == nullptr) return false;
+    const char *at = text;
+    while (*at == ' ') at++;
+    if (find_text(at, "blur(") == at) {
+        at += 5;
+        int value = 0;
+        int digits = 0;
+        while (*at >= '0' && *at <= '9' && digits < 6) {
+            value = value * 10 + (*at - '0');
+            at++;
+            digits++;
+        }
+        if (digits == 0) return false;
+        kind = 1;
+        blur = value;
+        return true;
+    }
+    if (find_text(at, "drop-shadow(") == at) {
+        kind = 2;
+        return true;
+    }
+    return false;
+}
+
 struct mask_layer {
     litehtml::position box;
     float origin_x;
@@ -547,6 +580,12 @@ struct mask_item {
 };
 std::vector<mask_item> mask_items;
 
+/* Filters, collected the same way and for the same reason: the declaration is
+ * text on the element's computed style, and the port is what decides whether it
+ * can apply one. Integers only on the way into Rust - no float crosses that
+ * boundary (docs/browser-port.md). */
+std::vector<mask_item> filter_items;
+
 /* The urls of the images inside a masked element, in document order. */
 static void collect_image_urls(const std::shared_ptr<litehtml::render_item> &item,
                                const char **urls, int &count, int limit)
@@ -576,6 +615,16 @@ static void collect_masks(const std::shared_ptr<litehtml::render_item> &item, in
          * mask declarations on his page live in class rules, which an element's
          * style attribute never contains. The style attribute is still read as
          * a fallback for a build without the patch. */
+        const litehtml::string &computed_filter = item->src_el()->css().get_filter();
+        if (!computed_filter.empty()) {
+            mask_item entry;
+            entry.element = item->src_el().get();
+            entry.text.assign(computed_filter.c_str(), computed_filter.length());
+            filter_items.push_back(entry);
+            ghimd_say("filter: ", 8);
+            ghimd_say(computed_filter.c_str(), computed_filter.length());
+            ghimd_say("\n", 1);
+        }
         const litehtml::string &computed_mask = item->src_el()->css().get_mask_image();
         if (!computed_mask.empty()) {
             mask_item entry;
@@ -1371,6 +1420,13 @@ public:
      */
     static const int layer_stack_capacity = 8;
 
+    const std::string *item_filter_text(const void *element)
+    {
+        for (const mask_item &entry : filter_items) {
+            if (entry.element == element) return &entry.text;
+        }
+        return nullptr;
+    }
     const std::string *item_mask_text(const void *element)
     {
         for (const mask_item &entry : mask_items) {
@@ -1398,6 +1454,25 @@ public:
         if (layer_depth >= layer_stack_capacity) {
             ghimd_say("layer: declined, the port's own stack is full\n", 44);
             return;
+        }
+        /* The filter is decided before the layer opens, because the layer is
+         * what the filter acts on: it pads its own rect by the radius and gives
+         * the group a coverage plane. */
+        const std::string *filter_text = item_filter_text(element);
+        if (filter_text != nullptr) {
+            int filter_kind = 0;
+            int filter_blur = 0;
+            if (parse_filter(filter_text->c_str(), filter_kind, filter_blur)) {
+                if (filter_kind == 2) {
+                    ghimd_say("filter: drop-shadow is not applied yet\n", 38);
+                    filter_kind = 0;
+                }
+                if (filter_kind == 1) ghimd_layer_filter(filter_kind, filter_blur);
+            } else {
+                ghimd_say("filter: not understood, drawn without it: ", 42);
+                ghimd_say(filter_text->c_str(), filter_text->length());
+                ghimd_say("\n", 1);
+            }
         }
         if (ghimd_layer_begin((size_t) element, (int) subtree.x, (int) subtree.y,
                               (int) subtree.width, (int) subtree.height, (int) element_box.x,

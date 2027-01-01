@@ -1,0 +1,101 @@
+Applies to: litehtml v0.10, commit 9bc84b8b8d15a4e50f18b327aa30955048b441c2
+Files: include/litehtml/css_properties.h, src/html_tag.cpp, src/render_item.cpp
+
+Patch 0007 taught litehtml to carry `filter` through as text. This is the other
+half: a filtered element needs a group of its own, exactly as a translucent one
+does, and until now only opacity opened one - so `filter: blur(8px)` reached the
+port and was never applied, because push_layer was never called for it.
+
+The predicate is ONE function, needs_layer(css), used by the three places that
+open and close a group: the push in html_tag::draw_background and the two pops in
+render_item, one for the ordinary case and one for the element whose positioned
+descendants are drawn after draw_children returns. Two separate conditions - one
+for opacity, one for filter - would be two things to keep in step, and the first
+time either is touched they would diverge: a group opened by one and closed by
+the other is a mismatched pop, which is a wrong frame with no error anywhere.
+
+layer_alpha_text is the second half of the same idea. A group opened for a filter
+alone has no opacity declaration, and an empty string is not a number the port can
+parse; it gets "1", which is the full strength the filter needs.
+
+Nothing here parses the filter. The port decides whether it can apply one, and an
+embedder that cannot still gets the group at full strength - the picture is then
+what it was before this patch, which is the honest failure.
+--- a/include/litehtml/css_properties.h
++++ b/include/litehtml/css_properties.h
+@@ -399,6 +399,32 @@
+ 		return m_filter;
+ 	}
+ 
++	// One predicate for "this element needs a group of its own", and it is one
++	// function on purpose: a group opened for opacity and a group opened for a
++	// filter are the same group - the element and its subtree rendered apart and
++	// composited once - and two separate conditions would drift apart the first
++	// time either is touched. Everything that opens or closes a group asks this.
++	inline bool needs_layer(const css_properties& css)
++	{
++		const string& opacity = css.get_opacity();
++		const string& filter = css.get_filter();
++		return (!opacity.empty() && opacity != "1") || !filter.empty();
++	}
++
++	// The alpha a group is opened with when the element asked for a filter and
++	// not for opacity: full strength, because the filter is the reason the group
++	// exists and the layer must still be composited.
++	inline const string& layer_alpha_text(const css_properties& css)
++	{
++		static const string full("1");
++		const string& opacity = css.get_opacity();
++		if(opacity.empty() || opacity == "1")
++		{
++			return full;
++		}
++		return opacity;
++	}
++
+ 	inline const string& css_properties::get_opacity() const
+ 	{
+ 		return m_opacity;
+--- a/src/html_tag.cpp
++++ b/src/html_tag.cpp
+@@ -911,7 +911,7 @@
+ 	// an alpha applied to the element and again to its children is a different,
+ 	// visibly wrong picture where they overlap.
+ 	const string& opacity = m_css.get_opacity();
+-	if(!opacity.empty() && opacity != "1")
++	if(needs_layer(m_css))
+ 	{
+ 		position element_box = ri->pos();
+ 		element_box.x	+= x;
+@@ -920,7 +920,8 @@
+ 		element_box += ri->get_borders();
+ 		position subtree_box;
+ 		opacity_union_box(ri, x, y, subtree_box);
+-		get_document()->container()->push_layer(hdc, this, subtree_box, element_box, opacity);
++		get_document()->container()->push_layer(hdc, this, subtree_box, element_box,
++		                                        layer_alpha_text(m_css));
+ 	}
+ 
+ 	const string& clip_path = m_css.get_clip_path();
+--- a/src/render_item.cpp
++++ b/src/render_item.cpp
+@@ -809,8 +809,7 @@
+ 
+     // Everything this element draws has now drawn, positioned descendants
+     // included, so an opacity group opened for it closes here.
+-    const string& opacity = src_el()->css().get_opacity();
+-    if(!opacity.empty() && opacity != "1")
++    if(needs_layer(src_el()->css()))
+     {
+         src_el()->get_document()->container()->pop_layer(hdc, src_el().get());
+     }
+@@ -951,8 +950,7 @@
+     // draw_stacking_context, which draws its positioned descendants AFTER this
+     // function returns; closing the group here would leave them outside it,
+     // which is the modal-shaped hole this was measured with.
+-    const string& opacity = src_el()->css().get_opacity();
+-    if(!opacity.empty() && opacity != "1"
++    if(needs_layer(src_el()->css())
+        && !src_el()->is_positioned()
+        && src_el()->css().get_float() == float_none
+        && src_el()->css().get_display() != display_inline_block
