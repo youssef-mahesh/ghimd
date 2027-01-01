@@ -11,9 +11,18 @@ on:
   pull_request:
   workflow_dispatch:
 
+# Queue rather than cancel, and the reason is a measured one: this gate was
+# being read as green when it was not. Pushing twice inside two minutes started
+# a run and cancelled the one in flight, so the layer work went through four
+# commits with no completed boot run at all - and "cancelled" looks enough like
+# "superseded by something newer" that it was read as covered. A gate that
+# depends on the author remembering to batch is not a gate. Queued runs cost
+# runner minutes; a cancelled one costs the whole point of having it.
+#
+# The group is per ref, so a push to one branch cannot cancel a run for another.
 concurrency:
   group: boot-${{ github.ref }}
-  cancel-in-progress: true
+  cancel-in-progress: false
 
 jobs:
   boot:
