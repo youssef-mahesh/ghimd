@@ -20,6 +20,12 @@
 #ifndef LUBB_MBEDTLS_CONFIG_H
 #define LUBB_MBEDTLS_CONFIG_H
 
+/* Error strings and the debug trace: a handshake that fails says -0x6E00 and
+ * nothing else, which is a number to guess at. With these two the library says
+ * which step refused and why. */
+#define MBEDTLS_ERROR_C
+#define MBEDTLS_DEBUG_C
+
 /* The version string, so a boot can say which library it is running. */
 #define MBEDTLS_VERSION_C
 
@@ -70,6 +76,15 @@
 /* What the PSA layer must be able to do, named one by one: the key schedule
  * (HKDF over SHA-256), the key share (ECDH on X25519 and P-256), and the two
  * signature schemes a public chain actually uses. */
+/* The key schedule's HKDF: the TLS 1.3 code derives through PSA's HKDF, and
+ * naming only the extract and expand halves left evolve_secret returning
+ * FEATURE_UNAVAILABLE at the first ServerHello. */
+/* PSA's algorithms come from the legacy switches unless PSA_CRYPTO_CONFIG is
+ * used, so the HKDF the key schedule asks for is enabled here as a module too:
+ * without it psa_key_derivation_setup answers NOT_SUPPORTED and mbedTLS reports
+ * FEATURE_UNAVAILABLE at the first ServerHello. */
+#define MBEDTLS_HKDF_C
+#define PSA_WANT_ALG_HKDF
 #define PSA_WANT_ALG_HKDF_EXTRACT
 #define PSA_WANT_ALG_HKDF_EXPAND
 #define PSA_WANT_ALG_SHA_256

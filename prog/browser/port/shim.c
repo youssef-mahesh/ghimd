@@ -1,3 +1,4 @@
+#include <stdarg.h>
 /*
  * The four libc functions Lexbor and litehtml call, written for a machine with
  * no libc.
@@ -117,6 +118,26 @@ void *
 malloc(size_t size)
 {
     return ghimd_alloc(size);
+}
+
+/* mbedTLS's debug trace formats its lines with printf, and this system has no
+ * stdio: the formatter is the port's own, and the line goes to the same log as
+ * every other. A trace that cannot be formatted is a trace that does not exist,
+ * and the handshake's failure would stay a number. */
+extern void ghimd_say(const char *text, unsigned long length);
+int
+printf(const char *format, ...)
+{
+    char out[256];
+    va_list args;
+    int at;
+    va_start(args, format);
+    at = vsnprintf(out, sizeof out, format, args);
+    va_end(args);
+    if (at > 0) {
+        ghimd_say(out, (unsigned long) (at < (int) sizeof out ? at : (int) sizeof out - 1));
+    }
+    return at;
 }
 
 /* Three more the X.509 parser asks for. strchr and strstr are ordinary; inet_pton

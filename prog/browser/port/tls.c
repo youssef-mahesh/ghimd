@@ -173,6 +173,22 @@ static int bio_net_recv(void *context, unsigned char *buffer, size_t length)
     return (int) read;
 }
 
+/* mbedTLS's own trace, sent to the same log as everything else: a handshake that
+ * fails with -0x6E00 is a number, and the trace says which step refused. */
+static void trace(void *context, int level, const char *file, int line, const char *message)
+{
+    char line_text[256];
+    int at;
+    (void) context;
+    (void) level;
+    (void) file;
+    (void) line;
+    at = snprintf(line_text, sizeof line_text, "tls-trace: %s", message);
+    if (at > 0) {
+        ghimd_say(line_text, (unsigned long) at);
+    }
+}
+
 static void say(const char *text, unsigned long length)
 {
     ghimd_say(text, length);
@@ -276,6 +292,8 @@ void ghimd_tls_probe(void)
      * docs/tls.md refuses. The line printed below says so in words. */
     mbedtls_ssl_conf_authmode(&conf, MBEDTLS_SSL_VERIFY_NONE);
     mbedtls_ssl_conf_rng(&conf, mbedtls_ctr_drbg_random, &drbg);
+    mbedtls_ssl_conf_dbg(&conf, trace, NULL);
+    mbedtls_debug_set_threshold(2);
 
     result = mbedtls_ssl_setup(&ssl, &conf);
     if (result != 0) {
