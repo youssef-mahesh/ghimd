@@ -41,15 +41,25 @@ Measured on this machine, from the boot's own serial line:
 - the browser has used 2298614 bytes of it (2.2 MiB) before it parses the page
 - a full-screen layer at 1280x800 in RGBA is 4096000 bytes, 3.2% of the arena
 
-So one layer is affordable and eight are not. The design rule that follows: a
-layer is allocated for the smallest rectangle that contains the element's box,
-never for the screen, and layers nest at most two deep. A third nested opacity
-group is refused on the serial line rather than silently flattened, because a
-flattened group is a picture that is nearly right.
+So one layer is affordable and eight are not.
+
+**The budget, decided before any code: 8 MiB, which is two full-screen layers.**
+A layer is allocated for the smallest rectangle that contains the element's box,
+never for the screen, so the ordinary case is a few hundred kilobytes; the 8 MiB
+is the ceiling that a pathological page is allowed to reach, not the expected
+use. Layers nest at most two deep. A request that would take the total past
+8 MiB is declined: the effect is not drawn, the element is drawn unlayered, and
+the serial line names the element and the size it asked for. An allocation
+failure that draws something plausible is worse than one that draws the plain
+box, because the plain box is visibly wrong and the plausible one is not.
 
 The buffer comes from the same `ghimd_alloc` the parse uses, and is released the
 moment the layer is composited: one layer alive at a time per nesting level, not
-one per element.
+one per element. The arena this machine gives a program is measured at 128 MiB
+(32768 pages of 4 KB), and the browser has used 2.2 MiB of it before the page is
+parsed, so 8 MiB is 6% of the arena. If a machine ever presents 16 MB of free
+memory instead, the budget has to come down with it - it is a budget for this
+machine as measured, and the first number to re-take on different hardware.
 
 ## The compositing operation, per customer
 
@@ -62,6 +72,54 @@ one per element.
 
 The first and the fourth are the same code with a different per-pixel factor,
 which is why they are one design and not two.
+
+## The blend
+
+Premultiplied alpha, and the same rounding the gradients already use: a
+translucent colour is mixed as `(foreground * alpha + background * (255 - alpha))
+/ 255`, which is what `gfx`'s `Color::over` and the image painter already do, so
+a layer cannot disagree with the primitives it holds.
+
+The acceptance test for the blend, written before the code because it is the
+first thing that must be true: **a fully opaque layer must produce a frame that
+is byte identical to the same content drawn with no layer at all.** Same page,
+same content, one build with the layer path taken and one without; if a single
+pixel differs, the blend or the buffer's geometry is wrong, and no customer is
+worth testing until it does not. That test costs one probe page and it rules out
+the whole class of "composited but slightly off" faults that would otherwise be
+found one customer at a time.
+
+## Nesting, order and clipping
+
+Three things that must compose, and the case most likely to be quietly wrong:
+
+- **two layers inside each other**: the inner element's box is painted into its
+  own buffer, composited into the outer element's buffer, and that buffer is
+  composited onto the screen. The factors multiply exactly once each.
+- **a layer whose content is clipped**: the clip-path runs of the ancestor apply
+  to the inner buffer's composite, not to the primitives inside it, so a clipped
+  group is clipped once rather than per primitive. The existing clip table is
+  absolute screen coordinates, so an inner buffer's rows have to be offset by its
+  own origin when it is composited - that offset is the thing to get wrong.
+- **order**: a layer is composited when its element's subtree is finished, before
+  the next sibling is drawn, which is the order litehtml already draws in.
+
+## The acceptance criteria
+
+All four of these, on one probe page rather than four, because the point of the
+layer is that one mechanism serves all of them:
+
+1. **opacity as group compositing**, over overlapping children, where a
+   per-primitive alpha gives a different and visibly wrong picture. This is the
+   test that cannot be faked, so it is the one that proves the layer is real.
+2. **a blurred shadow**, whose rings today are 40 levels off a Gaussian.
+3. **a filter**, a convolution over the subtree's own result.
+4. **text inside a mask**, the customer his page has: nine of its mask
+   declarations are declined today for exactly this reason.
+
+Each of the four is a region of the same page with its predicted pixels in the
+page's header, sampled in one frame, plus the opaque-layer identity test above
+as the frame's control.
 
 ## What it does not do
 
