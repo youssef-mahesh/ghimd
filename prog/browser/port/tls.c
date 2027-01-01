@@ -484,6 +484,13 @@ void ghimd_tls_probe(void)
         if (outcome == 0) {
             say("tls: DEFECT, a certificate for example.com was accepted for "
                 "wrong.example\n", 67);
+        } else if (outcome == -1) {
+            /* The connection never happened, so the name check was never asked
+             * anything. Saying "refused" here would be the lie this whole file
+             * is written against: a refusal that cannot be told apart from a
+             * different refusal, or in this case from no check at all. */
+            say("tls: wrong.example did not resolve, so the name check was not "
+                "exercised this boot\n", 76);
         } else {
             say("tls: the name the certificate does not carry was refused\n", 53);
         }
