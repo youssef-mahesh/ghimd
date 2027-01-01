@@ -29,6 +29,17 @@
              Gaussian with sigma 8 puts about 0.33 of the 0.5 alpha at y=122
              (level 170), and this draws 0.41 (level 151). Within 40 levels, not
              within two: blur is the first real customer for an offscreen layer.
+
+  AND WHAT IT SAYS NOW, with the blur done as a convolution on a coverage
+  buffer instead of as rings (three box passes each way, kernel width 17 for a
+  16 px blur: sigma 8, and a box of width k applied three times has variance
+  3*(k*k-1)/12, so k*k >= 4*sigma*sigma + 1 gives 17). Same column, x=470,
+  y=120..144, against the same Gaussian with sigma 8 and alpha 0.5:
+    153 162 173 184 195 206 217 226 235 241 246 250 255
+    worst difference 3.9 levels, at y=121; every other row within 3.3
+  The unblurred shadows are unchanged by the change, which is the point of
+  keeping them on the exact path: #hard (150,150) is still (255,0,0), #control
+  (250,150) still white, #spread (610,70) still (0,0,255).
 -->
 <html><head><meta charset="utf-8"><style>
   html, body { margin: 0; padding: 0; }

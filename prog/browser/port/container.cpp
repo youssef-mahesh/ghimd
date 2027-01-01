@@ -41,6 +41,8 @@ void *lexbor_free(void *block);
 void ghimd_clip_set(int first_row, int rows, const int *from, const int *to,
                     const unsigned char *counts, int left, int right);
 void ghimd_clip_clear(void);
+void ghimd_shadow_blur(int x, int y, int width, int height, int radius, int blur,
+                        unsigned int rgba);
 int ghimd_layer_begin(size_t element, int x, int y, int width, int height, int fallback_x,
                       int fallback_y, int fallback_width, int fallback_height, int alpha);
 void ghimd_layer_end(size_t element);
@@ -1261,6 +1263,14 @@ public:
         int height = (int) box.height + 2 * (int) spec.spread;
         if (spec.blur <= 0.0f) {
             paint_rounded_rect(x, y, width, height, rx, rgba);
+            return;
+        }
+        if (spec.blur >= 1.0f) {
+            /* A real blur: the silhouette as a coverage buffer, three box passes
+             * each way, composited once. The rings below were measured 40 levels
+             * off a Gaussian and are kept only for a shadow with no blur at all,
+             * where they are exact. */
+            ghimd_shadow_blur(x, y, width, height, rx, (int) (spec.blur + 0.5f), rgba);
             return;
         }
         /* A blur, as steps: rings of the shadow's colour at a fraction of its

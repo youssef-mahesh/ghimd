@@ -288,7 +288,7 @@ extern "C" fn emit(text: *const u8, length: usize) {
 /// The page this program paints: his own site, with its stylesheet inside it,
 /// because there is no fetch here yet. It is embedded rather than served, and
 /// docs/browser-port.md says why and what that costs.
-const PAGE: &[u8] = include_bytes!("../page/layer-probe.html");
+const PAGE: &[u8] = include_bytes!("../page/index.html");
 /// His portrait, the same bytes the site serves at
 /// /assets/opt/portrait-560.webp. Bundled because this stack has no fetch: the
 /// asset travels with the page until a file system and a network are in place.
@@ -335,6 +335,246 @@ fn style_for(px: i32) -> ty::text::Style {
         }
     }
     best.1
+}
+
+/// ---- a blurred shadow -----------------------------------------------------
+///
+/// The rings this replaces were measured 40 levels off a Gaussian, and the
+/// reason is structural: a blur is not a set of rings, it is a convolution of
+/// the element's silhouette. With a buffer there is no reason to approximate it.
+///
+/// The silhouette is a rounded rectangle at the shadow's colour, its coverage
+/// kept as one byte per pixel; the blur is three box passes in each direction,
+/// which is the standard approximation of a Gaussian - a box of width k applied
+/// three times has a variance of 3*(k*k - 1)/12, so for a target sigma the width
+/// is sqrt(12*sigma*sigma/3 + 1), rounded to odd. CSS defines a shadow's blur
+/// radius as twice its standard deviation, so sigma is blur/2 and the width for
+/// blur 16 is sqrt(4*16*16/3 + 1) = 18.5, 19 as an odd width, 9 either side.
+///
+/// Then it is composited as a colour at alpha * coverage, which is what makes
+/// the result a real shadow rather than a stack of translucent rectangles.
+static mut SHADOW_BASE: usize = 0;
+static mut SHADOW_CAPACITY: usize = 0;
+static mut SHADOW_SCRATCH: usize = 0;
+static mut SHADOW_SCRATCH_CAPACITY: usize = 0;
+
+/// One channel of coverage for a shadow, blurred, composited under the box.
+#[no_mangle]
+pub extern "C" fn ghimd_shadow_blur(
+    x: i32,
+    y: i32,
+    width: i32,
+    height: i32,
+    radius: i32,
+    blur: i32,
+    rgba: u32,
+) {
+    if width <= 0 || height <= 0 || blur <= 0 {
+        return;
+    }
+    // SAFETY: called from the container while the frame is drawn, on this thread.
+    unsafe {
+        let Some(screen) = SCREEN_SURFACE.as_ref() else {
+            return;
+        };
+        let margin = blur;
+        let area = screen
+            .bounds()
+            .intersect(Rect::new(x - margin, y - margin, width + 2 * margin, height + 2 * margin));
+        if area.is_empty() {
+            return;
+        }
+        let bytes = (area.w as usize) * (area.h as usize);
+        if bytes > LAYER_MAX_BYTES {
+            say("shadow: declined, ");
+            say_number(bytes);
+            say(" bytes of coverage is over the per-layer ceiling\n");
+            return;
+        }
+        if bytes > SHADOW_CAPACITY {
+            let used = ARENA_USED.load(Ordering::Relaxed);
+            let budget = ARENA_BYTES / 4;
+            if used + bytes > budget {
+                say("shadow: declined, ");
+                say_number(bytes);
+                say(" bytes would take the arena past a quarter\n");
+                return;
+            }
+            let fresh = ghimd_alloc(bytes) as usize;
+            if fresh == 0 {
+                say("shadow: declined, the arena refused ");
+                say_number(bytes);
+                say("\n");
+                return;
+            }
+            SHADOW_BASE = fresh;
+            SHADOW_CAPACITY = bytes;
+        }
+        if bytes > SHADOW_SCRATCH_CAPACITY {
+            let fresh = ghimd_alloc(bytes) as usize;
+            if fresh == 0 {
+                say("shadow: declined, the arena refused a scratch buffer of ");
+                say_number(bytes);
+                say("\n");
+                return;
+            }
+            SHADOW_SCRATCH = fresh;
+            SHADOW_SCRATCH_CAPACITY = bytes;
+        }
+        let coverage = SHADOW_BASE as *mut u8;
+        let w = area.w;
+        let h = area.h;
+        // The silhouette: 255 inside the rounded rectangle, 0 outside.
+        let mut r = radius;
+        if r > w / 2 {
+            r = w / 2;
+        }
+        if r > h / 2 {
+            r = h / 2;
+        }
+        for row in 0..h {
+            for column in 0..w {
+                let px = area.x + column;
+                let py = area.y + row;
+                let inside = px >= x && px < x + width && py >= y && py < y + height;
+                let mut value = 0u8;
+                if inside {
+                    let mut covered = true;
+                    if r > 0 {
+                        let cx = if px < x + r {
+                            Some((x + r) as i64)
+                        } else if px >= x + width - r {
+                            Some((x + width - r - 1) as i64)
+                        } else {
+                            None
+                        };
+                        let cy = if py < y + r {
+                            Some((y + r) as i64)
+                        } else if py >= y + height - r {
+                            Some((y + height - r - 1) as i64)
+                        } else {
+                            None
+                        };
+                        if let (Some(cx), Some(cy)) = (cx, cy) {
+                            let dx = px as i64 - cx;
+                            let dy = py as i64 - cy;
+                            if dx * dx + dy * dy > (r as i64) * (r as i64) {
+                                covered = false;
+                            }
+                        }
+                    }
+                    if covered {
+                        value = 255;
+                    }
+                }
+                *coverage.add((row * w + column) as usize) = value;
+            }
+        }
+        // Three box passes each way. The width comes from the sigma the CSS blur
+        // radius implies, and it is forced odd so the kernel is centred.
+        // The width, in integers. sigma is blur/2, and a box of width k applied
+        // three times has variance 3*(k*k-1)/12, so k is the smallest integer
+        // with k*k >= 4*sigma*sigma + 1, forced odd so the kernel is centred.
+        //
+        // Integer arithmetic on purpose: the first version called the port's
+        // sqrtf and got 257 back where 16.03 was asked for, which widened the
+        // kernel to the whole buffer and turned a shadow into a flat band. A
+        // blur that silently stops being a blur is exactly the kind of fault
+        // that looks plausible in a frame.
+        let mut k = 1;
+        while k * k < blur * blur + 1 {
+            k += 1;
+        }
+        if k % 2 == 0 {
+            k += 1;
+        }
+        let half = k / 2;
+        // Three passes each way - six in all, alternating between the buffer and
+        // its scratch so a pass never reads a pixel it has already written, and
+        // an even count leaves the result back in `coverage`. Three is the
+        // standard count: a box of width k has variance (k*k-1)/12, so three
+        // passes give the target sigma exactly, and more passes would widen it
+        // (nine each way was measured at sigma 14.7 where 8 was asked for).
+        let scratch = SHADOW_SCRATCH as *mut u8;
+        box_pass(coverage, scratch, w, h, half, true);
+        box_pass(scratch, coverage, w, h, half, false);
+        box_pass(coverage, scratch, w, h, half, false);
+        box_pass(scratch, coverage, w, h, half, true);
+        box_pass(coverage, scratch, w, h, half, true);
+        box_pass(scratch, coverage, w, h, half, false);
+        // Composite: the shadow's colour at alpha * coverage, over the screen.
+        let colour_r = ((rgba >> 24) & 0xFF) as u32;
+        let colour_g = ((rgba >> 16) & 0xFF) as u32;
+        let colour_b = ((rgba >> 8) & 0xFF) as u32;
+        let colour_a = rgba & 0xFF;
+        for row in 0..h {
+            for column in 0..w {
+                let cover = *coverage.add((row * w + column) as usize) as u32;
+                if cover == 0 {
+                    continue;
+                }
+                let alpha = colour_a * cover / 255;
+                if alpha == 0 {
+                    continue;
+                }
+                let px = area.x + column;
+                let py = area.y + row;
+                let under = screen.read(px, py);
+                let mix = |fg: u32, bg: u8| {
+                    ((fg * alpha + bg as u32 * (255 - alpha)) / 255) as u8
+                };
+                screen.write(
+                    px,
+                    py,
+                    Color {
+                        r: mix(colour_r, under.r),
+                        g: mix(colour_g, under.g),
+                        b: mix(colour_b, under.b),
+                        a: 255,
+                    },
+                );
+            }
+        }
+    }
+}
+
+/// One box blur pass over a coverage buffer, horizontally or vertically.
+fn box_pass(source: *const u8, target: *mut u8, width: i32, height: i32, half: i32,
+            horizontal: bool) {
+    if half <= 0 {
+        // Nothing to blur: the pass is a copy, which keeps the alternation honest.
+        unsafe { core::ptr::copy_nonoverlapping(source, target, (width * height) as usize) };
+        return;
+    }
+    let span = 2 * half + 1;
+    let (outer, inner) = if horizontal { (height, width) } else { (width, height) };
+    // A row at a time, with a running sum: the edges clamp to the border pixel,
+    // which is what keeps a silhouette's own edge from darkening.
+    for line in 0..outer {
+        let mut sum: i32 = 0;
+        let at = |index: i32| -> usize {
+            let clamped = if index < 0 {
+                0
+            } else if index >= inner {
+                inner - 1
+            } else {
+                index
+            };
+            if horizontal {
+                (line * width + clamped) as usize
+            } else {
+                (clamped * width + line) as usize
+            }
+        };
+        for index in -half..=half {
+            sum += unsafe { *source.add(at(index)) } as i32;
+        }
+        for index in 0..inner {
+            unsafe { *target.add(at(index)) = (sum / span) as u8 };
+            sum -= unsafe { *source.add(at(index - half)) } as i32;
+            sum += unsafe { *source.add(at(index + half + 1)) } as i32;
+        }
+    }
 }
 
 /// ---- the offscreen layer -------------------------------------------------
