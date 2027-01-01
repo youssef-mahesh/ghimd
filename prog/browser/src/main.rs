@@ -667,6 +667,23 @@ pub extern "C" fn ghimd_layer_mask(
     1
 }
 
+/// The C++ to Rust boundary, measured at boot rather than assumed.
+///
+/// x86_64-unknown-none defaults to a soft-float ABI, so floats cross in the
+/// general registers while this tree's C++ - and every other x86-64 compiler -
+/// sends them in xmm. The tree's config turns soft-float off; this function
+/// exists so that a build which loses that flag says so on the serial line
+/// instead of quietly handing shifted arguments to something that then reports
+/// success. Called once at startup with 1.5f, -2.25f and 7.
+#[no_mangle]
+pub extern "C" fn ghimd_abi_check(a: f32, b: f32, c: i32) -> i32 {
+    if a == 1.5 && b == -2.25 && c == 7 {
+        1
+    } else {
+        0
+    }
+}
+
 /// The mask's alpha at one pixel, 0..255.
 #[inline]
 unsafe fn mask_coverage(x: i32, y: i32) -> u32 {

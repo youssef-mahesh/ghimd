@@ -45,6 +45,7 @@ void ghimd_shadow_blur(int x, int y, int width, int height, int radius, int blur
                         unsigned int rgba);
 int ghimd_layer_mask(int origin_x, int origin_y, int axis_x, int axis_y,
                      const int *offsets, const unsigned char *alphas, int count);
+int ghimd_abi_check(float a, float b, int c);
 int ghimd_layer_begin(size_t element, int x, int y, int width, int height, int fallback_x,
                       int fallback_y, int fallback_width, int fallback_height, int alpha);
 void ghimd_layer_end(size_t element);
@@ -1614,6 +1615,17 @@ ghimd_container_create(int width, int height)
     ghimd_container *container = new ghimd_container();
     container->viewport_width = width;
     container->viewport_height = height;
+    /* The one measurement that says the C++ to Rust boundary is what both
+     * sides think it is. 1.5f and -2.25f are exact in binary and the third
+     * argument is an integer, so this fails only if the arguments were
+     * misrouted - which is what happened when a build lost -soft-float and
+     * every float crossed in the wrong registers. */
+    if (ghimd_abi_check(1.5f, -2.25f, 7) == 1) {
+        ghimd_say("abi: float boundary ok\n", 24);
+    } else {
+        ghimd_say("abi: FLOAT BOUNDARY WRONG - this build lost -soft-float, "
+                  "no float crossing into Rust can be trusted\n", 101);
+    }
     {
         char digits[24];
         size_t at = sizeof(digits);
