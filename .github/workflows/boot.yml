@@ -431,12 +431,18 @@ jobs:
           repository: youssef-mahesh/lubb
           path: lubb
 
+      # build-essential is not optional here and it is not for the kernel: the
+      # kernel is Rust. smoltcp and heapless each have a build script, and a
+      # build script is compiled for the host and linked with the host's linker.
+      # Without a C toolchain in this container the build stops at
+      # "error: linker `cc` not found" inside heapless, which names neither this
+      # job nor smoltcp. Measured on the runner, first push of the job.
       - name: the tools a boot needs
         run: |
           apt-get update
           apt-get install -y --no-install-recommends \
             qemu-system-x86 ovmf python3 ca-certificates git curl \
-            xorriso mtools dosfstools fdisk
+            xorriso mtools dosfstools fdisk build-essential
 
       - name: rust
         run: |
