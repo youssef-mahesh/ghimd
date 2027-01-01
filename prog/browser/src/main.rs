@@ -82,6 +82,30 @@ fn net_recv(handle: i64, out: &mut [u8]) -> i64 {
     result
 }
 
+/// The socket, exported for the C side. The TLS client is C and the syscalls are
+/// here, so these three are the whole coupling between them: connect by name,
+/// send, receive - the same calls the Rust probe makes.
+#[no_mangle]
+pub extern "C" fn ghimd_net_connect(name: *const u8, length: usize, port: u32) -> i64 {
+    // SAFETY: the caller hands a pointer into its own bytes and their length.
+    let name = unsafe { core::slice::from_raw_parts(name, length) };
+    net_connect(name, port)
+}
+
+#[no_mangle]
+pub extern "C" fn ghimd_net_send(handle: i64, bytes: *const u8, length: usize) -> i64 {
+    // SAFETY: as above.
+    let bytes = unsafe { core::slice::from_raw_parts(bytes, length) };
+    net_send(handle, bytes)
+}
+
+#[no_mangle]
+pub extern "C" fn ghimd_net_recv(handle: i64, out: *mut u8, length: usize) -> i64 {
+    // SAFETY: the caller hands a buffer it owns and its length.
+    let out = unsafe { core::slice::from_raw_parts_mut(out, length) };
+    net_recv(handle, out)
+}
+
 /// A page fetched from ring 3, which is the whole point of the connection: the
 /// kernel's own chain prints the same status line, so the two are a comparison
 /// and not a claim.

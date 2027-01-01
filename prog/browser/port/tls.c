@@ -23,6 +23,10 @@
 /* The port's line out, implemented on the Rust side, and the port's formatter,
  * which is ours and has been compared against the host's. */
 extern void ghimd_say(const char *text, unsigned long length);
+/* The socket, which is Rust: connect by name, send, receive. */
+extern long ghimd_net_connect(const unsigned char *name, unsigned long length, unsigned port);
+extern long ghimd_net_send(long handle, const unsigned char *bytes, unsigned long length);
+extern long ghimd_net_recv(long handle, unsigned char *out, unsigned long length);
 extern int snprintf(char *out, size_t size, const char *format, ...);
 
 static const char KNOWN[] =
@@ -143,6 +147,30 @@ static int bio_recv(void *context, unsigned char *buffer, size_t length)
     (void) buffer;
     (void) length;
     return MBEDTLS_ERR_SSL_WANT_READ;
+}
+
+/* The BIO over the kernel's socket: two callbacks, which is the whole coupling
+ * between the TLS library and the machine. A short read or a full send buffer is
+ * WANT_READ or WANT_WRITE, and mbedTLS retries - the same contract a socket
+ * gives any TLS client. */
+static int bio_net_send(void *context, const unsigned char *buffer, size_t length)
+{
+    long handle = (long) (size_t) context;
+    long written = ghimd_net_send(handle, buffer, (unsigned long) length);
+    if (written <= 0) {
+        return MBEDTLS_ERR_SSL_WANT_WRITE;
+    }
+    return (int) written;
+}
+
+static int bio_net_recv(void *context, unsigned char *buffer, size_t length)
+{
+    long handle = (long) (size_t) context;
+    long read = ghimd_net_recv(handle, buffer, (unsigned long) length);
+    if (read <= 0) {
+        return MBEDTLS_ERR_SSL_WANT_READ;
+    }
+    return (int) read;
 }
 
 static void say(const char *text, unsigned long length)
@@ -291,6 +319,46 @@ void ghimd_tls_probe(void)
     if (at > 0) {
         say(line, (unsigned long) at);
     }
+    /* The handshake over the real socket, which is the thing the record above was
+     * only a rehearsal for. A new session, because the first one has already
+     * written its hello into a buffer that goes nowhere. */
+    {
+        static mbedtls_ssl_context live;
+        long handle = ghimd_net_connect((const unsigned char *) "example.com", 11, 443);
+        if (handle < 0) {
+            say("tls: DEFECT, no connection to 443\n", 34);
+            return;
+        }
+        mbedtls_ssl_init(&live);
+        if (mbedtls_ssl_setup(&live, &conf) != 0) {
+            say("tls: DEFECT, the live session would not set up\n", 46);
+            return;
+        }
+        mbedtls_ssl_set_hostname(&live, "example.com");
+        mbedtls_ssl_set_bio(&live, (void *) (size_t) handle, bio_net_send, bio_net_recv, NULL);
+        int attempts = 0;
+        int outcome = MBEDTLS_ERR_SSL_WANT_READ;
+        while (attempts < 4000 && (outcome == MBEDTLS_ERR_SSL_WANT_READ ||
+                                   outcome == MBEDTLS_ERR_SSL_WANT_WRITE)) {
+            outcome = mbedtls_ssl_handshake(&live);
+            attempts++;
+        }
+        if (outcome == 0) {
+            at = snprintf(line, sizeof line,
+                          "tls: handshake complete over the socket: %s, %s, %d attempts\n",
+                          mbedtls_ssl_get_version(&live),
+                          mbedtls_ssl_get_ciphersuite(&live), attempts);
+        } else {
+            at = snprintf(line, sizeof line,
+                          "tls: DEFECT, the handshake stopped at -0x%04x after %d attempts\n",
+                          -outcome, attempts);
+        }
+        if (at > 0) {
+            say(line, (unsigned long) at);
+        }
+        return;
+    }
+
     /* The bytes themselves, sixteen to a line: a record whose length adds up is
      * not the same thing as a ClientHello, and the difference is in the bytes. */
     {
