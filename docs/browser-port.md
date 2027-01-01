@@ -7,6 +7,40 @@ be true, and this is the record of it being true on the machine:
 **Lexbor's HTML parser builds for `x86_64-unknown-none`, parses a real page, and
 produces a DOM that can be walked.**
 
+## Two allocator regions, and the arena budget they touch
+
+Arabic needs an allocator: unicode-bidi allocates for its bidi levels, harfrust
+allocates per shaped run, skrifa allocates when it parses a face. The browser had
+none - the type crate's whole design is that a kernel with no allocator carries a
+baked atlas instead of a rasteriser.
+
+So `prog/browser/src/scratch.rs` adds two bump regions and a `GlobalAlloc` over
+them:
+
+- **persistent** - never reset. A face parsed once lives here.
+- **frame** - reset at `frame_begin`, dead at `frame_end`. A shaped run lives here.
+
+The caller brackets its work, and everything a library allocates inside that
+bracket lands in the frame region without the library being told. That is the
+whole reason there are two: one region would be safe only if nothing ever held an
+allocation across a frame, and that cannot be assumed of code this tree did not
+write.
+
+Both are bounded and both fail by returning null. `alloc: persistent N bytes,
+frame N bytes` prints once at startup and `alloc: peak ...` prints at the end of
+the frame, so the constants can come from a measurement rather than a guess. They
+are 256 KiB each today because nothing allocates through them yet, and that is a
+floor, not a measurement.
+
+One thing this cost, measured: carving 4 MiB + 1 MiB from the arena moved the
+page by one level in 515706 pixels. The allocator was not the cause - the
+*drawing* budget was. Every layer and shadow allocation is checked against "a
+quarter of the arena", and a quarter of a smaller remainder is less headroom, so
+layers that had fitted were declined. The budget is now a quarter of what is left
+after the carve, and at 256 KiB each the page is byte identical to the frame
+before the allocator existed. The lesson is the same one the layer ceiling taught:
+a budget expressed as a fraction has to name the thing it is a fraction *of*.
+
 ## Standing constraint: no float crosses a boundary
 
 **No `float` or `double` is passed to, returned from, or shared with any function

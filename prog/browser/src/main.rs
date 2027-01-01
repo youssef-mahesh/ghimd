@@ -15,6 +15,14 @@
 #![no_std]
 #![no_main]
 
+extern crate alloc;
+
+/// The two regions every allocator user in this program lives in.
+mod scratch;
+
+#[global_allocator]
+static REGIONS: scratch::Regions = scratch::Regions;
+
 use core::arch::asm;
 
 use gfx::Draw as _;
@@ -393,7 +401,7 @@ pub extern "C" fn ghimd_shadow_blur(
         }
         if bytes > SHADOW_CAPACITY {
             let used = ARENA_USED.load(Ordering::Relaxed);
-            let budget = ARENA_BYTES / 4;
+            let budget = (ARENA_BYTES - scratch::carved_bytes()) / 4;
             if used + bytes > budget {
                 say("shadow: declined, ");
                 say_number(bytes);
@@ -844,7 +852,7 @@ unsafe fn layer_open(element: usize, mut rect: Rect, alpha: i32, what: &str) -> 
     let slot = LAYER_DEPTH;
     if bytes > LAYER_CAPACITY[slot] {
         let used = ARENA_USED.load(Ordering::Relaxed);
-        let budget = ARENA_BYTES / 4;
+        let budget = (ARENA_BYTES - scratch::carved_bytes()) / 4;
         if used + bytes > budget {
             say("layer: declined, the ");
             say(what);
@@ -987,7 +995,7 @@ unsafe fn blur_composite(layer: &Surface, parent: &mut Surface, rect: Rect, cove
     let pixels = (w as usize) * (h as usize);
     let need = pixels * 4;
     let used = ARENA_USED.load(Ordering::Relaxed);
-    let budget = ARENA_BYTES / 4;
+    let budget = (ARENA_BYTES - scratch::carved_bytes()) / 4;
     if used + need * 2 > budget {
         say("filter: declined, ");
         say_number(need * 2);
@@ -1542,6 +1550,23 @@ pub extern "C" fn _start() -> ! {
     say_number(ARENA_BYTES);
     say(" bytes\n");
 
+    /* The two allocator regions, carved here and printed once: the next person
+     * meeting an allocation failure should be able to see how much headroom
+     * there was without rebuilding. */
+    let carved = unsafe { scratch::init(|bytes| ghimd_alloc(bytes) as usize) };
+    if !carved {
+        say("browser: DEFECT, the arena refused the allocator regions\n");
+        exit();
+    }
+    {
+        let (persistent, frame) = scratch::sizes();
+        say("alloc: persistent ");
+        say_number(persistent);
+        say(" bytes, frame ");
+        say_number(frame);
+        say(" bytes\n");
+    }
+
     let document = unsafe { ghimd_parse_html(PAGE.as_ptr(), PAGE.len()) };
     if document.is_null() {
         say("browser: DEFECT, the parser returned no document\n");
@@ -1632,6 +1657,10 @@ pub extern "C" fn _start() -> ! {
         }
     }
     unsafe { ghimd_image_probe(PORTRAIT.as_ptr(), PORTRAIT.len()) };
+    /* The frame region is opened around the page render and closed after it:
+     * everything a library allocates while drawing - a shaped run, a bidi level
+     * vector - dies at the next frame rather than leaking. */
+    unsafe { scratch::frame_begin() };
     let container = unsafe { ghimd_container_create(screen_width as i32, screen_height as i32) };
     let height = unsafe {
         ghimd_render_page(
@@ -1642,9 +1671,18 @@ pub extern "C" fn _start() -> ! {
             screen_height as i32,
         )
     };
+    unsafe { scratch::frame_end() };
     say("browser: the page is ");
     say_number(if height < 0 { 0 } else { height as usize });
     say(" px tall\n");
+    {
+        let (persistent, frame) = unsafe { scratch::peaks() };
+        say("alloc: peak persistent ");
+        say_number(persistent);
+        say(" bytes, frame ");
+        say_number(frame);
+        say(" bytes\n");
+    }
     if height < 0 {
         say("browser: DEFECT, the page did not lay out\n");
     }
