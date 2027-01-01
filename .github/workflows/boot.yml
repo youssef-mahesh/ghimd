@@ -225,7 +225,10 @@ jobs:
       # not a boot: a parser that walks off an array kills the browser before it
       # prints a line, and four faults of that shape landed in one day.
       - name: the browser's CSS values, against the spec's own examples
-        run: ./tools/check-css-values.sh
+        # Called through bash rather than as ./: the exec bit is not what this
+        # repository's files reliably carry, and the first run of this step
+        # failed on "Permission denied" with the test itself passing.
+        run: bash tools/check-css-values.sh
 
   # The same image, booted by a QEMU that is not the one the runner ships.
   #
