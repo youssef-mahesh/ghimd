@@ -248,6 +248,53 @@ pub fn width_face(text: &str, face: &'static Face) -> i32 {
 }
 
 /// Draws `text` in one face, baseline at `baseline`, clipped to `clip`.
+/// The line in visual order, and whether each character sits in a
+/// right-to-left run.
+///
+/// This is UAX#9 as unicode-bidi implements it, not an approximation: the
+/// paragraph is split into runs at the levels the algorithm assigns, the runs
+/// are laid out in visual order, and the characters inside a right-to-left run
+/// are reversed. What it does NOT do is shape - an Arabic letter still has one
+/// glyph per code point, joined forms come later with harfrust - so this moves
+/// the boxes to the right places and does not yet join them.
+pub fn visual_order(text: &str, base_ltr: bool) -> alloc::vec::Vec<(char, bool)> {
+    use unicode_bidi::{BidiInfo, Level};
+    let mut out = alloc::vec::Vec::with_capacity(text.len());
+    let base = if base_ltr { Level::ltr() } else { Level::rtl() };
+    let bidi = BidiInfo::new(text, Some(base));
+    if bidi.paragraphs.is_empty() {
+        for character in text.chars() {
+            out.push((character, false));
+        }
+        return out;
+    }
+    let para = &bidi.paragraphs[0];
+    let (_levels, runs) = bidi.visual_runs(para, para.range.clone());
+    for run in runs {
+        let rtl = bidi.levels[run.start].is_rtl();
+        if rtl {
+            /* Reversed by CHARACTER, not by byte: a run boundary is a character
+             * boundary, but every byte offset between them is not, and slicing
+             * at one panics - which is how the first version of this killed the
+             * render half way down the page. */
+            let mut starts: alloc::vec::Vec<usize> = alloc::vec::Vec::new();
+            for (offset, _) in text[run.clone()].char_indices() {
+                starts.push(run.start + offset);
+            }
+            for index in starts.into_iter().rev() {
+                if let Some(character) = text[index..].chars().next() {
+                    out.push((character, true));
+                }
+            }
+        } else {
+            for character in text[run.clone()].chars() {
+                out.push((character, false));
+            }
+        }
+    }
+    out
+}
+
 pub fn draw_face(
     target: &Surface,
     x: i32,
@@ -262,9 +309,14 @@ pub fn draw_face(
     }
     let mut pen = (x as i64) << 6;
     let mut previous: Option<char> = None;
-    for character in text.chars() {
+    for (character, right_to_left) in visual_order(text, true) {
+        /* Kerning is a pair of neighbours in LOGICAL order; inside a reversed
+         * run the neighbour relationship is different, so a right-to-left
+         * character takes its advance and no kern until shaping exists. */
         if let Some(left) = previous {
-            pen += face.kerning(left, character) as i64;
+            if !right_to_left {
+                pen += face.kerning(left, character) as i64;
+            }
         }
         let glyph = face.glyph(character);
         let glyph_x = (pen >> 6) as i32 + glyph.bearing_x as i32;

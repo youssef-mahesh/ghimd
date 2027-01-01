@@ -41,6 +41,27 @@
              dir="ltr" and a first strong character of L
     #latin   unchanged, byte for byte
 
+  #rtlpara (added after the first baseline, because the first three lines cannot
+  prove order without an Arabic glyph - every Arabic code point draws the same
+  single pixel, so reversing them changes nothing a frame can see). In an RTL
+  paragraph "abc مرحبا def" must come out, left to right, as "def", then the five
+  Arabic marks, then "abc" - the two Latin runs swapped around the Arabic one.
+
+  MEASURED, with unicode-bidi in and the paragraph direction hardcoded to LTR in
+  the port (crates/type/src/text.rs, visual_order): #latin, #arabic and #rtl are
+  byte for byte the same marks as the baseline - (24,3) (44,2) (59,2) (80,2)
+  (97,2); (24,3) (44,2) (59,2) (80,1) (93,1) (107,1) (121,1) (135,1) (156,2)
+  (173,2); (26,1) (39,1) (53,1) (67,1) (81,1) - so UAX#9 changes nothing where
+  the paragraph is LTR, which is the correct answer and the one that says the
+  algorithm is not disturbing Latin.
+
+  #rtlpara is the line that shows what is missing: it comes out with exactly
+  #arabic's marks, "abc" then the Arabic then "def", because the paragraph
+  direction never reaches the port - litehtml knows the element is dir="rtl" and
+  the paint call carries only the string. That is the next step and it is named
+  here rather than left to look like a bidi failure: the algorithm is in, the
+  base direction is not plumbed.
+
   The columns of ink are the measurement, sampled as runs rather than points: the
   leftmost and rightmost column carrying ink on each line, and the ink width.
 -->
@@ -53,4 +74,9 @@
   <div id="latin"  class="line" style="top:40px"  dir="ltr">abc def</div>
   <div id="arabic" class="line" style="top:100px" dir="ltr">abc مرحبا def</div>
   <div id="rtl"    class="line" style="top:160px" dir="ltr">مرحبا</div>
+  <!-- The line that can be measured without an Arabic glyph: in an RTL
+       paragraph the two Latin runs swap sides around the Arabic one, and Latin
+       glyphs leave ink where it can be read. Expected visual order, left to
+       right: "def", then the Arabic run (five 1-pixel marks), then "abc". -->
+  <div id="rtlpara" class="line" style="top:220px" dir="rtl">abc مرحبا def</div>
 </body></html>

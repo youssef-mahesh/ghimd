@@ -7,6 +7,8 @@
 
 #![no_std]
 
+extern crate alloc;
+
 pub mod atlas;
 pub mod text;
 

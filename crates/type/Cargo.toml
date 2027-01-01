@@ -13,6 +13,7 @@ path = "src/lib.rs"
 font = { package = "ghimd-font", path = "../font" }
 tokens = { path = "../tokens", package = "ghimd-tokens" }
 gfx = { path = "../gfx", package = "ghimd-gfx" }
+unicode-bidi = { version = "0.3.18", default-features = false, features = ["hardcoded-data"] }
 
 [build-dependencies]
 fontdue = "0.9"
