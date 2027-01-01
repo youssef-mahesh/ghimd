@@ -609,6 +609,94 @@ jobs:
             build/scaling-serial.txt
           if-no-files-found: warn
 
+  # The same desktop at the two sizes the 1024x768 job does not cover: one
+  # smaller than the composition, one larger than it. The larger one is the case
+  # where the composition sits at an offset inside the screen rather than at the
+  # origin, which is the case the readback's offset was wrong for until the
+  # scaled path got its own.
+  scaling-sizes:
+    name: the same desktop at ${{ matrix.resolution }}
+    runs-on: ubuntu-24.04
+    timeout-minutes: 30
+    strategy:
+      fail-fast: false
+      matrix:
+        resolution: ["800x600", "1920x1080"]
+    steps:
+      - name: the system
+        uses: actions/checkout@v4
+
+      - name: the kernel
+        uses: actions/checkout@v4
+        with:
+          repository: youssef-mahesh/lubb
+          path: lubb
+
+      - name: the tools a boot needs
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y --no-install-recommends \
+            qemu-system-x86 ovmf mtools dosfstools fdisk xorriso
+
+      - name: rust
+        run: |
+          rustup show
+          rustup target add x86_64-unknown-none
+
+      - name: build the system
+        run: ./build.sh
+
+      - name: ask the bootloader for ${{ matrix.resolution }}
+        run: |
+          sed -i 's/resolution: 1280x800x32/resolution: ${{ matrix.resolution }}x32/' lubb/limine.conf
+          grep resolution lubb/limine.conf
+
+      - name: build the kernel and the image
+        run: |
+          mkdir -p lubb/build
+          cp build/program.elf lubb/build/program.elf
+          cp assets/fonts/IBMPlexSans-Regular.ttf lubb/build/PLEX.TTF
+          cd lubb
+          ./build.sh
+          ./tools/make-usb-image.sh
+
+      - name: boot it on that screen
+        run: |
+          python3 tools/ci-boot.py \
+            --ready "canvas and screen differ at " \
+            --image lubb/build/lubb-usb.img \
+            --iso lubb/build/kernel.iso \
+            --serial build/size-serial.log \
+            --log build/size-serial.txt \
+            --dump build/size-frame.ppm \
+            --timeout 300
+
+      - name: the kernel worked the surface out from that screen
+        run: |
+          grep -a "windows: the screen is " build/size-serial.txt
+          grep -a -q "windows: the screen is ${{ matrix.resolution }}," build/size-serial.txt || { echo "the kernel did not report a ${{ matrix.resolution }} screen"; exit 1; }
+
+      - name: the frame reached the screen, and the canvas and the screen agree
+        run: |
+          grep -a "canvas and screen differ at " build/size-serial.txt
+          differ=$(grep -a -o "canvas and screen differ at [0-9]*" build/size-serial.txt | awk '{print $NF}')
+          test -n "$differ" || { echo "the desktop never compared its canvas with the screen"; exit 1; }
+          test "$differ" = "0" || { echo "the canvas and the screen disagree about $differ pixels"; exit 1; }
+          grep -a -o "on screen [0-9]* px" build/size-serial.txt | tail -1
+
+      - name: the composition sits centred on that screen
+        run: python3 tools/check-borders.py --ppm build/size-frame.ppm
+
+      - name: keep the frame at that size
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: scaling-frame-${{ matrix.resolution }}
+          path: |
+            build/size-frame.ppm
+            build/size-serial.txt
+          if-no-files-found: warn
+
   smoltcp-fit-check:
     name: a maintained stack drives the same card
     runs-on: ubuntu-24.04
