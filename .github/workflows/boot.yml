@@ -425,6 +425,72 @@ jobs:
   # The assertions are the guest's own lines, one step each, so the step names
   # say what passed without anyone opening a log. A feature that builds on one
   # machine is not built, and that is the rule this job exists to keep.
+  # Stage five: sound.
+  #
+  # One boot with an HD Audio controller and its codec on the machine, and the
+  # codec's output recorded to a file. The assertion that matters most is the
+  # ring count: this driver spent three boots answering every verb through the
+  # immediate command interface while the command ring it was supposed to use
+  # consumed nothing, and a log line saying "vendor 0x1af40022" cannot tell the
+  # two roads apart. A count can.
+  sound:
+    name: an HD Audio codec, a command ring and a tone in a file
+    runs-on: ubuntu-24.04
+    container: ubuntu:25.10
+    timeout-minutes: 20
+    needs: boot
+    steps:
+      - name: the system
+        uses: actions/checkout@v4
+
+      - name: the image the other job proved
+        uses: actions/download-artifact@v4
+        with:
+          name: boot-image
+          path: boot-image
+
+      - name: the tools a boot needs
+        run: |
+          apt-get update
+          apt-get install -y --no-install-recommends qemu-system-x86 ovmf python3
+
+      - name: boot it with a codec, recording what the codec is given
+        run: |
+          python3 tools/ci-boot.py \
+            --image boot-image/lubb-usb.img \
+            --iso boot-image/kernel.iso \
+            --audio build/sound.wav \
+            --serial build/sound-serial.log \
+            --log build/sound-serial.txt \
+            --dump build/sound-frame.ppm \
+            --timeout 300
+
+      - name: the controller was found and its rings were programmed
+        run: |
+          grep -a "hda: controller at " build/sound-serial.txt
+          grep -a -q "hda: corb base reads " build/sound-serial.txt || { echo "the command ring's base was never programmed"; exit 1; }
+
+      - name: the command ring answered every verb and the side road answered none
+        run: |
+          grep -a "hda: verbs through the ring " build/sound-serial.txt
+          ring=$(grep -a -o "verbs through the ring [0-9]*" build/sound-serial.txt | awk '{print $NF}')
+          immediate=$(grep -a -o "through the immediate interface [0-9]*" build/sound-serial.txt | awk '{print $NF}')
+          test -n "$ring" || { echo "the driver never counted its verbs"; exit 1; }
+          test "$immediate" = "0" || { echo "$immediate verbs fell back to the immediate interface: the ring did not answer"; exit 1; }
+          test "$ring" -ge 18 || { echo "only $ring verbs went through the ring"; exit 1; }
+          echo "$ring verbs through the ring, none through the side road"
+
+      - name: the codec answered with the identity the controller reports
+        run: |
+          grep -a "hda: codec 0 vendor 0x1af40022" build/sound-serial.txt
+
+      - name: the path from the pin reaches a converter
+        run: |
+          grep -a "hda: the path from the pin " build/sound-serial.txt
+
+      - name: the stream ran to the end of its buffer and the recording holds the tone
+        run: python3 tools/check-wav.py --wav build/sound.wav --log build/sound-serial.txt
+
   smoltcp-fit-check:
     name: a maintained stack drives the same card
     runs-on: ubuntu-24.04

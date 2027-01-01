@@ -96,6 +96,17 @@ def boot(args) -> tuple:
             if args.network
             else ["-nic", "none"]
         ),
+        # A codec, when the job asks for one: QEMU's ICH9 HD Audio controller
+        # with its duplex codec, and a wav file for a backend so that what the
+        # codec was given can be measured afterwards instead of having to be
+        # listened to.
+        *(
+            ["-device", "ich9-intel-hda",
+             "-device", "hda-duplex,audiodev=snd",
+             "-audiodev", "wav,id=snd,path=%s" % args.audio]
+            if args.audio
+            else []
+        ),
         "-accel", accel,
         "-drive", "if=pflash,format=raw,unit=0,readonly=on,file=" + os.path.join(args.ovmf, "OVMF_CODE_4M.fd"),
         "-drive", "if=pflash,format=raw,unit=1,file=" + args.vars,
@@ -263,6 +274,8 @@ def main() -> int:
     parser.add_argument("--iso", default="", help="the bootable ISO the firmware starts from")
     parser.add_argument("--network", action="store_true",
                         help="give the guest the e1000e card on QEMU's user network")
+    parser.add_argument("--audio", default="",
+                        help="record the HD Audio codec's output to this wav file")
     parser.add_argument("--usb", action="store_true",
                         help="attach the image as a USB stick on a qemu-xhci controller")
     parser.add_argument("--cpu", default="", help="the processor model the guest is given")
