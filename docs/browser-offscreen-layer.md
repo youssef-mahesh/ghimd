@@ -61,6 +61,29 @@ parsed, so 8 MiB is 6% of the arena. If a machine ever presents 16 MB of free
 memory instead, the budget has to come down with it - it is a budget for this
 machine as measured, and the first number to re-take on different hardware.
 
+## How it is built, concretely
+
+Checked against the tree before writing this, so the next run does not rediscover
+it:
+
+- `abi::Surface::from_buffer(ptr, w, h, format)` already exists and the desktop
+  uses it for its own off-screen work, so a layer needs no new surface type.
+- `Surface::pointer_at` subtracts `origin_x`/`origin_y`, and `read`/`write`
+  refuse a point outside the surface. So a layer built as
+  `from_buffer(buffer, box.w, box.h, format).with_origin(box.x, box.y)` accepts
+  the same absolute screen coordinates every painter already passes, and clips
+  to its own box for free. That is the whole trick: the painters do not change.
+- the painters reach their surface through one `static mut TARGET: Option<Surface>`
+  in `prog/browser/src/main.rs`, so starting a layer is swapping that value and
+  ending one is swapping it back and compositing the buffer.
+
+What that means for the hook: litehtml needs to say "this element's subtree
+starts here and ends here", in the same two places clip-path already uses
+(`draw_background` for the element's own painting, `draw_children` for its
+children), with the box handed over. `opacity` itself is not in litehtml's
+property table either, so it arrives as patch 0006 in the same shape as 0003,
+0004 and 0005: a table entry carrying the value as text, plus the two hooks.
+
 ## The compositing operation, per customer
 
 | customer | what is in the buffer | how it lands on the screen |
