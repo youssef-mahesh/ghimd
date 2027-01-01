@@ -13,6 +13,10 @@
 
 #include "mbedtls/build_info.h"
 #include "mbedtls/ctr_drbg.h"
+/* mbedtls_debug_set_threshold: GCC 14 made an implicit function declaration
+ * an error rather than a warning, and the runner has GCC 14 while this machine
+ * has 11. The call compiled here and stopped the CI build there. */
+#include "mbedtls/debug.h"
 #include "mbedtls/entropy.h"
 #include "mbedtls/sha256.h"
 #include "mbedtls/ssl.h"
@@ -532,11 +536,14 @@ void ghimd_tls_probe(void)
             const mbedtls_x509_crt *peer = mbedtls_ssl_get_peer_cert(&live);
             uint32_t flags = 0;
             char why[256];
+            /* The const is cast away because 3.6 declares the first argument
+             * mutable and does not write through it. */
             int refused = peer == NULL
                 ? -1
                 : mbedtls_x509_crt_verify_with_profile(
-                      peer, &anchors, NULL, &mbedtls_x509_crt_profile_default,
-                      "wrong.example", &flags, NULL, NULL);
+                      (mbedtls_x509_crt *) peer, &anchors, NULL,
+                      &mbedtls_x509_crt_profile_default, "wrong.example", &flags,
+                      NULL, NULL);
             at = snprintf(line, sizeof line,
                           "tls: name check, wrong.example against the certificate "
                           "for example.com: %s, flags 0x%08lx\n",

@@ -51,6 +51,8 @@
  * trusted because it is in the bundle - and the default verification profile
  * still refuses SHA-1 for the signatures in a chain, so this widens what can be
  * read without widening what is accepted. */
+/* MBEDTLS_SHA1_C also sets PSA_WANT_ALG_SHA_1, through the legacy mapping in
+ * config_adjust_psa_superset_legacy.h, so it is not named here twice. */
 #define MBEDTLS_SHA1_C
 #define MBEDTLS_SHA256_C
 #define MBEDTLS_SHA512_C
@@ -114,7 +116,6 @@
 #define PSA_WANT_ALG_HKDF
 #define PSA_WANT_ALG_HKDF_EXTRACT
 #define PSA_WANT_ALG_HKDF_EXPAND
-#define PSA_WANT_ALG_SHA_1
 #define PSA_WANT_ALG_SHA_256
 #define PSA_WANT_ALG_SHA_384
 #define PSA_WANT_ALG_ECDH
