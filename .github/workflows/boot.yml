@@ -746,6 +746,7 @@ jobs:
       - name: boot it with the card, and let both stacks run
         run: |
           python3 tools/ci-boot.py \
+            --ready none \
             --network \
             --image lubb/build/lubb-usb.img \
             --iso lubb/build/kernel.iso \

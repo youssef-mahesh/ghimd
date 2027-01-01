@@ -180,7 +180,7 @@ def boot(args) -> tuple:
             # readback, which the program prints on its next frame, and a job
             # that dumps a second after "the frame is up" quits before that line
             # exists - which is exactly what its first run did.
-            if args.ready.encode() in log:
+            if args.ready == "none" or args.ready.encode() in log:
                 # The mouse, when the check asks for it: movement injected
                 # through the monitor, which is the same path a hand on a
                 # PS/2 mouse takes. A pointer that never moves is a driver that
@@ -281,7 +281,9 @@ def main() -> int:
     parser.add_argument("--network", action="store_true",
                         help="give the guest the e1000e card on QEMU's user network")
     parser.add_argument("--ready", default="program: the frame is up",
-                        help="the guest line to wait for before dumping the frame")
+                        help="the guest line to wait for before dumping the frame; "
+                             "'none' waits for the timeout instead, for a boot that is "
+                             "not about the desktop and must not fail for not reaching it")
     parser.add_argument("--audio", default="",
                         help="record the HD Audio codec's output to this wav file")
     parser.add_argument("--usb", action="store_true",
@@ -312,7 +314,7 @@ def main() -> int:
     text, dumped = boot(args)
     measured = measure(text, args.dump if dumped else "")
     print("measured: %s" % measured)
-    if not dumped:
+    if not dumped and args.ready != "none":
         # A boot that never printed the line it was waiting for is a failed
         # boot, not a quiet one. This returned zero and let the job's next step
         # discover the truth, which is how a job whose guest never reached the
