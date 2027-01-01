@@ -19,6 +19,21 @@ on:
 # depends on the author remembering to batch is not a gate. Queued runs cost
 # runner minutes; a cancelled one costs the whole point of having it.
 #
+# What this actually guarantees, measured on 1 Jan 2027 and not what the setting
+# suggests: cancel-in-progress false stops an IN-PROGRESS run being killed, but
+# GitHub keeps only one pending run per group. A third push inside one boot
+# cycle therefore drops the middle commit's run rather than queueing it - 19cf206
+# lost its gate exactly that way, with 84efefc in progress and b53265a queued.
+# So the gate covers THE TREE AT THE HEAD OF THE QUEUE, not every intermediate
+# commit. That is a property of the mechanism, not a fault, and it is fine for a
+# project where the tree is what matters.
+#
+# The habit that goes with it, since the token has no actions:write and a
+# cancelled run cannot be re-run from here: when a push lands inside a cycle
+# that is already running, the next commit message says that the previous
+# commit's gate is covered by this run. Then the record shows it was known
+# rather than missed.
+#
 # The group is per ref, so a push to one branch cannot cancel a run for another.
 concurrency:
   group: boot-${{ github.ref }}
