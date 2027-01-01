@@ -119,6 +119,80 @@ malloc(size_t size)
     return ghimd_alloc(size);
 }
 
+/* Three more the X.509 parser asks for. strchr and strstr are ordinary; inet_pton
+ * is here because mbedTLS checks an IP address against the subjectAltName, and a
+ * dotted quad is the only form this machine can be asked about. Anything else -
+ * IPv6, a name that is not an address - is answered "not an address", which is
+ * what the parser expects for a name it should compare as text. */
+char *
+strchr(const char *text, int wanted)
+{
+    while (*text != '\0') {
+        if (*text == (char) wanted) {
+            return (char *) text;
+        }
+        text++;
+    }
+    return wanted == 0 ? (char *) text : 0;
+}
+
+char *
+strstr(const char *haystack, const char *needle)
+{
+    size_t length = 0;
+    while (needle[length] != '\0') {
+        length++;
+    }
+    if (length == 0) {
+        return (char *) haystack;
+    }
+    while (*haystack != '\0') {
+        size_t index = 0;
+        while (index < length && haystack[index] == needle[index]) {
+            index++;
+        }
+        if (index == length) {
+            return (char *) haystack;
+        }
+        haystack++;
+    }
+    return 0;
+}
+
+int
+inet_pton(int family, const char *text, void *out)
+{
+    unsigned char *bytes = (unsigned char *) out;
+    int part;
+    int at = 0;
+    if (family != 2 /* AF_INET */) {
+        return 0;
+    }
+    for (part = 0; part < 4; part++) {
+        int value = 0;
+        int digits = 0;
+        while (text[at] >= '0' && text[at] <= '9') {
+            value = value * 10 + (text[at] - '0');
+            at++;
+            digits++;
+            if (value > 255 || digits > 3) {
+                return 0;
+            }
+        }
+        if (digits == 0) {
+            return 0;
+        }
+        bytes[part] = (unsigned char) value;
+        if (part < 3) {
+            if (text[at] != '.') {
+                return 0;
+            }
+            at++;
+        }
+    }
+    return text[at] == '\0' ? 1 : 0;
+}
+
 /* mbedTLS's platform layer zeroes a buffer it is about to free, and on a system
  * with no libc that is ours to write. The volatile store is the point: a compiler
  * is entitled to delete a plain loop that writes to memory nobody reads again,
