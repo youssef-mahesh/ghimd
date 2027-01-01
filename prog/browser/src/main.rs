@@ -365,7 +365,7 @@ const LAYER_MAX_BYTES: usize = 8 * 1024 * 1024;
 /// says so in its header. When it is not 0 the serial line says so too, before
 /// anything is drawn, so a frame can never be mistaken for a test of the real
 /// budget.
-const LAYER_CEILING_FOR_MEASUREMENT: usize = 170000;
+const LAYER_CEILING_FOR_MEASUREMENT: usize = 0;
 
 static mut SCREEN_SURFACE: Option<Surface> = None;
 static mut LAYER_DEPTH: usize = 0;
