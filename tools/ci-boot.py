@@ -312,6 +312,14 @@ def main() -> int:
     text, dumped = boot(args)
     measured = measure(text, args.dump if dumped else "")
     print("measured: %s" % measured)
+    if not dumped:
+        # A boot that never printed the line it was waiting for is a failed
+        # boot, not a quiet one. This returned zero and let the job's next step
+        # discover the truth, which is how a job whose guest never reached the
+        # desktop reported "boot it" as a success and only failed two steps
+        # later, on a line that could not exist.
+        print("the guest never printed %r, so no frame was dumped and this boot is not proved" % args.ready)
+        return 1
 
     if "frame_fnv1a" in measured:
         print("frame %s: fnv1a %s (recorded, not asserted - the desktop animates)" % (args.dump, measured["frame_fnv1a"]))
