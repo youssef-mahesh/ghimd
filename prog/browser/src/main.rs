@@ -288,7 +288,7 @@ extern "C" fn emit(text: *const u8, length: usize) {
 /// The page this program paints: his own site, with its stylesheet inside it,
 /// because there is no fetch here yet. It is embedded rather than served, and
 /// docs/browser-port.md says why and what that costs.
-const PAGE: &[u8] = include_bytes!("../page/index.html");
+const PAGE: &[u8] = include_bytes!("../page/filter-probe.html");
 /// His portrait, the same bytes the site serves at
 /// /assets/opt/portrait-560.webp. Bundled because this stack has no fetch: the
 /// asset travels with the page until a file system and a network are in place.

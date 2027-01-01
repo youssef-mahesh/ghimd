@@ -1,0 +1,65 @@
+<!doctype html>
+<!--
+  filter probe: the fourth and last layer customer.
+
+  A filter is the one customer the layer's design does not fit. Opacity, a
+  positioned descendant and a mask all work because the layer is seeded from the
+  screen: a pixel the subtree never painted gives the screen back unchanged. A
+  convolution over that buffer would mix the background into the element and
+  bleed it outward at full strength, which is not what filter: blur does. So the
+  filter needs a content buffer with its own coverage, premultiplied, padded by
+  the radius with transparency, and composited with a per-pixel alpha.
+
+  What the boxes differ by, stated before measuring: four boxes, same size, same
+  colour (#ffffff on the page's black), differing only in position and in one
+  declaration.
+
+    #control 200x100 at (20,20), no filter. The reference.
+    #zero    200x100 at (260,20), filter: blur(0px). A no-op filter must be byte
+             identical to the control at the same offsets - 20000 pixels, 0
+             different. This is the identity test for the filter path, the same
+             test the opaque layer had to pass.
+    #blurred 200x100 at (20,200), filter: blur(8px).
+
+  PREDICTED for #blurred, computed on the host from the exact integer pipeline
+  the shadow already uses - blur/2 is sigma, k is the smallest odd integer with
+  k*k >= blur*blur+1, which is 9 here, so half is 4, and three box passes each
+  way with a truncating divide. The box is white on black, so the composited
+  value at a column IS the blurred coverage: white at alpha a over black is a.
+
+    x:    14   16   18   20   22   24   26   28   32   40  120
+    y=250: 29   57   95  137  178  212  235  247  255  255  255
+
+  The shape that says it is a blur and not a clip or a shift: 255 in the middle,
+  a symmetric ramp outside the element's own edge at x=20 (137 is half the
+  element at its edge, which is what a blur of an edge must give), and 0 by
+  x=8 where the kernel reaches no further.
+
+  #shadow  200x100 at (20,400), filter: drop-shadow(8px 8px 0 rgba(255,0,0,1)).
+             A zero-blur shadow is an offset copy of the element's coverage, so
+             it is exact and needs no kernel: (240,420) red (255,0,0), outside
+             the element and inside the offset copy; (100,450) white, the
+             element drawn over its own shadow; (10,410) black, outside both.
+
+  BASELINE, measured on the build that carries this page and no filter support,
+  so the probe is honest about what it is looking at. All four boxes are sharp:
+    #blurred row 250: (14) (0,0,0)  (18) (0,0,0)  (19) (0,0,0)  (20) (255,255,255)
+                      (21) (255,255,255)  (24) (255,255,255)  (120) (255,255,255)
+    #control row 70:  (19) (0,0,0)  (20) (255,255,255)  (219) (255,255,255)  (220) (0,0,0)
+    #zero against #control: 20000 pixels compared, 20000 identical - true today
+    for the trivial reason that neither has a filter, and it has to stay true
+    once the filter path exists, which is why it is here.
+    #shadow: (240,420) (0,0,0), (100,450) (255,255,255), (10,410) (0,0,0) - no red
+    anywhere, the declaration ignored.
+  That frame is the control the filter has to change.
+-->
+<html><head><meta charset="utf-8"><style>
+  html, body { margin: 0; padding: 0; background: #000000; }
+  .box { position: absolute; width: 200px; height: 100px; background: #ffffff; }
+</style></head>
+<body>
+  <div id="control" class="box" style="left:20px;top:20px"></div>
+  <div id="zero"    class="box" style="left:260px;top:20px;filter:blur(0px)"></div>
+  <div id="blurred" class="box" style="left:20px;top:200px;filter:blur(8px)"></div>
+  <div id="shadow"  class="box" style="left:20px;top:400px;filter:drop-shadow(8px 8px 0 rgba(255,0,0,1))"></div>
+</body></html>
