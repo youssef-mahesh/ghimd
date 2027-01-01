@@ -1,0 +1,83 @@
+Applies to: litehtml v0.10, commit 9bc84b8b8d15a4e50f18b327aa30955048b441c2
+Files: include/litehtml/string_id.h, include/litehtml/css_properties.h,
+src/css_properties.cpp, src/style.cpp
+
+litehtml has no `filter` property, so `filter: blur(8px)` never reached the port
+and every filtered element on the web was drawn as if the declaration were not
+there. This is the same pure table entry as box-shadow, clip-path, mask-image and
+opacity: the declaration is carried through as its own text and the embedder
+reads it from the element's computed style with get_filter().
+
+Nothing here parses the value. `blur()` and `drop-shadow()` are the embedder's
+business, and an embedder that cannot apply a filter ignores the string - which
+is what this tree did before the patch existed, so the patch changes no frame on
+its own.
+
+The reason it is text and not a parsed length is the one recorded for opacity: a
+filter's arguments are a list of functions with lengths, colours and offsets
+inside them, and a length parser would take the whole declaration apart wrongly.
+The port has its own parser with a known-answers table for exactly this.
+
+--- a/include/litehtml/string_id.h
++++ b/include/litehtml/string_id.h
+@@ -282,6 +282,7 @@
+ 	_box_shadow_,
+ 	_clip_path_,
+ 	_mask_image_,
++	_filter_,
+ 	_opacity_,
+ 	_z_index_,
+ 	_float_,
+--- a/include/litehtml/css_properties.h
++++ b/include/litehtml/css_properties.h
+@@ -40,6 +40,7 @@
+ 		string					m_box_shadow;
+ 		string					m_clip_path;
+ 		string					m_mask_image;
++		string					m_filter;
+ 		string					m_opacity;
+ 		css_length				m_z_index;
+ 		vertical_align			m_vertical_align;
+@@ -180,6 +181,7 @@
+ 		const string& get_box_shadow() const;
+ 		const string& get_clip_path() const;
+ 		const string& get_mask_image() const;
++		const string& get_filter() const;
+ 		const string& get_opacity() const;
+ 		void set_box_sizing(box_sizing mBoxSizing);
+ 
+@@ -392,6 +394,11 @@
+ 		return m_mask_image;
+ 	}
+ 
++	inline const string& css_properties::get_filter() const
++	{
++		return m_filter;
++	}
++
+ 	inline const string& css_properties::get_opacity() const
+ 	{
+ 		return m_opacity;
+--- a/src/css_properties.cpp
++++ b/src/css_properties.cpp
+@@ -23,6 +23,7 @@
+ 	m_box_shadow	 = el->get_property<string>( _box_shadow_,		false,	"",						 offset(m_box_shadow));
+ 	m_clip_path		 = el->get_property<string>( _clip_path_,		false,	"",						 offset(m_clip_path));
+ 	m_mask_image	 = el->get_property<string>( _mask_image_,		false,	"",						 offset(m_mask_image));
++	m_filter	 = el->get_property<string>( _filter_,			false,	"",						 offset(m_filter));
+ 	m_opacity		 = el->get_property<string>( _opacity_,			false,	"",						 offset(m_opacity));
+ 	m_overflow		 = (overflow)			el->get_property<int>( _overflow_,		false,	overflow_visible,		 offset(m_overflow));
+ 	m_text_align	 = (text_align)			el->get_property<int>( _text_align_,		true,	text_align_left,			offset(m_text_align));
+--- a/src/style.cpp
++++ b/src/style.cpp
+@@ -449,6 +449,10 @@
+ 	// has no float property, and its length parser would read "0.5" as half a
+ 	// pixel. The embedder parses the number, which also means the embedder's own
+ 	// known-answers test covers it.
++	case _filter_:
++		add_parsed_property(name, property_value(get_repr(value, 0, -1, true), important));
++		break;
++
+ 	case _opacity_:
+ 		add_parsed_property(name, property_value(get_repr(value, 0, -1, true), important));
+ 		break;
