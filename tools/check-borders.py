@@ -67,9 +67,13 @@ def main():
     args = parser.parse_args()
 
     found = bands(args.ppm)
-    print("%s %dx%d: bands top %d, bottom %d, left %d, right %d"
+    # The frame and the four counts go out first, every time, pass or fail: the
+    # value of this script is not the verdict but the next person being able to
+    # see what it saw. A check that prints only "failed" costs another boot to
+    # find out what the number was.
+    print("%s %dx%d: bands top %d, bottom %d, left %d, right %d (tolerance %d)"
           % (args.ppm, found["width"], found["height"], found["top"],
-             found["bottom"], found["left"], found["right"]))
+             found["bottom"], found["left"], found["right"], args.tolerance))
     ok = True
     if abs(found["top"] - found["bottom"]) > args.tolerance:
         print("the composition is not centred vertically: %d rows above it and %d below"
@@ -79,6 +83,10 @@ def main():
         print("the composition is not centred horizontally: %d columns left of it and %d right"
               % (found["left"], found["right"]))
         ok = False
+    if not ok:
+        print("measured %s (%dx%d): top %d, bottom %d, left %d, right %d"
+              % (args.ppm, found["width"], found["height"], found["top"],
+                 found["bottom"], found["left"], found["right"]))
     return 0 if ok else 1
 
 
