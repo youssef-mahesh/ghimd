@@ -174,6 +174,54 @@ Each of the four is a region of the same page with its predicted pixels in the
 page's header, sampled in one frame, plus the opaque-layer identity test above
 as the frame's control.
 
+## The filter, decided before the code: it needs a different layer
+
+The three customers that are in - opacity, positioned descendants and their union
+box, and a mask - all share one property: the layer is **seeded from the screen**.
+That is what makes them cheap. A group composited at alpha `a` is
+`layer*a + screen*(1-a)`, and a pixel the subtree never painted gives the screen
+back unchanged, so no per-pixel alpha has to be tracked through the painters.
+
+A `filter` breaks that assumption, and the break is the whole design:
+
+- Blur is a convolution over the element's *own* rendering. If the layer starts
+  as a copy of the screen, the convolution mixes the background into the result,
+  and the element's edge bleeds the background outward at full strength. A blurred
+  white box on a black page would come out as a soft black-to-white ramp where the
+  page should show through around it.
+- So the filter customer needs the layer to hold the subtree's **content**, with
+  its own alpha, not a copy of what was underneath.
+
+Decision, and what it costs:
+
+1. The layer gains a second buffer for the filter path only: content pixels plus a
+   coverage byte per pixel, both starting at zero. The existing customers keep the
+   screen-seeded buffer and are not touched, so nothing already measured changes.
+2. The convolution runs on **premultiplied** values. A box blur is a weighted sum,
+   and summing straight-alpha colour weights an absent pixel's colour into the
+   result; premultiplying first and dividing out after is the only version that is
+   linear. The mask's per-pixel path already shows the composite can take an alpha
+   per pixel, so the composite does not need a new shape - only a premultiplied
+   source.
+3. Edge handling: the buffer is padded by the blur radius with transparent pixels,
+   so the edge falls off instead of being clamped, and the padded rect is what
+   composites. This is the union-box lesson again: a rect that is too small does
+   not show a smaller blur, it shows a cut-off one.
+4. The kernel is the three-pass box already written for `box-shadow`
+   (`ghimd_shadow_blur`), because three boxes approximate a Gaussian and that
+   arithmetic is already measured at worst 3.9 levels against sigma 8. A second
+   kernel would be a second thing to prove for no gain.
+5. `drop-shadow` shares it: blur the content's coverage, offset it, colour it, and
+   composite it under the content. Same convolution, different composite order.
+6. No float crosses the boundary (see `docs/browser-port.md`): the radius and the
+   padding go across as integers.
+
+What this cannot do, stated now rather than found later: a filter on an element
+whose descendants overflow its box still needs the union box, and the padded
+union may exceed the per-layer ceiling on a large element - in which case the
+filter is declined by name on the serial line, exactly as the layer declines
+today, rather than approximated.
+
 ## What it does not do
 
 - no layer for a partial rectangle: the layer is the element's border box, so an
