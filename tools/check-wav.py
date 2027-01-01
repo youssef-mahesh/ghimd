@@ -54,9 +54,17 @@ def main():
     if peak < 4000:
         print("peak is %d, far below the 8000 the tone was written at" % peak)
         ok = False
-    if position * 10 < length * 9:
-        print("the stream stopped at %d of %d bytes, short of its buffer" % (position, length))
+    # The position is asserted to have moved, not to have reached the end. It is
+    # QEMU that advances it, on the host's clock, and a guest spinning in a tight
+    # loop starves the timer that moves it: the same driver reported 46008 of
+    # 48000 on one machine and 4116 on another while both recordings held the
+    # tone. What it proves is that the stream ran and the codec consumed this
+    # buffer; what proves the tone is the samples above.
+    if position == 0:
+        print("the stream's own position never moved: it never played")
         ok = False
+    print("the stream moved %d of %d bytes while the driver watched (%.0f%%)"
+          % (position, length, 100.0 * position / length))
     return 0 if ok else 1
 
 

@@ -488,8 +488,21 @@ jobs:
         run: |
           grep -a "hda: the path from the pin " build/sound-serial.txt
 
-      - name: the stream ran to the end of its buffer and the recording holds the tone
+      - name: the stream ran and the recording holds the tone
         run: python3 tools/check-wav.py --wav build/sound.wav --log build/sound-serial.txt
+
+      # A red run has to be readable. The first sound job failed on its last step
+      # and the log it left behind was a line of output; the guest's own serial
+      # and the recording are what the next reader needs, and they are small.
+      - name: keep the guest's log and the recording
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: sound-log
+          path: |
+            build/sound-serial.txt
+            build/sound.wav
+          if-no-files-found: warn
 
   smoltcp-fit-check:
     name: a maintained stack drives the same card
