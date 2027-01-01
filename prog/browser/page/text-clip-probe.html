@@ -1,0 +1,70 @@
+<!doctype html>
+<!--
+  text-clip probe: does a clip-path cut text, and how.
+
+  Two earlier attempts measured nothing, and both failures are worth keeping in
+  view because they were the same mistake twice: text in this port is painted
+  with its BASELINE at the top of the element's content box, so its glyphs sit
+  ABOVE that line. A probe that puts text at the top of a box and looks inside
+  the box finds nothing, with or without a clip. So every text element here has
+  20 px of padding above it, which puts the glyphs at y 104..122 inside a box
+  that starts at y 100.
+
+  What the frames differ by, stated before measuring: the three boxes are the
+  same size, the same position on the stage, the same string, the same font and
+  the same padding. #static has no clip, #cut has `inset(0 round 60px)` and
+  #exact has `inset(0 100px 0 0)`. The only difference between each clipped box
+  and the control is its clip, so anything missing from a clipped box that is
+  present in the control is the clip and nothing else.
+
+    #static box 200x100 at (20,100), no clip: the control, proving the text is
+            drawn at all in this markup
+    #cut    box 200x100 at (260,100), clip-path: inset(0 round 60px)
+            => the shape is the box with 60 px corners. At the glyph rows
+            (y 104..122) the corner insets x by 60 - sqrt(60^2 - dy^2), which is
+            34 px at y=106 and 13 px at y=120, so the shape's left edge is at
+            x 294 at the top of the glyphs and x 273 at their baseline. The
+            shape's BOUNDING box is the whole element, x 260..460.
+            dark pixels in (262,104)-(292,122): 0 means the text is cut to the
+            shape; more than 0 means it is cut only to the shape's box.
+            dark pixels in (320,104)-(380,122): the text inside the shape.
+    #exact  box 200x100 at (500,100), clip-path: inset(0 100px 0 0), which keeps
+            x 500..600. The shape and its bounding box are the same rectangle.
+            dark pixels in (604,104)-(660,122): 0 means the rectangle cut the
+            text exactly.
+            dark pixels in (505,104)-(595,122): the text inside the rectangle.
+
+  What the boot said, 1280x800, one frame, dark = every channel below 140:
+    #static control  (22,104)..(210,122)      520 dark pixels
+    #cut    bbox-only (262,104)..(292,122)    104 dark pixels
+    #cut    inside    (320,104)..(380,122)    197 dark pixels
+    #exact  right of  (604,104)..(660,122)      0 dark pixels
+    #exact  inside    (505,104)..(595,122)    292 dark pixels
+
+  So, measured rather than assumed:
+    - text under a clip is drawn, and the clip reaches it: the control draws 520
+      dark pixels over the whole line, and the clipped boxes draw only where
+      their shape allows;
+    - under a RECTANGLE the cut is exact: 0 dark pixels past x=600, where the
+      shape ends, and 292 inside it;
+    - under a ROUNDED shape the cut is the shape's bounding box and not the
+      shape: 104 dark pixels sit in x 262..292, which the rounded corner
+      excludes and the bounding box includes.
+
+  That last number is the approximation the clip-path commit named, now with a
+  count behind it. The offscreen layer is what removes it.
+-->
+<html><head><meta charset="utf-8"><style>
+  html, body { margin: 0; padding: 0; }
+  .box { position: absolute; width: 200px; height: 100px; background: #ffffff; }
+  .text { padding-top: 20px; font-size: 20px; color: #000000; }
+  #static { left: 20px;  top: 100px; }
+  #cut    { left: 260px; top: 100px; clip-path: inset(0 round 60px); }
+  #exact  { left: 500px; top: 100px; clip-path: inset(0 100px 0 0); }
+</style></head>
+<body>
+  <div id="stage" style="position:absolute;left:0;top:0;width:900px;height:260px;background:#ffffff"></div>
+  <div id="static" class="box"><div class="text">MMMMMMMMMM</div></div>
+  <div id="cut" class="box"><div class="text">MMMMMMMMMM</div></div>
+  <div id="exact" class="box"><div class="text">MMMMMMMMMM</div></div>
+</body></html>
