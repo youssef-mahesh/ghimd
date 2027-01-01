@@ -274,22 +274,13 @@ jobs:
   # decodes. A green here means a key pressed on a USB keyboard reached the
   # kernel on a machine with no PS/2 path at all.
   #
-  # EXPECTED TO FAIL until stage two of the seven - USB HID keyboard and mouse -
-  # lands, and this exemption is part of that stage's definition of done: the
-  # stage is not finished until this job passes without it. It is exempt rather
-  # than deleted because the assertions are already written and they are the
-  # right ones; it is exempt rather than left red because a permanently red
-  # master teaches everyone to ignore red, and then a real regression hides in
-  # the noise it made. Exempted 1 January 2027.
-  #
-  # What is actually missing, from lubb's docs/stages.md: no HID device is found
-  # at all. `first_hid_port` in kernel/src/drivers/xhci.rs requires speed == 3,
-  # which is high speed only, so the full-speed keyboard QEMU attaches is
-  # invisible to it, and the keyboard path behind that selection has never run
-  # against a device.
+  # Exempted for a few hours on 1 January 2027, and the exemption is gone again
+  # in the commit that made it pass: the bulk transfer path was reading the event
+  # ring directly instead of draining the queue the keyboard's poll puts back
+  # what it does not own, so the stick's completion was taken by the poll and the
+  # transfer waited out its timeout. lubb 67fa2e3.
   usb-keyboard:
     name: a keyboard on a machine with no PS/2 controller
-    continue-on-error: true
     runs-on: ubuntu-24.04
     container: ubuntu:25.10
     timeout-minutes: 20
