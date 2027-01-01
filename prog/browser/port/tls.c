@@ -295,7 +295,7 @@ void ghimd_tls_probe(void)
      * not the same thing as a ClientHello, and the difference is in the bytes. */
     {
         size_t index = 0;
-        size_t limit = sink.written < 96 ? sink.written : 96;
+        size_t limit = sink.written < 176 ? sink.written : 176;
         while (index < limit) {
             int column = 0;
             int row = snprintf(line, sizeof line, "tls: hello ");

@@ -86,6 +86,13 @@
 #define PSA_WANT_KEY_TYPE_RSA_KEY_PAIR_BASIC
 #define PSA_WANT_KEY_TYPE_RSA_PUBLIC_KEY
 #define MBEDTLS_SSL_KEEP_PEER_CERTIFICATE
+/* Two extensions the first ClientHello did not carry, and a 1.3 server will not
+ * accept a hello without them: key_share is written only when the ephemeral key
+ * exchange mode is enabled (ssl_tls13_client.c guards every extension on it), and
+ * server_name only when SNI is. The record went from 61 bytes to what the next
+ * boot prints; the bytes are the proof, not this comment. */
+#define MBEDTLS_SSL_TLS1_3_KEY_EXCHANGE_MODE_EPHEMERAL_ENABLED
+#define MBEDTLS_SSL_SERVER_NAME_INDICATION
 
 /* PSA gets its randomness from the machine too. TLS 1.3 runs on PSA, PSA's own
  * generator wants a platform entropy source, and this system has none by design,
