@@ -677,6 +677,29 @@ pub extern "C" fn _start() -> ! {
     if height < 0 {
         say("browser: DEFECT, the page did not lay out\n");
     }
+    // The trust line, on the screen rather than in a log. It is built where the
+    // outcome is known - the C port - and painted here, because the log is for
+    // the machine and the screen is for the person: a padlock that implies the
+    // whole check ran is a lie when half of it did not.
+    {
+        extern "C" {
+            fn ghimd_tls_summary(out: *mut u8, size: usize) -> i32;
+        }
+        let mut line = [0u8; 128];
+        let length = unsafe { ghimd_tls_summary(line.as_mut_ptr(), line.len()) };
+        if length > 0 {
+            let text = &line[..length as usize];
+            let band = 26i32;
+            let top = screen_height as i32 - band;
+            unsafe {
+                ghimd_paint_rect(0, top, screen_width as i32, band, 0x14161a_ff);
+                ghimd_paint_text(12, top + 18, text.as_ptr(), text.len(), 15, 400, 0xffff_ffff);
+            }
+            say("browser: the trust line is ");
+            say_number(text.len());
+            say(" bytes\n");
+        }
+    }
     // A browser keeps its page on the screen, and a frame that exists for the
     // two milliseconds between the last paint and the exit is a frame nobody
     // can photograph. The hold is a counted spin, not a timer: the kernel has

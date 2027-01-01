@@ -218,6 +218,37 @@ static void probe_sha256(char *line, size_t size)
 }
 
 
+/* The sentence the screen shows, built here because this is where the outcome
+ * is known. A browser that says "secure" while skipping half the check is the
+ * lie this whole file is written against, so the line says both halves: what was
+ * verified and what was not. It starts at the honest default and is replaced
+ * only by an outcome that earned it. */
+static char tls_line[128] = "TLS not checked";
+static unsigned long tls_line_length = 16;
+
+static void set_line(const char *text)
+{
+    unsigned long at = 0;
+    while (at + 1 < sizeof tls_line && text[at] != '\0') {
+        tls_line[at] = text[at];
+        at++;
+    }
+    tls_line[at] = '\0';
+    tls_line_length = at;
+}
+
+/* Read by the program and painted: the log is for the machine, the screen is for
+ * the person. */
+int ghimd_tls_summary(unsigned char *out, unsigned long size)
+{
+    unsigned long at = 0;
+    while (at < tls_line_length && at < size) {
+        out[at] = (unsigned char) tls_line[at];
+        at++;
+    }
+    return (int) at;
+}
+
 /* The trust anchors: Mozilla's root list, compiled into the image by build.rs
  * from vendor/mozilla-cacert/cacert.pem. A browser that cannot name what it
  * trusts is a browser that trusts everything, and a VERIFY_NONE that says so in
@@ -483,8 +514,14 @@ void ghimd_tls_probe(void)
         int outcome = handshake_over_socket(&conf, "example.com", 11, "example.com");
         if (outcome != 0) {
             say("tls: DEFECT, the verified handshake did not complete\n", 49);
+            set_line("TLS not verified - the certificate did not check out");
             return;
         }
+        /* Verified, and the half that is not: this machine has no clock it
+         * trusts, so MBEDTLS_HAVE_TIME is off and the validity dates in the
+         * chain are not checked at all. The line says so rather than leaving a
+         * padlock to imply otherwise. */
+        set_line("TLS 1.3 verified to a bundled anchor  -  dates not checked: no clock");
         /* The name check, asked a question it can answer wrongly. This is the
          * same function the SSL layer calls, on the certificate the server
          * actually sent: the handshake above proves the layer passed the right
