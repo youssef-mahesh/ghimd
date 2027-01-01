@@ -32,8 +32,8 @@ use core::alloc::{GlobalAlloc, Layout};
 /// frame once something real allocates; 4 MiB + 1 MiB was tried first and moved
 /// the page by one level in 515706 pixels, which is the arena budget, not the
 /// allocator, and is written up in docs/browser-port.md.
-pub const PERSISTENT_BYTES: usize = 256 * 1024;
-pub const FRAME_BYTES: usize = 256 * 1024;
+pub const PERSISTENT_BYTES: usize = 1024 * 1024;
+pub const FRAME_BYTES: usize = 4 * 1024 * 1024;
 
 static mut PERSISTENT_BASE: usize = 0;
 static mut PERSISTENT_USED: usize = 0;

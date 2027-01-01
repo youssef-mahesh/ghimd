@@ -30,6 +30,8 @@ void ghimd_paint_rect(int x, int y, int width, int height, unsigned int rgba);
 void ghimd_paint_text(int x, int baseline, const char *text, size_t length, int px, int weight,
                       unsigned int rgba);
 void ghimd_set_text_direction(int right_to_left);
+void ghimd_bidi_order(const char *text, int length, const int *ends, int count, int right_to_left,
+                      int *order);
 int ghimd_text_width(const char *text, size_t length, int px, int weight);
 void ghimd_paint_image(int x, int y, int width, int height, const unsigned char *pixels,
                        int source_width, int source_height);
@@ -937,6 +939,11 @@ public:
         return (litehtml::pixel_t) ghimd_text_width(text, length, px, weight);
     }
 
+    void bidi_order(const char *text, int length, const int *ends, int count, bool right_to_left,
+                    int *order) override
+    {
+        ghimd_bidi_order(text, length, ends, count, right_to_left ? 1 : 0, order);
+    }
     void set_text_direction(bool right_to_left) override
     {
         ghimd_set_text_direction(right_to_left ? 1 : 0);

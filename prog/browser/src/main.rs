@@ -1408,6 +1408,38 @@ pub extern "C" fn ghimd_image_bytes(
 
 /// litehtml's text, through the same type the desktop draws with.
 #[no_mangle]
+/// The visual order of one line's items, for litehtml's line box.
+///
+/// `text` is the line's text parts concatenated in logical order, `ends[i]` is
+/// the byte offset where item i ends, and `order` is filled with the item
+/// indices left to right. The items are not joined and nothing about them
+/// changes here - only which of them comes first.
+#[no_mangle]
+pub extern "C" fn ghimd_bidi_order(
+    text: *const u8,
+    length: i32,
+    ends: *const i32,
+    count: i32,
+    right_to_left: i32,
+    order: *mut i32,
+) {
+    if text.is_null() || ends.is_null() || order.is_null() || count <= 0 || length <= 0 {
+        return;
+    }
+    // SAFETY: litehtml passes its own line's buffers, valid for this call.
+    let bytes = unsafe { core::slice::from_raw_parts(text, length as usize) };
+    let Ok(line) = core::str::from_utf8(bytes) else {
+        return;
+    };
+    let count = count as usize;
+    let ends = unsafe { core::slice::from_raw_parts(ends, count) };
+    let order = unsafe { core::slice::from_raw_parts_mut(order, count) };
+    let items = ty::text::item_visual_order(line, ends, right_to_left == 0);
+    for index in 0..count {
+        order[index] = items.get(index).copied().unwrap_or(index as i32);
+    }
+}
+
 /// The direction of the text run the container is about to draw, set by the port
 /// from the element's `direction` or its `dir` attribute (patch 0009).
 static mut TEXT_RTL: i32 = 0;

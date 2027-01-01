@@ -295,6 +295,46 @@ pub fn visual_order(text: &str, base_ltr: bool) -> alloc::vec::Vec<(char, bool)>
     out
 }
 
+/// The order one line's items are placed in, left to right.
+///
+/// `text` is the line's text parts concatenated in logical order and `ends[i]`
+/// is the byte offset where item i ends, so item i covers [ends[i-1], ends[i]).
+/// The runs come from UAX#9 over the whole line; an item belongs to the run its
+/// first byte falls in, and inside a right-to-left run the items are reversed.
+/// Nothing about an item changes - its element, font and colour travel with it -
+/// which is the whole point of ordering items rather than joining their text.
+pub fn item_visual_order(text: &str, ends: &[i32], base_ltr: bool) -> alloc::vec::Vec<i32> {
+    use unicode_bidi::{BidiInfo, Level};
+    let mut out = alloc::vec::Vec::with_capacity(ends.len());
+    let base = if base_ltr { Level::ltr() } else { Level::rtl() };
+    let bidi = BidiInfo::new(text, Some(base));
+    if bidi.paragraphs.is_empty() {
+        for index in 0..ends.len() {
+            out.push(index as i32);
+        }
+        return out;
+    }
+    let para = &bidi.paragraphs[0];
+    let (_levels, runs) = bidi.visual_runs(para, para.range.clone());
+    for run in runs {
+        let rtl = bidi.levels[run.start].is_rtl();
+        let mut members: alloc::vec::Vec<i32> = alloc::vec::Vec::new();
+        let mut start = 0i32;
+        for (index, end) in ends.iter().enumerate() {
+            let item_start = start;
+            start = *end;
+            if item_start >= run.start as i32 && item_start < run.end as i32 {
+                members.push(index as i32);
+            }
+        }
+        if rtl {
+            members.reverse();
+        }
+        out.extend(members);
+    }
+    out
+}
+
 pub fn draw_face(
     target: &Surface,
     x: i32,

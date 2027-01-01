@@ -1,0 +1,159 @@
+Applies to: litehtml v0.10, commit 9bc84b8b8d15a4e50f18b327aa30955048b441c2
+Files: include/litehtml/document_container.h, include/litehtml/line_box.h,
+src/line_box.cpp
+
+A line's order is a property of the whole line, and until now nothing in this
+engine had the whole line at once when it decided where things went: each text
+fragment was placed as it arrived, left to right, and the port's draw_text was
+called per fragment. So UAX#9 could not run anywhere - not in the port, which
+sees a word at a time, and not in the layout, which placed as it went.
+
+line_box::finish is the first moment the line exists as a list of items, so the
+reorder happens there. The items are NOT joined: each keeps its own element, its
+own font, its own colour and its own box, and only their order on the line
+changes. The text parts are concatenated only to give the algorithm something to
+analyse, and `ends` maps the concatenation back to items, so the embedder returns
+a permutation of item indices and nothing else. That is the difference between
+this and buffering the line in the paint path, which would pass a probe of plain
+text and lose the styling of the first real page.
+
+The container hook `bidi_order` defaults to the identity, so an embedder with no
+bidi - and every existing embedder - draws exactly what it drew before.
+
+--- a/include/litehtml/document_container.h
++++ b/include/litehtml/document_container.h
+@@ -42,6 +42,17 @@
+ 		// draw_text's signature, because every embedder implements draw_text and
+ 		// an embedder that does not care about bidi should not have to change.
+ 		virtual void				set_text_direction(bool /*right_to_left*/) {}
++
++		// The visual order of one line's items, from the embedder's bidi
++		// implementation. `text` is the line's text parts concatenated in logical
++		// order; `ends[i]` is the byte offset in `text` where item i ends, so item
++		// i covers [ends[i-1], ends[i]); `order` is filled with the item indices in
++		// the order they should be placed, left to right. The default is the
++		// identity, so an embedder with no bidi draws the line as it always did.
++		virtual void				bidi_order(const char* /*text*/, int /*length*/, const int* /*ends*/, int count, bool /*right_to_left*/, int* order)
++		{
++			for(int i = 0; i < count; i++) order[i] = i;
++		}
+ 		virtual pixel_t				pt_to_px(float pt) const = 0;
+ 		virtual pixel_t				get_default_font_size() const = 0;
+ 		virtual const char*			get_default_font_name() const = 0;
+--- a/include/litehtml/line_box.h
++++ b/include/litehtml/line_box.h
+@@ -173,6 +173,10 @@
+ 		void	y_shift(pixel_t shift);
+ 		
+ 		std::list< std::unique_ptr<line_box_item> >	finish(bool last_box, const containing_block_context &containing_block_size);
++		// Puts this line's items in visual order. Called once, when the line is
++		// complete: the order is a property of the whole line, and until `finish`
++		// there is no whole line to order.
++		void	reorder_bidi();
+ 		std::list< std::unique_ptr<line_box_item> > new_width(pixel_t left, pixel_t right);
+ 		std::shared_ptr<render_item> 		get_last_text_part() const;
+ 		std::shared_ptr<render_item> 		get_first_text_part() const;
+--- a/src/line_box.cpp
++++ b/src/line_box.cpp
+@@ -4,6 +4,10 @@
+ #include "render_item.h"
+ #include "types.h"
+ #include <algorithm>
++#include <vector>
++#include "el_text.h"
++#include "document.h"
++#include "document_container.h"
+ 
+ //////////////////////////////////////////////////////////////////////////////////////////
+ 
+@@ -215,8 +219,90 @@
+ 	}
+ }
+ 
++void litehtml::line_box::reorder_bidi()
++{
++	// The line's text parts, in logical order, concatenated; and where each ends.
++	std::vector<line_box_item*> parts;
++	std::vector<int> ends;
++	string text;
++	bool rtl = false;
++	bool direction_known = false;
++	for(auto& item : m_items)
++	{
++		if(item->get_type() != line_box_item::type_text_part)
++		{
++			continue;
++		}
++		line_box_item* raw = item.get();
++		// type_text_part is the guarantee that the source element is an el_text,
++		// and this build has no RTTI (patch 0001), so the cast is static.
++		el_text* text_el = static_cast<el_text*>(raw->get_el()->src_el().get());
++		string piece;
++		text_el->get_text(piece);
++		text += piece;
++		ends.push_back((int) text.length());
++		parts.push_back(raw);
++		if(!direction_known)
++		{
++			element::ptr parent = text_el->parent();
++			if(parent)
++			{
++				const string& direction = parent->css().get_direction();
++				if(direction == "rtl")
++				{
++					rtl = true;
++					direction_known = true;
++				}
++				else if(direction == "ltr")
++				{
++					direction_known = true;
++				}
++				else
++				{
++					const char* dir = parent->get_attr("dir");
++					if(dir != nullptr && dir[0] == 'r' && dir[1] == 't' && dir[2] == 'l' && dir[3] == 0)
++					{
++						rtl = true;
++						direction_known = true;
++					}
++				}
++			}
++		}
++	}
++	if(parts.empty())
++	{
++		return;
++	}
++	document::ptr doc = parts.front()->get_el()->src_el()->get_document();
++	if(!doc)
++	{
++		return;
++	}
++	std::vector<int> order(parts.size());
++	for(size_t i = 0; i < parts.size(); i++)
++	{
++		order[i] = (int) i;
++	}
++	doc->container()->bidi_order(text.c_str(), (int) text.length(), ends.data(), (int) parts.size(), rtl, order.data());
++	// Place the items left to right in the order the embedder gave back. Each
++	// keeps its own width, its own element and its own style; only the order of
++	// the boxes on the line changes.
++	pixel_t x = m_left;
++	for(int index : order)
++	{
++		if(index < 0 || index >= (int) parts.size())
++		{
++			continue;
++		}
++		line_box_item* item = parts[index];
++		item->place_to(x, m_top);
++		x += item->width();
++	}
++}
++
+ std::list< std::unique_ptr<litehtml::line_box_item> > litehtml::line_box::finish(bool last_box, const containing_block_context &containing_block_size)
+ {
++	reorder_bidi();
+ 	std::list< std::unique_ptr<line_box_item> > ret_items;
+ 	bool									  finished_with_break = false;
+ 
