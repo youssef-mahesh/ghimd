@@ -1,0 +1,54 @@
+<!doctype html>
+<!--
+  position: fixed probe. The question is not whether a fixed bar looks right at the
+  top of an unscrolled page - absolute does that too - but whether a fixed element
+  is placed against the viewport when its ancestor is positioned. CSS says a fixed
+  element ignores its ancestors' offsets (unless a transform or filter makes the
+  ancestor a containing block), and that is measurable today, with no scrolling.
+
+    #container  position:relative at (200,300), 400x300, light grey
+      #fixed    position:fixed    at (0,0), 120x40, red    -> expect it at (20,20)
+      #absolute position:absolute at (0,0), 120x40, green  -> expect it at (220,320)
+    #below      a blue block at y=1000, 400x100
+                the document is 2000 px tall and the screen is 800, so this block
+                is off the screen and nothing scrolls to it - which is the other
+                half of the answer: what the browser does with the rest of the page.
+
+  What the boot said, 1280x800, sampled in 255 levels:
+    (20,20)   (255,0,0)     the fixed bar is at the viewport's top left, not at its
+                            parent's (200,300) - so a fixed element ignores its
+                            ancestor's offset here, which is what CSS says it does
+    (220,320) (0,170,0)     the absolute child is at its parent's corner
+    (400,400) (221,221,221) the container's #dddddd
+    (50,50)   (255,255,255) outside both bars
+  A first version of this page put the 2000 px block before the container, which
+  pushed the container 2300 px down and off the screen; the fixed bar still landed
+  at (20,20) with its parent far below, which is the same answer arrived at by
+  accident, and the page was fixed rather than the accident kept.
+  Not tested, because it cannot be: what "fixed" means once the document scrolls.
+  There is no scrolling, so the part of the page below the screen is simply not
+  drawn, and this probe says nothing about it.
+-->
+<html><head><meta charset="utf-8"><style>
+  html, body { margin: 0; padding: 0; background: #ffffff; }
+  #container { position: relative; left: 200px; top: 300px; width: 400px; height: 300px;
+               background: #dddddd; }
+  #fixed { position: fixed; left: 0; top: 0; width: 120px; height: 40px; background: #ff0000; }
+  #absolute { position: absolute; left: 0; top: 0; width: 120px; height: 40px;
+              background: #00aa00; }
+  #below { position: absolute; left: 0; top: 1000px; width: 400px; height: 100px;
+           background: #0000ff; }
+  #tall { height: 2000px; }
+</style></head>
+<body>
+  <div id="container">
+    <div id="fixed"></div>
+    <div id="absolute"></div>
+  </div>
+  <!-- The tall block comes after the container on purpose: the first version put it
+       first, which pushed the container 2300 px down and off the screen, so the
+       probe measured nothing about the container. It still proved the fixed child
+       lands at the viewport top while its parent is far below it. -->
+  <div id="tall"></div>
+  <div id="below"></div>
+</body></html>
