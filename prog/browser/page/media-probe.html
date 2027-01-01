@@ -1,0 +1,36 @@
+<!doctype html>
+<!--
+  Three boxes, black by default, each recoloured by one media query, to measure
+  whether litehtml understands the range syntax the page's stylesheet uses.
+
+  The answer, from one boot at 1280x800: all three apply. #range (255,0,0),
+  #classic (0,255,0), #pixel (0,0,255), page background (255,255,255). So
+  `@media (width>=80rem)` is understood, the page's xl: rules are in force, and
+  the layout measured at 1280 is the variant the page intends.
+-->
+<!--
+  Does litehtml understand the media query range syntax the page's stylesheet
+  uses? Its breakpoints are written `@media (width>=80rem)`, not
+  `(min-width:1280px)`, and if only the classic form parses then every xl: rule
+  on the real page is dropped and the layout being measured is the wrong
+  variant. Three boxes, all black by default, each recoloured by one query:
+    #range   red    under @media (width>=80rem)
+    #classic green  under @media (min-width:1280px)
+    #pixel   blue   under @media (min-width: 1280px) with a space
+  A box that stays black is a query that did not apply.
+-->
+<html><head><meta charset="utf-8"><style>
+  body { margin: 0; padding: 0; background: #ffffff; }
+  .box { width: 300px; height: 100px; }
+  #range { background-color: #000000; }
+  @media (width>=80rem) { #range { background-color: #ff0000; } }
+  #classic { background-color: #000000; }
+  @media (min-width:1280px) { #classic { background-color: #00ff00; } }
+  #pixel { background-color: #000000; }
+  @media (min-width: 1280px) { #pixel { background-color: #0000ff; } }
+</style></head>
+<body>
+  <div id="range" class="box"></div>
+  <div id="classic" class="box"></div>
+  <div id="pixel" class="box"></div>
+</body></html>

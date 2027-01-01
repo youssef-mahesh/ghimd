@@ -35,6 +35,8 @@ int ghimd_decode_webp(const unsigned char *bytes, size_t length, unsigned char *
                       int *width, int *height);
 int ghimd_image_bytes(const char *url, size_t length, const unsigned char **bytes,
                       size_t *out_length);
+void *lexbor_malloc(size_t size);
+void *lexbor_free(void *block);
 }
 
 namespace {
@@ -301,6 +303,414 @@ static void paint_gradient_box(const litehtml::background_layer &layer, float or
     }
 }
 
+/* Two C strings, compared by value: the url in the DOM is not the same pointer
+ * as the one the image cache kept. */
+static bool same_text(const char *a, const char *b)
+{
+    if (a == nullptr || b == nullptr) return false;
+    while (*a != '\0' && *a == *b) { a++; b++; }
+    return *a == *b;
+}
+
+static bool is_space(char c)
+{
+    return c == ' ' || c == '\t' || c == '\n' || c == '\r';
+}
+
+/* How many images and how many pieces of text a masked element holds. */
+static void collect_content(const std::shared_ptr<litehtml::render_item> &item, int &images, int &texts)
+{
+    if (!item) return;
+    if (item->src_el() != nullptr) {
+        if (item->src_el()->is_text()) {
+            litehtml::string text;
+            item->src_el()->get_text(text);
+            for (size_t i = 0; i < text.length(); i++) {
+                if (!is_space(text[i])) { texts++; break; }
+            }
+        } else {
+            const char *tag = item->src_el()->get_tagName();
+            if (tag != nullptr && tag[0] == 'i' && tag[1] == 'm' && tag[2] == 'g' && tag[3] == '\0') {
+                images++;
+            }
+        }
+    }
+    for (const auto &child : item->children()) {
+        collect_content(child, images, texts);
+    }
+}
+
+/* ---- masks --------------------------------------------------------------
+ *
+ * The page fades its hero photograph into the background on three sides with
+ * `mask-image`, on three nested wrappers around one <img>. litehtml has no
+ * mask support in any file, so nothing tells the port that an element is
+ * masked; the port reads the inline style itself and applies the mask where
+ * the masked element holds exactly one image and no text. That fold is exact:
+ * the mask multiplies the image's alpha and the image is what is drawn.
+ *
+ * Where a masked element holds text or more than one image, the mask is not
+ * applied and the element is named on the serial line. A mask guessed at for
+ * a subtree is a plausible frame that is wrong everywhere it is not checked,
+ * which is worse than a gap that is written down. When those names add up,
+ * the answer is a mask hook in litehtml and an offscreen layer, not a better
+ * guess here.
+ *
+ * Nested masks multiply, which is what the CSS does: three wrappers with a
+ * fade each are one fade with all three in it.
+ */
+struct mask_layer {
+    litehtml::position box;
+    float origin_x;
+    float origin_y;
+    float axis_x;
+    float axis_y;
+    gradient_ramp ramp;
+    /* The images this wrapper actually contains. A mask applies to its own
+     * subtree, not to everything its box happens to cover: the first version
+     * tested the box alone and masked the full-screen space photograph, which
+     * merely lies underneath it, so a band of the page went dark. */
+    const char *urls[8];
+    int url_count;
+};
+
+static mask_layer mask_layers[8];
+static int mask_layer_count = 0;
+
+static const char *find_text(const char *hay, const char *needle)
+{
+    if (needle[0] == '\0') return hay;
+    for (const char *at = hay; *at != '\0'; at++) {
+        const char *a = at;
+        const char *b = needle;
+        while (*a != '\0' && *b != '\0' && *a == *b) { a++; b++; }
+        if (*b == '\0') return at;
+    }
+    return nullptr;
+}
+
+static int read_number(const char **at)
+{
+    int value = 0;
+    while (**at >= '0' && **at <= '9') {
+        value = value * 10 + (**at - '0');
+        (*at)++;
+    }
+    return value;
+}
+
+/* #rgb, #rrggbb, #rrggbbaa, rgb(), rgba(), transparent, and the two names the
+ * page uses. Returns false on anything else, and the caller declines. */
+static bool parse_colour(const char **at, litehtml::web_color &out)
+{
+    const char *p = *at;
+    while (is_space(*p)) p++;
+    if (*p == '#') {
+        p++;
+        int digits = 0;
+        unsigned int value = 0;
+        while ((*p >= '0' && *p <= '9') || (*p >= 'a' && *p <= 'f') || (*p >= 'A' && *p <= 'F')) {
+            char c = *p;
+            unsigned int nibble = (c >= '0' && c <= '9') ? (unsigned int) (c - '0')
+                                 : (unsigned int) ((c | 0x20) - 'a' + 10);
+            value = value * 16 + nibble;
+            digits++;
+            p++;
+        }
+        if (digits == 3) {
+            unsigned int r = (value >> 8) & 0xf, g = (value >> 4) & 0xf, b = value & 0xf;
+            out = litehtml::web_color((litehtml::byte) (r * 17), (litehtml::byte) (g * 17),
+                                      (litehtml::byte) (b * 17), 255);
+        } else if (digits == 6 || digits == 8) {
+            unsigned int r = (value >> (digits == 8 ? 24 : 16)) & 0xff;
+            unsigned int g = (value >> (digits == 8 ? 16 : 8)) & 0xff;
+            unsigned int b = (value >> (digits == 8 ? 8 : 0)) & 0xff;
+            unsigned int a = digits == 8 ? (value & 0xff) : 255;
+            out = litehtml::web_color((litehtml::byte) r, (litehtml::byte) g, (litehtml::byte) b,
+                                      (litehtml::byte) a);
+        } else {
+            return false;
+        }
+        *at = p;
+        return true;
+    }
+    if (find_text(p, "transparent") == p) {
+        out = litehtml::web_color(0, 0, 0, 0);
+        *at = p + 11;
+        return true;
+    }
+    if (find_text(p, "rgb") == p) {
+        while (*p != '(' && *p != '\0') p++;
+        if (*p == '\0') return false;
+        p++;
+        int channel[4] = {0, 0, 0, 255};
+        int count = 0;
+        while (count < 4 && *p != '\0' && *p != ')') {
+            while (is_space(*p) || *p == ',') p++;
+            if (*p == ')') break;
+            int value = read_number(&p);
+            if (*p == '%') {
+                value = value * 255 / 100;
+                p++;
+            }
+            channel[count++] = value;
+        }
+        while (*p != ')' && *p != '\0') p++;
+        if (*p == ')') p++;
+        if (count >= 4 && channel[3] <= 1 && channel[3] > 0) {
+            /* rgba(0, 0, 0, 0.35): the fourth channel is a fraction when the
+             * author wrote a decimal and the parser above read the integer 0.
+             * The decimal is read here instead, from the text before the ')'. */
+            const char *back = p;
+            while (back > *at && *(back - 1) != ',') back--;
+            float fraction = 0.0f;
+            bool seen_point = false;
+            float scale = 0.1f;
+            const char *q = back;
+            while (is_space(*q)) q++;
+            while ((*q >= '0' && *q <= '9') || *q == '.') {
+                if (*q == '.') {
+                    seen_point = true;
+                } else if (seen_point) {
+                    fraction += (float) (*q - '0') * scale;
+                    scale *= 0.1f;
+                }
+                q++;
+            }
+            channel[3] = (int) (fraction * 255.0f + 0.5f);
+        }
+        if (count >= 1) {
+            int alpha = count >= 4 ? channel[3] : 255;
+            if (alpha < 0) alpha = 0;
+            if (alpha > 255) alpha = 255;
+            out = litehtml::web_color((litehtml::byte) channel[0], (litehtml::byte) channel[1],
+                                      (litehtml::byte) channel[2], (litehtml::byte) alpha);
+            *at = p;
+            return true;
+        }
+        return false;
+    }
+    if (find_text(p, "black") == p) {
+        out = litehtml::web_color(0, 0, 0, 255);
+        *at = p + 5;
+        return true;
+    }
+    if (find_text(p, "white") == p) {
+        out = litehtml::web_color(255, 255, 255, 255);
+        *at = p + 5;
+        return true;
+    }
+    return false;
+}
+
+/* The stops of `mask-image: linear-gradient(...)`, read out of an inline
+ * style. The box fixes the line: a direction with no angle is enough for
+ * every mask on this page, and an angle or a length stop is declined. */
+static bool parse_mask_gradient(const char *style, const litehtml::position &box, mask_layer &layer)
+{
+    const char *at = find_text(style, "mask-image");
+    if (at == nullptr) return false;
+    at = find_text(at, "linear-gradient(");
+    if (at == nullptr) return false;
+    at += 16;
+
+    bool to_right = false, to_left = false, to_top = false, vertical = true;
+    if (find_text(at, "to right") == at) { to_right = true; vertical = false; at += 8; }
+    else if (find_text(at, "to left") == at) { to_left = true; vertical = false; at += 7; }
+    else if (find_text(at, "to top") == at) { to_top = true; at += 6; }
+    else if (find_text(at, "to bottom") == at) { at += 9; }
+
+    gradient_ramp ramp;
+    ramp.count = 0;
+    ramp.repeating = false;
+    float offsets[16];
+    bool has_offset[16];
+    int count = 0;
+    while (*at != '\0' && *at != ')' && count < 16) {
+        while (is_space(*at) || *at == ',') at++;
+        if (*at == ')' || *at == '\0') break;
+        litehtml::web_color colour;
+        if (!parse_colour(&at, colour)) return false;
+        while (is_space(*at)) at++;
+        bool positioned = false;
+        float offset = 0.0f;
+        if (find_text(at, "calc(") == at) {
+            /* calc(100% - 150px), which is how this page writes the stops of
+             * its bottom fade: the only shape here is 100% minus a length, so
+             * that is what is read, against the axis the gradient runs along. */
+            at += 5;
+            float base = 0.0f;
+            float minus = 0.0f;
+            while (*at != '\0' && *at != ')') {
+                while (is_space(*at)) at++;
+                if (*at == '-') {
+                    at++;
+                    minus = (float) read_number(&at);
+                    if (*at == 'p') at++;
+                    if (*at == 'x') at++;
+                } else if (*at >= '0' && *at <= '9') {
+                    int number = read_number(&at);
+                    if (*at == '%') {
+                        at++;
+                        base = (float) number / 100.0f;
+                    } else {
+                        base = (float) number;
+                    }
+                } else {
+                    at++;
+                }
+            }
+            if (*at == ')') at++;
+            float axis = vertical ? (float) box.height : (float) box.width;
+            if (axis > 0.0f) {
+                offset = base - minus / axis;
+                if (offset < 0.0f) offset = 0.0f;
+                if (offset > 1.0f) offset = 1.0f;
+                positioned = true;
+            }
+        } else if (*at >= '0' && *at <= '9') {
+            int percent = read_number(&at);
+            if (*at == '%') {
+                at++;
+                offset = (float) percent / 100.0f;
+                positioned = true;
+            }
+        }
+        float alpha = (float) colour.alpha / 255.0f;
+        ramp.stops[count].offset = offset;
+        ramp.stops[count].red = ((float) colour.red / 255.0f) * alpha;
+        ramp.stops[count].green = ((float) colour.green / 255.0f) * alpha;
+        ramp.stops[count].blue = ((float) colour.blue / 255.0f) * alpha;
+        ramp.stops[count].alpha = alpha;
+        ramp.stops[count].has_hint = false;
+        ramp.stops[count].hint = 0.0f;
+        offsets[count] = offset;
+        has_offset[count] = positioned;
+        count++;
+        while (*at != '\0' && *at != ',' && *at != ')') at++;
+    }
+    if (count < 2) return false;
+    /* CSS: a stop with no position takes the midpoint of its neighbours, and
+     * the first and last are 0 and 1. The page writes every stop with a
+     * percentage, so this is the fallback rather than the common path. */
+    if (!has_offset[0]) offsets[0] = 0.0f;
+    for (int i = 1; i < count; i++) {
+        if (!has_offset[i]) offsets[i] = (offsets[i - 1] + (i + 1 < count ? 1.0f : 1.0f)) / 2.0f;
+    }
+    if (!has_offset[count - 1]) offsets[count - 1] = 1.0f;
+    for (int i = 0; i < count; i++) ramp.stops[i].offset = offsets[i];
+    ramp.count = count;
+    ramp.first = ramp.stops[0].offset;
+    ramp.last = ramp.stops[count - 1].offset;
+
+    layer.ramp = ramp;
+    layer.box = box;
+    if (to_right) {
+        layer.origin_x = (float) box.x;
+        layer.origin_y = (float) box.y + (float) box.height / 2.0f;
+        layer.axis_x = (float) box.width;
+        layer.axis_y = 0.0f;
+    } else if (to_left) {
+        layer.origin_x = (float) box.x + (float) box.width;
+        layer.origin_y = (float) box.y + (float) box.height / 2.0f;
+        layer.axis_x = -(float) box.width;
+        layer.axis_y = 0.0f;
+    } else if (to_top) {
+        layer.origin_x = (float) box.x + (float) box.width / 2.0f;
+        layer.origin_y = (float) box.y + (float) box.height;
+        layer.axis_x = 0.0f;
+        layer.axis_y = -(float) box.height;
+    } else {
+        layer.origin_x = (float) box.x + (float) box.width / 2.0f;
+        layer.origin_y = (float) box.y;
+        layer.axis_x = 0.0f;
+        layer.axis_y = (float) box.height;
+    }
+    return true;
+}
+
+static float mask_factor_at(const mask_layer &layer, float x, float y)
+{
+    float length2 = layer.axis_x * layer.axis_x + layer.axis_y * layer.axis_y;
+    if (length2 <= 0.0001f) return 1.0f;
+    float t = ((x - layer.origin_x) * layer.axis_x + (y - layer.origin_y) * layer.axis_y) / length2;
+    unsigned int colour = ramp_color_at(layer.ramp, t);
+    return (float) (colour & 0xff) / 255.0f;
+}
+
+/* The urls of the images inside a masked element, in document order. */
+static void collect_image_urls(const std::shared_ptr<litehtml::render_item> &item,
+                               const char **urls, int &count, int limit)
+{
+    if (!item) return;
+    if (item->src_el() != nullptr && !item->src_el()->is_text()) {
+        const char *tag = item->src_el()->get_tagName();
+        if (tag != nullptr && tag[0] == 'i' && tag[1] == 'm' && tag[2] == 'g' && tag[3] == '\0'
+            && count < limit) {
+            const char *src = item->src_el()->get_attr("src");
+            if (src != nullptr) urls[count++] = src;
+        }
+    }
+    for (const auto &child : item->children()) {
+        collect_image_urls(child, urls, count, limit);
+    }
+}
+
+static void collect_masks(const std::shared_ptr<litehtml::render_item> &item, int offset_x, int offset_y)
+{
+    if (!item) return;
+    int x = offset_x + (int) item->pos().x;
+    int y = offset_y + (int) item->pos().y;
+    if (item->src_el() != nullptr) {
+        const char *style = item->src_el()->get_attr("style");
+        if (style != nullptr && find_text(style, "mask-image") != nullptr && mask_layer_count < 8) {
+            /* The parent's rule, and the reason for it: a mask folded into one
+             * image is exact; a mask applied to a subtree is a guess. So the
+             * subtree is counted first - exactly one image, no text - and a
+             * wrapper that fails the count is named and left unmasked. */
+            int images = 0;
+            int texts = 0;
+            collect_content(item, images, texts);
+            litehtml::position box(x + (int) item->get_paddings().left,
+                                   y + (int) item->get_paddings().top,
+                                   (int) item->width(), (int) item->height());
+            mask_layer layer;
+            layer.url_count = 0;
+            collect_image_urls(item, layer.urls, layer.url_count, 8);
+            /* Every image inside the wrapper, not only a wrapper that holds
+             * exactly one: a mask is a function of position, and each image in
+             * the subtree is painted separately, so folding it into each of
+             * them is exact. What still needs an offscreen layer is text or
+             * other content inside the masked element, and that is what the
+             * count below declines. */
+            if (images >= 1 && texts == 0 && layer.url_count >= 1
+                && parse_mask_gradient(style, box, layer)) {
+                mask_layers[mask_layer_count++] = layer;
+                say_number("mask: folded box x ", (long long) box.x);
+                say_number("mask: folded box y ", (long long) box.y);
+                say_number("mask: folded box w ", (long long) box.width);
+                say_number("mask: folded box h ", (long long) box.height);
+                say_number("mask: folded stops ", (long long) layer.ramp.count);
+            } else {
+                const char *name = item->src_el()->get_attr("class");
+                ghimd_say("mask: declined ", 15);
+                if (name != nullptr) {
+                    size_t length = 0;
+                    while (name[length] != '\0') length++;
+                    ghimd_say(name, length);
+                } else {
+                    ghimd_say(item->src_el()->get_tagName(), 4);
+                }
+                say_number("mask: declined images ", (long long) images);
+                say_number("mask: declined texts ", (long long) texts);
+            }
+        }
+    }
+    for (const auto &child : item->children()) {
+        collect_masks(child, x, y);
+    }
+}
+
 }  // namespace
 
 /// The weight in a font handle: four buckets, in the low three bits.
@@ -519,9 +929,69 @@ public:
         if (entry == nullptr) {
             return;
         }
-        ghimd_paint_image((int) layer.border_box.x, (int) layer.border_box.y,
-                          (int) layer.border_box.width, (int) layer.border_box.height,
-                          entry->pixels, entry->width, entry->height);
+        const litehtml::position &box = layer.border_box;
+        /* Every mask whose box covers this image multiplies its alpha: the
+         * page nests wrappers, so this is a product and not a choice. */
+        int covering[8];
+        int covering_count = 0;
+        const char *image_url = entry->url.c_str();
+        for (int i = 0; i < mask_layer_count; i++) {
+            const litehtml::position &mask = mask_layers[i].box;
+            bool inside = false;
+            for (int u = 0; u < mask_layers[i].url_count; u++) {
+                if (same_text(mask_layers[i].urls[u], image_url)) { inside = true; break; }
+            }
+            if (inside && box.x + box.width > mask.x && box.x < mask.x + mask.width
+                && box.y + box.height > mask.y && box.y < mask.y + mask.height) {
+                covering[covering_count++] = i;
+            }
+        }
+        if (covering_count == 0) {
+            ghimd_paint_image((int) box.x, (int) box.y, (int) box.width, (int) box.height,
+                              entry->pixels, entry->width, entry->height);
+            return;
+        }
+        size_t bytes = (size_t) entry->width * (size_t) entry->height * 4;
+        unsigned char *masked = (unsigned char *) lexbor_malloc(bytes);
+        if (masked == nullptr) {
+            ghimd_paint_image((int) box.x, (int) box.y, (int) box.width, (int) box.height,
+                              entry->pixels, entry->width, entry->height);
+            return;
+        }
+        for (int sy = 0; sy < entry->height; sy++) {
+            float at_y = (float) box.y
+                         + ((float) sy + 0.5f) * (float) box.height / (float) entry->height;
+            for (int sx = 0; sx < entry->width; sx++) {
+                size_t at = ((size_t) sy * (size_t) entry->width + (size_t) sx) * 4;
+                float at_x = (float) box.x
+                             + ((float) sx + 0.5f) * (float) box.width / (float) entry->width;
+                float factor = 1.0f;
+                for (int k = 0; k < covering_count; k++) {
+                    factor *= mask_factor_at(mask_layers[covering[k]], at_x, at_y);
+                }
+                masked[at + 0] = entry->pixels[at + 0];
+                masked[at + 1] = entry->pixels[at + 1];
+                masked[at + 2] = entry->pixels[at + 2];
+                masked[at + 3] = (unsigned char) ((float) entry->pixels[at + 3] * factor + 0.5f);
+            }
+        }
+        say_number("mask: applied to image ", (long long) covering_count);
+        {
+            /* What each mask contributed at the image's centre, so a wrong
+             * frame is one line of arithmetic rather than another guess. */
+            float centre_x = (float) box.x + (float) box.width / 2.0f;
+            float centre_y = (float) box.y + (float) box.height / 2.0f;
+            for (int k = 0; k < covering_count; k++) {
+                const mask_layer &layer = mask_layers[covering[k]];
+                say_number("mask:   layer ", (long long) covering[k]);
+                say_number("mask:   stops ", (long long) layer.ramp.count);
+                say_number("mask:   centre factor x1000 ",
+                           (long long) (mask_factor_at(layer, centre_x, centre_y) * 1000.0f));
+            }
+        }
+        ghimd_paint_image((int) box.x, (int) box.y, (int) box.width, (int) box.height, masked,
+                          entry->width, entry->height);
+        lexbor_free(masked);
     }
 
     void draw_solid_fill(litehtml::uint_ptr, const litehtml::background_layer &layer,
@@ -1027,6 +1497,12 @@ ghimd_render_page(litehtml::document_container *container, const char *html, siz
         ghimd_say("\n", 1);
     }
     ghimd_say("page: it is laid out\n", 22);
+
+    /* Masks are read from the DOM after layout and before the paint: the boxes
+     * only exist once the page is laid out, and the paint is what needs them. */
+    mask_layer_count = 0;
+    collect_masks(document->root_render(), 0, 0);
+    say_number("mask: wrappers folded ", (long long) mask_layer_count);
 
     document->draw((litehtml::uint_ptr) 0, 0, 0, 0);
     ghimd_say("page: it is painted\n", 21);
