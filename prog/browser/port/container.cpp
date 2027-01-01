@@ -471,10 +471,13 @@ static bool parse_colour(const char **at, litehtml::web_color &out)
             }
             if (count == 3) {
                 channel[3] = (int) (value * 255.0f + 0.5f);
-            } else {
+            } else if (count < 3) {
                 channel[count] = (int) (value + 0.5f);
             }
-            count++;
+            /* Four components at most: a fifth would write past the array, and a
+             * stack write past a colour is a crash in the middle of a page, which
+             * is what this cost once. */
+            if (count < 4) count++;
         }
         while (*p != ')' && *p != '\0') p++;
         if (*p == ')') p++;
