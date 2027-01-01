@@ -504,6 +504,98 @@ jobs:
             build/sound.wav
           if-no-files-found: warn
 
+  # Stage six: the same desktop on a screen that is not the one this was built on.
+  #
+  # The kernel works a window surface out from the screen, and the numbers it
+  # works out are asserted in the boot job - but only at 1280x800, which is the
+  # resolution limine.conf asks for. A surface that is right at one size and wrong
+  # at another is exactly the fault the stage exists to rule out, and it cannot be
+  # seen from a single boot. So this job builds the same tree with limine.conf
+  # asking for 1024x768 and reads the desktop's own counters there.
+  #
+  # The image is rebuilt rather than reused: the resolution is baked into the
+  # bootloader's configuration inside the image, so the artifact the boot job
+  # produced is a 1280x800 machine by construction.
+  scaling:
+    name: the same desktop at 1024x768
+    runs-on: ubuntu-24.04
+    timeout-minutes: 30
+    steps:
+      - name: the system
+        uses: actions/checkout@v4
+
+      - name: the kernel
+        uses: actions/checkout@v4
+        with:
+          repository: youssef-mahesh/lubb
+          path: lubb
+
+      - name: the tools a boot needs
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y --no-install-recommends \
+            qemu-system-x86 ovmf mtools dosfstools fdisk xorriso
+
+      - name: rust
+        run: |
+          rustup show
+          rustup target add x86_64-unknown-none
+
+      - name: build the system
+        run: ./build.sh
+
+      - name: ask the bootloader for a different screen
+        run: |
+          sed -i 's/resolution: 1280x800x32/resolution: 1024x768x32/' lubb/limine.conf
+          grep resolution lubb/limine.conf
+          if ! grep -q "resolution: 1024x768x32" lubb/limine.conf; then
+            echo "the resolution line did not change, so this job would measure the same machine as the boot job"
+            exit 1
+          fi
+
+      - name: build the kernel and the image
+        run: |
+          mkdir -p lubb/build
+          cp build/program.elf lubb/build/program.elf
+          cp assets/fonts/IBMPlexSans-Regular.ttf lubb/build/PLEX.TTF
+          cd lubb
+          ./build.sh
+          ./tools/make-usb-image.sh
+
+      - name: boot it on a 1024x768 screen
+        run: |
+          python3 tools/ci-boot.py \
+            --image lubb/build/lubb-usb.img \
+            --iso lubb/build/kernel.iso \
+            --serial build/scaling-serial.log \
+            --log build/scaling-serial.txt \
+            --dump build/scaling-frame.ppm \
+            --timeout 300
+
+      - name: the kernel worked the surface out from that screen
+        run: |
+          grep -a "windows: the screen is " build/scaling-serial.txt
+          grep -a -q "windows: the screen is 1024x768, so a window surface is 512x384 (192 frames)" build/scaling-serial.txt || { echo "the surface at 1024x768 is not the one the screen implies"; exit 1; }
+
+      - name: the frame reached the screen, and the canvas and the screen agree
+        run: |
+          grep -a "canvas and screen differ at " build/scaling-serial.txt
+          differ=$(grep -a -o "canvas and screen differ at [0-9]*" build/scaling-serial.txt | awk '{print $NF}')
+          test -n "$differ" || { echo "the desktop never compared its canvas with the screen"; exit 1; }
+          test "$differ" = "0" || { echo "the canvas and the screen disagree about $differ pixels"; exit 1; }
+          grep -a -o "on screen [0-9]* px" build/scaling-serial.txt | tail -1
+          grep -a -o "windows [0-9]*" build/scaling-serial.txt | tail -1
+
+      - name: keep the frame at that size
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: scaling-frame
+          path: |
+            build/scaling-frame.ppm
+            build/scaling-serial.txt
+          if-no-files-found: warn
+
   smoltcp-fit-check:
     name: a maintained stack drives the same card
     runs-on: ubuntu-24.04
