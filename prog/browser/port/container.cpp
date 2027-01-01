@@ -43,6 +43,8 @@ void ghimd_clip_set(int first_row, int rows, const int *from, const int *to,
 void ghimd_clip_clear(void);
 void ghimd_shadow_blur(int x, int y, int width, int height, int radius, int blur,
                         unsigned int rgba);
+int ghimd_layer_mask(int origin_x, int origin_y, int axis_x, int axis_y,
+                     const int *offsets, const unsigned char *alphas, int count);
 int ghimd_layer_begin(size_t element, int x, int y, int width, int height, int fallback_x,
                       int fallback_y, int fallback_width, int fallback_height, int alpha);
 void ghimd_layer_end(size_t element);
@@ -529,6 +531,14 @@ static float mask_factor_at(const mask_layer &layer, float x, float y)
     return (float) (colour & 0xff) / 255.0f;
 }
 
+/* Elements whose computed style carries a mask, and a COPY of its text: a
+ * pointer taken from css().get_mask_image() reached the layer in one build and
+ * vanished in the next, which is what a pointer into somebody else's storage
+ * looks like. */
+const void *mask_item_element[16];
+char mask_item_text[16][512];
+int mask_item_count = 0;
+
 /* The urls of the images inside a masked element, in document order. */
 static void collect_image_urls(const std::shared_ptr<litehtml::render_item> &item,
                                const char **urls, int &count, int limit)
@@ -559,6 +569,17 @@ static void collect_masks(const std::shared_ptr<litehtml::render_item> &item, in
          * style attribute never contains. The style attribute is still read as
          * a fallback for a build without the patch. */
         const litehtml::string &computed_mask = item->src_el()->css().get_mask_image();
+        if (!computed_mask.empty() && mask_item_count < 16) {
+            mask_item_element[mask_item_count] = item->src_el().get();
+            char *into = mask_item_text[mask_item_count];
+            const char *from = computed_mask.c_str();
+            size_t length = 0;
+            while (from[length] != '\0' && length < 511) length++;
+            for (size_t i = 0; i < length; i++) into[i] = from[i];
+            into[length] = '\0';
+            mask_item_count++;
+            say_number("mask: registered text length ", (long long) length);
+        }
         const char *style = item->src_el()->get_attr("style");
         const char *mask_text = nullptr;
         if (!computed_mask.empty()) {
@@ -1345,6 +1366,14 @@ public:
      * a decline safe rather than merely reported.
      */
     static const int layer_stack_capacity = 8;
+
+    const char *item_mask_text(const void *element)
+    {
+        for (int i = 0; i < mask_item_count; i++) {
+            if (mask_item_element[i] == element) return mask_item_text[i];
+        }
+        return nullptr;
+    }
     const void *layer_stack[layer_stack_capacity];
     int layer_depth = 0;
 
@@ -1373,6 +1402,31 @@ public:
             return;                 /* the layer said why */
         }
         layer_stack[layer_depth++] = element;
+        const char *mask_text = item_mask_text(element);
+        if (mask_text != nullptr) {
+            mask_layer layer;
+            if (parse_mask_gradient(mask_text, subtree, layer)) {
+                int offsets[16];
+                unsigned char alphas[16];
+                int count = layer.ramp.count < 16 ? layer.ramp.count : 16;
+                for (int i = 0; i < count; i++) {
+                    offsets[i] = (int) (layer.ramp.stops[i].offset * 1000.0f + 0.5f);
+                    float a = layer.ramp.stops[i].alpha * 255.0f;
+                    alphas[i] = (unsigned char) (a < 0.0f ? 0.0f : (a > 255.0f ? 255.0f : a));
+                }
+                const int took = ghimd_layer_mask((int) subtree.x, (int) subtree.y,
+                                                  (int) layer.axis_x, (int) layer.axis_y,
+                                                  offsets, alphas, count);
+                say_number("layer: mask took ", (long long) took);
+                say_number("layer: mask stops ", (long long) count);
+                if (count > 0) {
+                    say_number("layer: mask alpha 0 ", (long long) alphas[0]);
+                    say_number("layer: mask alpha last ", (long long) alphas[count - 1]);
+                }
+            } else {
+                ghimd_say("layer: mask not understood, drawn unmasked\n", 43);
+            }
+        }
         say_number("layer: opened alpha ", (long long) alpha);
         say_number("layer: opened box x ", (long long) subtree.x);
         say_number("layer: opened box y ", (long long) subtree.y);

@@ -615,6 +615,87 @@ static mut LAYER_RECT: [Rect; LAYER_MAX] = [Rect::NOTHING; LAYER_MAX];
 static mut LAYER_ALPHA: [u8; LAYER_MAX] = [255; LAYER_MAX];
 static mut LAYER_ELEMENT: [usize; LAYER_MAX] = [0; LAYER_MAX];
 
+/// A mask's coverage for the layer that is open, as a ramp along an axis.
+///
+/// The layer is seeded from the screen, so a per-pixel alpha is exactly a mask
+/// multiply: a pixel the subtree painted composites as layer*coverage +
+/// screen*(1-coverage), and a pixel it never painted gives back the screen
+/// unchanged. A mask therefore needs no compositing path of its own - it is the
+/// layer's alpha, made per-pixel instead of constant.
+static mut MASK_ACTIVE: bool = false;
+static mut MASK_ORIGIN_X: i32 = 0;
+static mut MASK_ORIGIN_Y: i32 = 0;
+static mut MASK_AXIS_X: i32 = 0;
+static mut MASK_AXIS_Y: i32 = 0;
+/* Offsets in thousandths of the gradient line: an integer on the wire, because
+ * a float argument crossing this boundary did not survive - the first call of
+ * this kind arrived with the pointer arguments shifted, so the mask was
+ * declined with "mask took 0" while both sides said the parse had succeeded.
+ * Integers are what every other extern here passes, and they arrive. */
+static mut MASK_OFFSETS: [i32; 16] = [0; 16];
+static mut MASK_ALPHAS: [u8; 16] = [0; 16];
+static mut MASK_COUNT: usize = 0;
+
+/// The ramp a mask's gradient resolves to, for the layer that is open now.
+#[no_mangle]
+pub extern "C" fn ghimd_layer_mask(
+    origin_x: i32,
+    origin_y: i32,
+    axis_x: i32,
+    axis_y: i32,
+    offsets: *const i32,
+    alphas: *const u8,
+    count: i32,
+) -> i32 {
+    if offsets.is_null() || alphas.is_null() || count <= 0 {
+        return 0;
+    }
+    let count = if count > 16 { 16 } else { count as usize };
+    // SAFETY: the container hands two arrays of `count` entries.
+    unsafe {
+        for index in 0..count {
+            MASK_OFFSETS[index] = *offsets.add(index);
+            MASK_ALPHAS[index] = *alphas.add(index);
+        }
+        MASK_COUNT = count;
+        MASK_ORIGIN_X = origin_x;
+        MASK_ORIGIN_Y = origin_y;
+        MASK_AXIS_X = axis_x;
+        MASK_AXIS_Y = axis_y;
+        MASK_ACTIVE = true;
+    }
+    1
+}
+
+/// The mask's alpha at one pixel, 0..255.
+#[inline]
+unsafe fn mask_coverage(x: i32, y: i32) -> u32 {
+    let axis_x = MASK_AXIS_X as f32;
+    let axis_y = MASK_AXIS_Y as f32;
+    let length2 = axis_x * axis_x + axis_y * axis_y;
+    if length2 <= 0.0001 || MASK_COUNT == 0 {
+        return 255;
+    }
+    let t = (((x as f32 + 0.5) - MASK_ORIGIN_X as f32) * axis_x
+        + ((y as f32 + 0.5) - MASK_ORIGIN_Y as f32) * axis_y)
+        / length2;
+    if t <= MASK_OFFSETS[0] as f32 / 1000.0 {
+        return MASK_ALPHAS[0] as u32;
+    }
+    for index in 1..MASK_COUNT {
+        if t <= MASK_OFFSETS[index] as f32 / 1000.0 {
+            let from_offset = MASK_OFFSETS[index - 1] as f32 / 1000.0;
+            let span = MASK_OFFSETS[index] as f32 / 1000.0 - from_offset;
+            let fraction = if span <= 0.0 { 1.0 } else { (t - from_offset) / span };
+            let from = MASK_ALPHAS[index - 1] as f32;
+            let to = MASK_ALPHAS[index] as f32;
+            let value = from + (to - from) * fraction;
+            return if value < 0.0 { 0 } else if value > 255.0 { 255 } else { value as u32 };
+        }
+    }
+    MASK_ALPHAS[MASK_COUNT - 1] as u32
+}
+
 /// Opens a group for `element`: 1 when a layer was started, 0 when it was
 /// declined, and a decline always says which element, why, and how big.
 /// Tries to open a layer over `rect`. Returns 0 and says why when it cannot.
@@ -763,7 +844,8 @@ pub extern "C" fn ghimd_layer_end(element: usize) {
             say("layer: pop for a different element than the push\n");
         }
         let rect = LAYER_RECT[slot];
-        let alpha = LAYER_ALPHA[slot] as u32;
+        let group_alpha = LAYER_ALPHA[slot] as u32;
+        let masked = MASK_ACTIVE;
         let Some(screen) = SCREEN_SURFACE.as_ref() else {
             return;
         };
@@ -786,9 +868,17 @@ pub extern "C" fn ghimd_layer_end(element: usize) {
             )
             .with_origin(below.x, below.y)
         };
-        if alpha > 0 {
+        if group_alpha > 0 || masked {
             for row in rect.y..rect.bottom() {
                 for column in rect.x..rect.right() {
+                    let alpha = if masked {
+                        mask_coverage(column, row) * group_alpha / 255
+                    } else {
+                        group_alpha
+                    };
+                    if alpha == 0 {
+                        continue;
+                    }
                     let foreground = layer.read(column, row);
                     if alpha >= 255 {
                         parent.write(column, row, foreground);
@@ -812,6 +902,7 @@ pub extern "C" fn ghimd_layer_end(element: usize) {
             }
         }
         TARGET = Some(parent);
+        MASK_ACTIVE = false;
     }
 }
 

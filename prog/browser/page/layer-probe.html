@@ -116,6 +116,41 @@
     strength. That is the next gap, and the fix is for the layer's box to be the
     union of the element's box and its descendants' boxes.
 
+  THE MASK, the fourth customer, measured:
+    #masked 200x100 at (20,500), opacity: 0.999 so a real layer exists, and
+    mask-image: linear-gradient(to right, #000 0%, transparent 100%). The layer
+    is seeded from the screen and composited with a per-pixel alpha instead of
+    the element's constant, so the mask multiplies the group and needs no
+    compositing path of its own. Predicted before the boot, from the ramp
+    (255 at offset 0 to 0 at offset 1 across the 200px box, times #00a000):
+    (30,540) (0,152,0), (120,540) (0,80,0), (210,540) (0,8,0).
+    Measured: (30,540) (0,151,0), (70,540) (0,119,0), (120,540) (0,79,0),
+    (170,540) (0,39,0), (210,540) (0,7,0), and (235,540) (0,0,0) past the end of
+    the line where the coverage reaches zero. One level below the prediction at
+    every sample, and the reason is named rather than rounded away: the coverage
+    is truncated to a byte (241 at x=30, where the exact value is 241.6) and the
+    composite truncates again. Two truncations cost up to one level, and no
+    sample is more than one level from the arithmetic.
+    The same boot, unchanged: identity 40000 compared, 40000 identical, 0
+    different; #half (255,127,127) and (127,127,255); #modal (60,300) (0,80,0).
+    serial line: "layer: mask took 1", "layer: mask stops 2", "layer: mask alpha
+    0 255", "layer: mask alpha last 0".
+
+  What the mask cost, and the two faults it found before it worked:
+    the mask text is copied out of litehtml's css() result into a 512-byte
+    registry entry when the masks are collected, because the string css() hands
+    back is not the element's own storage - holding its pointer produced a frame
+    that rendered once and then crashed, and a second boot that drew nothing.
+    With the copy, the parse runs and the layer composites.
+    The second fault is worth naming because it will be met again: the first
+    call of ghimd_layer_mask passed four floats and three integers, and the
+    Rust side received shifted arguments (count arrived as 1618943168, the two
+    pointers as 43 and 0), so the mask was declined with "mask took 0" while
+    both sides reported success. Every other extern in this program passes
+    integers. The mask's line now goes across as integer pixel bounds and
+    offsets in thousandths, and it arrives. A float argument crossing into the
+    Rust side of this program is not trustworthy until something measures it.
+
   What the first boot of this probe said, and why the children are in flow: the
   children were absolutely positioned, and #half came out (255,0,0) - full
   strength, no group at all. The reason is a real limitation of where the hooks
@@ -139,4 +174,5 @@
   <div id="opaque"  class="box" style="left:260px;top:20px;opacity:0.999"><div class="red"></div><div class="blue"></div></div>
   <div id="half"    class="box" style="left:500px;top:20px;opacity:0.5"><div class="red"></div><div class="blue"></div></div>
   <div id="modal"   class="box" style="left:20px;top:260px;opacity:0.5"><div class="over"></div></div>
+  <div id="masked" style="position:absolute;left:20px;top:500px;width:200px;height:100px;background:#00a000;opacity:0.999;mask-image: linear-gradient(to right, #000 0%, transparent 100%)"><div style="padding-top:20px;font-size:20px;color:#000000">MASKED</div></div>
 </body></html>
