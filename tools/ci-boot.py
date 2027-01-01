@@ -180,7 +180,7 @@ def boot(args) -> tuple:
             # readback, which the program prints on its next frame, and a job
             # that dumps a second after "the frame is up" quits before that line
             # exists - which is exactly what its first run did.
-            if args.ready == "none" or args.ready.encode() in log:
+            if args.ready != "none" and args.ready.encode() in log:
                 # The mouse, when the check asks for it: movement injected
                 # through the monitor, which is the same path a hand on a
                 # PS/2 mouse takes. A pointer that never moves is a driver that
