@@ -532,13 +532,20 @@ static float mask_factor_at(const mask_layer &layer, float x, float y)
     return (float) (colour & 0xff) / 255.0f;
 }
 
-/* Elements whose computed style carries a mask, and a COPY of its text: a
- * pointer taken from css().get_mask_image() reached the layer in one build and
- * vanished in the next, which is what a pointer into somebody else's storage
- * looks like. */
-const void *mask_item_element[16];
-char mask_item_text[16][512];
-int mask_item_count = 0;
+/* Elements whose computed style carries a mask, and a copy of its text.
+ *
+ * litehtml already owns the text: patch 0005 gives css_properties a
+ * `string m_mask_image` and get_mask_image() hands back a reference to it, so
+ * the element's own storage is the home the value deserves. The port's job is
+ * only to copy it, and an earlier version copied into a 512-byte array - which
+ * would truncate a long gradient silently, the same class of quiet wrongness
+ * the dangling pointer was. These are std::strings and a vector: no fixed
+ * length, no fixed count, nothing that can cut a declaration short. */
+struct mask_item {
+    const void *element;
+    std::string text;
+};
+std::vector<mask_item> mask_items;
 
 /* The urls of the images inside a masked element, in document order. */
 static void collect_image_urls(const std::shared_ptr<litehtml::render_item> &item,
@@ -570,16 +577,12 @@ static void collect_masks(const std::shared_ptr<litehtml::render_item> &item, in
          * style attribute never contains. The style attribute is still read as
          * a fallback for a build without the patch. */
         const litehtml::string &computed_mask = item->src_el()->css().get_mask_image();
-        if (!computed_mask.empty() && mask_item_count < 16) {
-            mask_item_element[mask_item_count] = item->src_el().get();
-            char *into = mask_item_text[mask_item_count];
-            const char *from = computed_mask.c_str();
-            size_t length = 0;
-            while (from[length] != '\0' && length < 511) length++;
-            for (size_t i = 0; i < length; i++) into[i] = from[i];
-            into[length] = '\0';
-            mask_item_count++;
-            say_number("mask: registered text length ", (long long) length);
+        if (!computed_mask.empty()) {
+            mask_item entry;
+            entry.element = item->src_el().get();
+            entry.text.assign(computed_mask.c_str(), computed_mask.length());
+            mask_items.push_back(entry);
+            say_number("mask: registered text length ", (long long) computed_mask.length());
         }
         const char *style = item->src_el()->get_attr("style");
         const char *mask_text = nullptr;
@@ -1368,10 +1371,10 @@ public:
      */
     static const int layer_stack_capacity = 8;
 
-    const char *item_mask_text(const void *element)
+    const std::string *item_mask_text(const void *element)
     {
-        for (int i = 0; i < mask_item_count; i++) {
-            if (mask_item_element[i] == element) return mask_item_text[i];
+        for (const mask_item &entry : mask_items) {
+            if (entry.element == element) return &entry.text;
         }
         return nullptr;
     }
@@ -1403,10 +1406,10 @@ public:
             return;                 /* the layer said why */
         }
         layer_stack[layer_depth++] = element;
-        const char *mask_text = item_mask_text(element);
+        const std::string *mask_text = item_mask_text(element);
         if (mask_text != nullptr) {
             mask_layer layer;
-            if (parse_mask_gradient(mask_text, subtree, layer)) {
+            if (parse_mask_gradient(mask_text->c_str(), subtree, layer)) {
                 int offsets[16];
                 unsigned char alphas[16];
                 int count = layer.ramp.count < 16 ? layer.ramp.count : 16;

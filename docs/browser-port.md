@@ -7,6 +7,26 @@ be true, and this is the record of it being true on the machine:
 **Lexbor's HTML parser builds for `x86_64-unknown-none`, parses a real page, and
 produces a DOM that can be walked.**
 
+## Standing constraint: no float crosses a boundary
+
+**No `float` or `double` is passed to, returned from, or shared with any function
+whose other side is compiled by a different compiler** - C or C++ into Rust,
+Rust into `core`, either way. Integers and pointers only.
+
+The reason is in `docs/build-notes.md`: this target's default ABI is soft-float,
+this tree disables it to match its C++, and a build that loses that flag produces
+a program whose two halves disagree about where floats live. The failure is
+silent: the call arrives with shifted arguments, returns a plausible value, and
+both sides report success. It cost a day on the mask.
+
+Where a value is fractional, send it as an integer with a stated scale - the
+mask sends its gradient stops as thousandths of the line, and the layer's pixel
+bounds as integers - and let the Rust side convert once, in one place.
+
+`ghimd_abi_check` at startup measures the boundary itself rather than trusting
+it. If a new crossing is ever needed, that check is the model: assert the
+boundary, not only what crosses it.
+
 ## What was built
 
 `prog/browser` is a program in the same shape as the desktop: its own image,
