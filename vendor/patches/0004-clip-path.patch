@@ -1,0 +1,188 @@
+Applies to: litehtml v0.10, commit 9bc84b8b8d15a4e50f18b327aa30955048b441c2
+Files: include/litehtml/string_id.h, src/style.cpp, include/litehtml/css_properties.h,
+src/css_properties.cpp, include/litehtml/document_container.h, src/html_tag.cpp,
+src/render_item.cpp
+
+litehtml has no clip-path: the declaration is not in its property table, so the
+parser drops it and nothing downstream can cut anything to a shape. This carries
+the declaration through as its own text, the same shape as the box-shadow patch
+before it, and for the same reason - a clip path is a list of lengths and
+keywords that litehtml lays nothing out from, so an embedder that cannot draw one
+is free to ignore it, which the hook's empty default body allows.
+
+The one place this patch is not a copy of the box-shadow one: a shadow is drawn
+in one place, so one hook called twice is enough. A clip path is not drawn at
+all - it changes what everything else draws - and it belongs to the element
+rather than to one of its boxes. So there are two hooks and they are pushed
+around two different things:
+
+  - html_tag::draw_background, around the element's own background layers and
+    borders;
+  - render_item::draw_children, around its children.
+
+The box handed to both is the border box, which is CSS Masking 1's reference box
+when the declaration names none, and it is computed the same way in both places:
+the render item's position plus its paddings plus its borders.
+
+A clip path on an element with no background, no borders and no children is
+therefore pushed and popped around nothing, which is correct: there is nothing
+to clip. A clip path on an inline element is pushed around the inline boxes'
+backgrounds and around the inline's children; the inline branch of
+draw_background draws per box, so an inline element whose shape matters would
+need the shape applied per box rather than once. No page in the probe set asks
+for that, and the port's serial line says when it sees a clip on an inline
+element rather than pretending otherwise.
+
+--- a/include/litehtml/string_id.h
++++ b/include/litehtml/string_id.h
+@@ -280,6 +280,7 @@
+ 	_appearance_,
+ 	_box_sizing_,
+ 	_box_shadow_,
++	_clip_path_,
+ 	_z_index_,
+ 	_float_,
+ 	_clear_,
+--- a/include/litehtml/css_properties.h
++++ b/include/litehtml/css_properties.h
+@@ -38,6 +38,7 @@
+ 		appearance				m_appearance;
+ 		box_sizing				m_box_sizing;
+ 		string					m_box_shadow;
++		string					m_clip_path;
+ 		css_length				m_z_index;
+ 		vertical_align			m_vertical_align;
+ 		element_float			m_float;
+@@ -175,6 +176,7 @@
+ 
+ 		box_sizing get_box_sizing() const;
+ 		const string& get_box_shadow() const;
++		const string& get_clip_path() const;
+ 		void set_box_sizing(box_sizing mBoxSizing);
+ 
+ 		int get_z_index() const;
+@@ -376,6 +378,11 @@
+ 		return m_box_shadow;
+ 	}
+ 
++	inline const string& css_properties::get_clip_path() const
++	{
++		return m_clip_path;
++	}
++
+ 	inline void css_properties::set_box_sizing(box_sizing mBoxSizing)
+ 	{
+ 		m_box_sizing = mBoxSizing;
+--- a/src/css_properties.cpp
++++ b/src/css_properties.cpp
+@@ -21,6 +21,7 @@
+ 	m_appearance	 = (appearance)			el->get_property<int>( _appearance_,		false,	appearance_none,			 offset(m_appearance));
+ 	m_box_sizing	 = (box_sizing)			el->get_property<int>( _box_sizing_,		false,	box_sizing_content_box,	 offset(m_box_sizing));
+ 	m_box_shadow	 = el->get_property<string>( _box_shadow_,		false,	"",						 offset(m_box_shadow));
++	m_clip_path		 = el->get_property<string>( _clip_path_,		false,	"",						 offset(m_clip_path));
+ 	m_overflow		 = (overflow)			el->get_property<int>( _overflow_,		false,	overflow_visible,		 offset(m_overflow));
+ 	m_text_align	 = (text_align)			el->get_property<int>( _text_align_,		true,	text_align_left,			offset(m_text_align));
+ 	m_vertical_align = (vertical_align)		el->get_property<int>( _vertical_align_,	false,	va_baseline,				 offset(m_vertical_align));
+--- a/src/style.cpp
++++ b/src/style.cpp
+@@ -432,6 +432,13 @@
+ 		add_parsed_property(name, property_value(get_repr(value, 0, -1, true), important));
+ 		break;
+ 
++	// The same shape, for the same reason: a clip path is a list of lengths and
++	// keywords that litehtml lays nothing out from, so it travels as text and the
++	// embedder decides what it can draw.
++	case _clip_path_:
++		add_parsed_property(name, property_value(get_repr(value, 0, -1, true), important));
++		break;
++
+ 	case _font_family_:
+ 		if (parse_font_family(value, str))
+ 			add_parsed_property(name, property_value(str, important));
+--- a/include/litehtml/document_container.h
++++ b/include/litehtml/document_container.h
+@@ -55,6 +55,13 @@
+ 		// because an outer shadow is behind the box and an inset one is in front of
+ 		// its background. Not pure virtual so that ignoring it is the default.
+ 		virtual void				draw_box_shadow(litehtml::uint_ptr /*hdc*/, const litehtml::position& /*box*/, const litehtml::css_borders& /*borders*/, const litehtml::string& /*shadow*/, bool /*on_top*/) {}
++		// clip-path, as its own text, for the same reason box-shadow is: the shape
++		// is a list of lengths and keywords that litehtml lays nothing out from, so
++		// the embedder parses it and one that cannot draw a clip ignores it. Pushed
++		// around the element's own background and borders, and again around its
++		// children, because a clip path belongs to the element and not to one box.
++		virtual void				push_clip_path(litehtml::uint_ptr /*hdc*/, const litehtml::position& /*box*/, const litehtml::string& /*path*/) {}
++		virtual void				pop_clip_path(litehtml::uint_ptr /*hdc*/) {}
+ 
+ 		virtual	void				set_caption(const char* caption) = 0;
+ 		virtual	void				set_base_url(const char* base_url) = 0;
+--- a/src/html_tag.cpp
++++ b/src/html_tag.cpp
+@@ -865,6 +865,21 @@
+ void litehtml::html_tag::draw_background(uint_ptr hdc, pixel_t x, pixel_t y, const position *clip,
+ 										 const std::shared_ptr<render_item> &ri)
+ {
++	// The clip path belongs to the element, so it clips the background and the
++	// borders here and the children in render_item::draw_children. The box it is
++	// measured against is the border box, which is CSS Masking 1's default
++	// reference box.
++	const string& clip_path = m_css.get_clip_path();
++	if(!clip_path.empty())
++	{
++		position clip_box = ri->pos();
++		clip_box.x	+= x;
++		clip_box.y	+= y;
++		clip_box += ri->get_paddings();
++		clip_box += ri->get_borders();
++		get_document()->container()->push_clip_path(hdc, clip_box, clip_path);
++	}
++
+ 	if(m_css.get_display() != display_inline && m_css.get_display() != display_table_row)
+ 	{
+ 		position pos = ri->pos();
+@@ -1007,6 +1022,11 @@
+ 			}
+ 		}
+ 	}
++
++	if(!clip_path.empty())
++	{
++		get_document()->container()->pop_clip_path(hdc);
++	}
+ }
+ 
+ bool litehtml::html_tag::set_pseudo_class( string_id cls, bool add )
+--- a/src/render_item.cpp
++++ b/src/render_item.cpp
+@@ -816,6 +816,20 @@
+ 
+     document::ptr doc = src_el()->get_document();
+ 
++    // A clip path on the element clips its children, which is what makes
++    // clip-path useful for anything but a flat rectangle: the shape is on the
++    // parent and everything inside it is cut by it.
++    const string& clip_path = src_el()->css().get_clip_path();
++    if(!clip_path.empty())
++    {
++        position clip_path_box = m_pos;
++        clip_path_box.x += x;
++        clip_path_box.y += y;
++        clip_path_box += m_padding;
++        clip_path_box += m_borders;
++        doc->container()->push_clip_path(hdc, clip_path_box, clip_path);
++    }
++
+     if (src_el()->css().get_overflow() > overflow_visible)
+     {
+         // TODO: Process overflow for inline elements
+@@ -917,6 +931,11 @@
+     {
+         doc->container()->del_clip();
+     }
++
++    if(!clip_path.empty())
++    {
++        doc->container()->pop_clip_path(hdc);
++    }
+ }
+ 
+ std::shared_ptr<litehtml::element>  litehtml::render_item::get_child_by_point(pixel_t x, pixel_t y, pixel_t client_x, pixel_t client_y, draw_flag flag, int zindex, const std::function<bool(const std::shared_ptr<render_item>&)>& check)

@@ -337,6 +337,106 @@ fn style_for(px: i32) -> ty::text::Style {
     best.1
 }
 
+/// The clip-path a clip-path element pushed, as runs of x per row.
+///
+/// A clip path is not drawn; it decides what everything else may draw. The
+/// shape lives in the port, which parses it, and arrives here as one row at a
+/// time because that is the only form a rasteriser with no per-pixel clip can
+/// honour exactly: a row of a shape is a handful of spans, and a span is what
+/// `fill_span` already draws.
+///
+/// The table is the *effective* clip - the intersection of every clip-path
+/// open at that moment - so the painters here do not need to know that clip
+/// paths nest. `CLIP_ROWS` of 0 means nothing is clipped, which is the state a
+/// frame is painted in almost all of the time.
+const CLIP_ROW_CAPACITY: usize = 1024;
+const CLIP_MAX_RUNS: usize = 4;
+
+static mut CLIP_FIRST: i32 = 0;
+static mut CLIP_ROWS: i32 = 0;
+static mut CLIP_LEFT: i32 = 0;
+static mut CLIP_RIGHT: i32 = 0;
+static mut CLIP_FROM: [[i32; CLIP_MAX_RUNS]; CLIP_ROW_CAPACITY] = [[0; CLIP_MAX_RUNS]; CLIP_ROW_CAPACITY];
+static mut CLIP_TO: [[i32; CLIP_MAX_RUNS]; CLIP_ROW_CAPACITY] = [[0; CLIP_MAX_RUNS]; CLIP_ROW_CAPACITY];
+static mut CLIP_COUNT: [u8; CLIP_ROW_CAPACITY] = [0; CLIP_ROW_CAPACITY];
+
+/// No clip: everything may draw anywhere on the surface.
+#[no_mangle]
+pub extern "C" fn ghimd_clip_clear() {
+    // SAFETY: the container sets this between paint operations, on this thread.
+    unsafe { CLIP_ROWS = 0 };
+}
+
+/// The effective clip, `rows` rows of up to four runs each, starting at
+/// `first_row`, with the bounding box the whole shape fits in.
+#[no_mangle]
+pub extern "C" fn ghimd_clip_set(
+    first_row: i32,
+    rows: i32,
+    from: *const i32,
+    to: *const i32,
+    counts: *const u8,
+    left: i32,
+    right: i32,
+) {
+    if rows <= 0 || from.is_null() || to.is_null() || counts.is_null() {
+        // SAFETY: as above.
+        unsafe { CLIP_ROWS = 0 };
+        return;
+    }
+    let rows = rows.min(CLIP_ROW_CAPACITY as i32);
+    // SAFETY: the container hands three arrays of `rows` entries each, and the
+    // loop stays inside both those and the tables here.
+    unsafe {
+        for row in 0..rows as usize {
+            for run in 0..CLIP_MAX_RUNS {
+                CLIP_FROM[row][run] = *from.add(row * CLIP_MAX_RUNS + run);
+                CLIP_TO[row][run] = *to.add(row * CLIP_MAX_RUNS + run);
+            }
+            CLIP_COUNT[row] = *counts.add(row);
+        }
+        CLIP_FIRST = first_row;
+        CLIP_ROWS = rows;
+        CLIP_LEFT = left;
+        CLIP_RIGHT = right;
+    }
+}
+
+/// Whether anything is clipped at all, which is the fast path.
+#[inline]
+fn clip_is_active() -> bool {
+    // SAFETY: written only by the functions above, between paint operations.
+    unsafe { CLIP_ROWS > 0 }
+}
+
+/// The row's runs, as (index into the tables, how many).
+#[inline]
+fn clip_row(y: i32) -> (usize, u8) {
+    // SAFETY: as above.
+    unsafe {
+        let index = y - CLIP_FIRST;
+        if index < 0 || index >= CLIP_ROWS {
+            return (0, 0);
+        }
+        (index as usize, CLIP_COUNT[index as usize])
+    }
+}
+
+/// Whether one pixel is inside the clip.
+#[inline]
+fn clip_covers(x: i32, y: i32) -> bool {
+    let (index, count) = clip_row(y);
+    // SAFETY: as above; `index` is a row this table holds.
+    unsafe {
+        for run in 0..count as usize {
+            if x >= CLIP_FROM[index][run] && x < CLIP_TO[index][run] {
+                return true;
+            }
+        }
+    }
+    false
+}
+
 /// litehtml's fill, into the screen.
 #[no_mangle]
 pub extern "C" fn ghimd_paint_rect(x: i32, y: i32, width: i32, height: i32, rgba: u32) {
@@ -350,7 +450,27 @@ pub extern "C" fn ghimd_paint_rect(x: i32, y: i32, width: i32, height: i32, rgba
                 b: ((rgba >> 8) & 0xFF) as u8,
                 a: (rgba & 0xFF) as u8,
             };
-            surface.fill_rect(Rect::new(x, y, width, height), color);
+            if !clip_is_active() {
+                surface.fill_rect(Rect::new(x, y, width, height), color);
+                return;
+            }
+            // Under a clip a rectangle is not a rectangle: it is the part of
+            // one the shape keeps, row by row. A full-screen background under a
+            // circle is 800 rows of one span each, which is what a clip costs.
+            let area = surface.bounds().intersect(Rect::new(x, y, width, height));
+            if area.is_empty() || color.a == 0 {
+                return;
+            }
+            for row in area.y..area.bottom() {
+                let (index, count) = clip_row(row);
+                for run in 0..count as usize {
+                    let from = CLIP_FROM[index][run].max(area.x);
+                    let to = CLIP_TO[index][run].min(area.right());
+                    if to > from {
+                        surface.fill_span(row, from, to, color);
+                    }
+                }
+            }
         }
     }
 }
@@ -385,6 +505,9 @@ pub extern "C" fn ghimd_paint_image(
             for row in clip.y..clip.y + clip.h {
                 let sy = ((row - y) as i64 * source_height as i64 / height as i64) as i32;
                 for column in clip.x..clip.x + clip.w {
+                    if clip_is_active() && !clip_covers(column, row) {
+                        continue;
+                    }
                     let sx = ((column - x) as i64 * source_width as i64 / width as i64) as i32;
                     let at = ((sy * source_width + sx) * 4) as usize;
                     let alpha = source[at + 3] as u32;
@@ -471,6 +594,15 @@ pub extern "C" fn ghimd_paint_text(
                 b: ((rgba >> 8) & 0xFF) as u8,
                 a: (rgba & 0xFF) as u8,
             };
+            // Text under a clip is cut to the shape's bounding box here and
+            // not to the shape: the glyph rasteriser takes one rectangle, and a
+            // per-pixel clip inside it is the offscreen layer's job. The probe
+            // measures exactly this and names it.
+            let mut clip = surface.bounds();
+            if clip_is_active() {
+                let (first, rows, left, right) = (CLIP_FIRST, CLIP_ROWS, CLIP_LEFT, CLIP_RIGHT);
+                clip = clip.intersect(Rect::new(left, first, right - left, rows));
+            }
             ty::text::draw_face(
                 surface,
                 x,
@@ -478,7 +610,7 @@ pub extern "C" fn ghimd_paint_text(
                 text,
                 ty::text::face_for(px, weight),
                 color,
-                surface.bounds(),
+                clip,
             );
         }
     }

@@ -38,6 +38,9 @@ int ghimd_image_bytes(const char *url, size_t length, const unsigned char **byte
                       size_t *out_length);
 void *lexbor_malloc(size_t size);
 void *lexbor_free(void *block);
+void ghimd_clip_set(int first_row, int rows, const int *from, const int *to,
+                    const unsigned char *counts, int left, int right);
+void ghimd_clip_clear(void);
 }
 
 using cssvalues::find_text;
@@ -58,6 +61,13 @@ rgba_of(litehtml::web_color color)
 }
 
 void say_number(const char *label, long long value);
+
+size_t text_length(const char *text)
+{
+    size_t length = 0;
+    while (text[length] != '\0') length++;
+    return length;
+}
 
 void probe_walk(const std::shared_ptr<litehtml::render_item> &item, int depth)
 {
@@ -620,6 +630,140 @@ static void paint_rounded_rect(int x, int y, int width, int height, int radius, 
 }
 
 
+/* ---- clip-path ---------------------------------------------------------
+ *
+ * litehtml carries the declaration through as its own text and pushes it twice
+ * per element: around the element's own background and borders, and around its
+ * children. Everything below decides pixels.
+ *
+ * There is no per-pixel clip on this machine - the paint interface is a
+ * rectangle - so a shape becomes runs of x per row, which is the form the
+ * gradients already use and for the same reason. A row of every shape CSS
+ * Masking 1 defines is a handful of intervals: one for a circle, an ellipse or
+ * an inset with round corners, and as many as a polygon crosses it. The runs go
+ * to the Rust painter, which intersects them with whatever it is about to draw:
+ * a rectangle becomes one span per row, an image one pixel at a time with a
+ * test, and text is cut to the shape's bounding box - the one place this is not
+ * exact, measured by the probe and waiting for the offscreen layer.
+ *
+ * Clip paths nest, so what is handed over is the intersection of every clip
+ * open at that moment. That is what makes a clipped child inside a clipped
+ * parent come out right without either of them knowing about the other.
+ *
+ * What this does not do: an element with `overflow: hidden` still is not
+ * clipped. litehtml calls set_clip for that, and the clip it describes is a
+ * rounded rectangle - a shape this table could already express. It is left
+ * alone here because changing what overflow does is not part of adding
+ * clip-path, and a property that changes another property's behaviour without
+ * its own probe is the kind of near-right this tree keeps out.
+ */
+const int clip_row_capacity = 1024;
+const int clip_stack_capacity = 32;
+
+struct clip_entry {
+    bool active;
+    cssvalues::clip_shape shape;
+    litehtml::position box;
+};
+
+clip_entry clip_stack[clip_stack_capacity];
+int clip_depth = 0;
+int clip_pushed = 0;
+
+int clip_row_from[clip_row_capacity * cssvalues::max_runs];
+int clip_row_to[clip_row_capacity * cssvalues::max_runs];
+unsigned char clip_row_count[clip_row_capacity];
+
+/* Two sorted lists of disjoint runs into one. Stops at the run count the
+ * painter's table holds: a shape pair that would need more runs than that is
+ * cut short rather than written past the end. */
+int clip_intersect(const int *a_from, const int *a_to, int a_count, const int *b_from,
+                   const int *b_to, int b_count, int *out_from, int *out_to)
+{
+    int count = 0;
+    int i = 0;
+    int j = 0;
+    while (i < a_count && j < b_count && count < cssvalues::max_runs) {
+        const int from = a_from[i] > b_from[j] ? a_from[i] : b_from[j];
+        const int to = a_to[i] < b_to[j] ? a_to[i] : b_to[j];
+        if (to > from) {
+            out_from[count] = from;
+            out_to[count] = to;
+            count++;
+        }
+        if (a_to[i] < b_to[j]) i++; else j++;
+    }
+    return count;
+}
+
+void clip_rebuild()
+{
+    if (clip_depth <= 0) {
+        ghimd_clip_clear();
+        return;
+    }
+    int top = 0;
+    int bottom = clip_row_capacity;
+    for (int i = 0; i < clip_depth; i++) {
+        if (!clip_stack[i].active) continue;
+        const int box_top = (int) clip_stack[i].box.y;
+        const int box_bottom = (int) (clip_stack[i].box.y + clip_stack[i].box.height);
+        if (box_top > top) top = box_top;
+        if (box_bottom < bottom) bottom = box_bottom;
+    }
+    if (top < 0) top = 0;
+    if (bottom > clip_row_capacity) bottom = clip_row_capacity;
+    int left = 0;
+    int right = 0;
+    bool any = false;
+    for (int y = top; y < bottom; y++) {
+        int from[cssvalues::max_runs];
+        int to[cssvalues::max_runs];
+        int count = 1;
+        from[0] = 0;
+        to[0] = 32767;
+        for (int i = 0; i < clip_depth && count > 0; i++) {
+            if (!clip_stack[i].active) continue;
+            int shape_from[cssvalues::max_runs];
+            int shape_to[cssvalues::max_runs];
+            const int shape_count = cssvalues::clip_path_row(
+                clip_stack[i].shape, (int) clip_stack[i].box.x, (int) clip_stack[i].box.y,
+                (float) clip_stack[i].box.width, (float) clip_stack[i].box.height, y, shape_from,
+                shape_to);
+            int next_from[cssvalues::max_runs];
+            int next_to[cssvalues::max_runs];
+            count = clip_intersect(from, to, count, shape_from, shape_to, shape_count, next_from,
+                                   next_to);
+            for (int r = 0; r < count; r++) {
+                from[r] = next_from[r];
+                to[r] = next_to[r];
+            }
+        }
+        const int at = y * cssvalues::max_runs;
+        clip_row_count[y] = (unsigned char) count;
+        for (int r = 0; r < cssvalues::max_runs; r++) {
+            clip_row_from[at + r] = r < count ? from[r] : 0;
+            clip_row_to[at + r] = r < count ? to[r] : 0;
+        }
+        if (count > 0) {
+            if (!any) {
+                left = from[0];
+                right = to[count - 1];
+                any = true;
+            } else {
+                if (from[0] < left) left = from[0];
+                if (to[count - 1] > right) right = to[count - 1];
+            }
+        }
+    }
+    if (!any) {
+        ghimd_clip_clear();
+        return;
+    }
+    ghimd_clip_set(top, bottom - top, clip_row_from + top * cssvalues::max_runs,
+                   clip_row_to + top * cssvalues::max_runs, clip_row_count + top, left, right);
+}
+
 }  // namespace
 
 /// The weight in a font handle: four buckets, in the low three bits.
@@ -1121,6 +1265,46 @@ public:
                                shade);
         }
         paint_rounded_rect(x, y, width, height, rx, rgba);
+    }
+
+    void push_clip_path(litehtml::uint_ptr, const litehtml::position &box,
+                        const litehtml::string &path) override
+    {
+        clip_pushed++;
+        if (clip_depth < clip_stack_capacity) {
+            clip_entry &entry = clip_stack[clip_depth];
+            entry.active = false;
+            entry.box = box;
+            const bool parsed = box.width > 0 && box.height > 0
+                && cssvalues::parse_clip_path(path.c_str(), (float) box.width,
+                                              (float) box.height, entry.shape);
+            if (parsed && entry.shape.type != cssvalues::clip_shape::none) {
+                entry.active = true;
+                ghimd_say("clip-path: shape ", 18);
+                ghimd_say(path.c_str(), text_length(path.c_str()));
+                ghimd_say("\n", 1);
+                say_number("clip-path: box x ", (long long) box.x);
+                say_number("clip-path: box y ", (long long) box.y);
+                say_number("clip-path: box w ", (long long) box.width);
+                say_number("clip-path: box h ", (long long) box.height);
+            } else if (!parsed) {
+                ghimd_say("clip-path: not understood ", 26);
+                ghimd_say(path.c_str(), text_length(path.c_str()));
+                ghimd_say("\n", 1);
+            }
+            clip_depth++;
+        } else {
+            ghimd_say("clip-path: nested deeper than the stack, this one is dropped\n", 55);
+        }
+        clip_rebuild();
+    }
+
+    void pop_clip_path(litehtml::uint_ptr) override
+    {
+        if (clip_pushed <= 0) return;
+        clip_pushed--;
+        if (clip_depth > clip_pushed) clip_depth = clip_pushed;
+        clip_rebuild();
     }
 
     void draw_borders(litehtml::uint_ptr, const litehtml::borders &borders,

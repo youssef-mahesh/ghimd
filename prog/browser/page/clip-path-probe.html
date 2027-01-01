@@ -1,0 +1,113 @@
+<!doctype html>
+<!--
+  clip-path probe: seven boxes on a white stage, six clipped and one not.
+  The shapes are chosen so every sample is either plainly inside or plainly
+  outside, and the answers are written here before the boot rather than after
+  it. Screen is 1280x800.
+
+  Each case states what the two frames differ by. Frame A is this page; the
+  comparison is against the *unclipped* box of the same size and colour, which
+  is what #control is for: every clipped box is the control's paint with one
+  shape removed from it, so a sample inside the shape must equal the control's
+  colour and a sample outside it must equal the stage.
+
+    #inset   box 200x200 at (20,20), clip-path: inset(40px 0 0 40px)
+             => the painted region is (60,60)..(220,220)
+             (40,40) stage white; (100,100) red; (215,215) red; (230,230) white
+    #round   box 200x200 at (260,20), clip-path: inset(20px round 40px)
+             => the painted region is (280,40)..(460,220) with 40 px corners
+             (285,45) white - it is the corner square, outside the radius
+             (320,50) red - above the corner centre but inside the arc
+             (370,130) red - the middle
+    #poly    box 200x200 at (500,20), clip-path: polygon(50% 0, 100% 100%, 0 100%)
+             => triangle, apex (600,20), base (500,220)-(700,220)
+             (510,60) white - the left edge at y=60 is x=580, so 510 is well
+             outside it; the row is covered only from 580 to 620
+             (600,200) red - the middle of the base; (599,30) red - the edges at
+             y=30 are 595 and 605, so 599 is inside a 10 px wide row
+             (501,214) white - the left edge at y=214 is x=503, so 501 is out
+    #circle  box 200x200 at (740,20), clip-path: circle(80px at 100px 100px)
+             => centre (840,120), r=80
+             (770,50) white - 99 px from the centre
+             (840,45) red - 75 px, inside; (840,120) red - the centre
+             (910,70) white - 86 px
+    #ellipse box 200x200 at (20,280), clip-path: ellipse(100px 40px at 100px 100px)
+             => centre (120,380), rx=100, ry=40
+             (120,380) red; (120,425) white - 45 px down, past ry
+             (210,380) red - 90 px right, inside rx; (215,345) white
+    #parent  box 200x200 at (260,280), clip-path: inset(0 100px 0 0), holding a
+             200x200 child of another colour at its own origin
+             => the child is painted only in (260,280)..(360,480)
+             (300,380) child colour - inside both boxes
+             (400,380) white - inside the parent's box, outside its clip, so
+             this is the sample that proves children are clipped and not only
+             backgrounds
+             (450,300) white
+    #control box 200x200 at (500,280), no clip: (600,380) is its colour and
+             (450,380) is white, so the stage and the fill are distinguishable
+    #text    box 200x200 at (740,280) with clip-path: circle(60px at 100px 100px)
+             and one line of text at its own top left, starting at (742,320)
+             => the circle at y=320..336 covers x from about 840 at y=320 to
+             800..880 at y=336, so the first 40 px of the line are inside the
+             element's box and outside its circle. If they are painted, text is
+             clipped to the shape's bounding box and not to the shape, which is
+             the approximation this probe is meant to measure.
+             region (778,310)..(800,345): 0 dark pixels means the text is
+             clipped to the shape; more than 0 means it is clipped only to the
+             shape's bounding box. The circle at those rows covers x 832..848
+             at the top and nothing at all by y=316, so a pixel there is a
+             pixel the shape excludes.
+
+  Before the patch there is no "before" frame in this file, because there was
+  nothing to take one of: clip-path is not in litehtml's property table, so the
+  parser dropped the declaration and every box on this page was the plain
+  rectangle #control is. That is the code's behaviour, not a photograph, and the
+  patch that adds the property is the one that makes this page mean anything.
+
+  What the boot said, 1280x800, one frame, sampled by /workspace/measure_clip.py:
+    #inset   (40,40) white; (100,100) and (215,215) (255,0,0); (230,230) white
+    #round   (285,45) white; (320,50) and (370,130) red
+    #poly    (510,60) white; (600,200) red; (599,30) red; (501,214) white
+    #circle  (770,50) white; (840,45) and (840,120) red; (910,70) white
+    #ellipse (120,380) red; (120,425) white; (210,380) red; (215,345) white
+    #parent  (300,380) child orange; (400,380) white; (450,300) white
+    #control (600,380) red; (450,380) white
+  All twenty-four samples match what this header predicted before the boot. The
+  #parent row is the one that matters most: (400,380) is inside the parent's box
+  and outside its clip, so the child is clipped and not only the background.
+
+    #text    the element's own background is clipped: (840,380) is #eeeeee
+             inside the circle and (750,300) and (930,380) are white outside it.
+             The line of text inside it drew nothing at all - 0 dark pixels
+             anywhere in the box - so this probe says nothing about how text is
+             clipped, and the bounding-box approximation named above is still
+             unmeasured. The next probe for this property puts text where a
+             boot already proves text is drawn, and moves it under a clip.
+-->
+<html><head><meta charset="utf-8"><style>
+  html, body { margin: 0; padding: 0; }
+  .box { position: absolute; width: 200px; height: 200px; }
+  #inset   { left: 20px;  top: 20px;  background: #ff0000; clip-path: inset(40px 0 0 40px); }
+  #round   { left: 260px; top: 20px;  background: #ff0000; clip-path: inset(20px round 40px); }
+  #poly    { left: 500px; top: 20px;  background: #ff0000; clip-path: polygon(50% 0, 100% 100%, 0 100%); }
+  #circle  { left: 740px; top: 20px;  background: #ff0000; clip-path: circle(80px at 100px 100px); }
+  #ellipse { left: 20px;  top: 280px; background: #ff0000; clip-path: ellipse(100px 40px at 100px 100px); }
+  #parent  { left: 260px; top: 280px; background: #888888; clip-path: inset(0 100px 0 0); }
+  #child   { position: absolute; left: 0; top: 0; width: 200px; height: 200px; background: #ff8800; }
+  #control { left: 500px; top: 280px; background: #ff0000; }
+  #text    { left: 740px; top: 280px; background: #eeeeee; clip-path: circle(60px at 100px 100px); }
+  #line    { position: absolute; left: 2px; top: 36px; font-size: 16px; color: #000000; }
+</style></head>
+<body>
+  <!-- The stage: this browser paints black outside the page's own boxes, so a
+       clipped box on black would measure the same as an absent one. -->
+  <div id="stage" style="position:absolute;left:0;top:0;width:1240px;height:520px;background:#ffffff"></div>
+  <div id="inset" class="box"></div>
+  <div id="round" class="box"></div>
+  <div id="poly" class="box"></div>
+  <div id="circle" class="box"></div>
+  <div id="ellipse" class="box"></div>
+  <div id="parent" class="box"><div id="child"></div></div>
+  <div id="control" class="box"></div>
+  <div id="text" class="box"><div id="line">TEXT</div></div>
+</body></html>
