@@ -93,12 +93,26 @@ it:
   in `prog/browser/src/main.rs`, so starting a layer is swapping that value and
   ending one is swapping it back and compositing the buffer.
 
-What that means for the hook: litehtml needs to say "this element's subtree
-starts here and ends here", in the same two places clip-path already uses
-(`draw_background` for the element's own painting, `draw_children` for its
-children), with the box handed over. `opacity` itself is not in litehtml's
-property table either, so it arrives as patch 0006 in the same shape as 0003,
-0004 and 0005: a table entry carrying the value as text, plus the two hooks.
+What that means for the hook, and this is the one place the layer is NOT shaped
+like clip-path. A clip path is pushed twice - once around the element's own
+background and borders, once around its children - because clipping the two
+separately is the same as clipping them together. An opacity group is not: two
+push/pop pairs would multiply the group's alpha in twice, which is exactly the
+per-primitive error the layer exists to avoid.
+
+So the layer must span both, and litehtml draws the two halves in different
+functions: the element's own background and borders in `html_tag::draw`, and its
+children in `render_item::draw_children` - which the parent's loop calls for that
+same element immediately afterwards. The pairing is therefore per element: push
+at the top of `html_tag::draw`, pop at the end of that element's
+`draw_children`. The port keeps the pending layer keyed by the element pointer
+so a pop that arrives for a different element than the one that pushed is named
+on the serial line rather than silently closing the wrong group; and a push with
+no pop (an element that draws nothing) is flushed at the next push, also named.
+
+`opacity` itself is not in litehtml's property table either, so it arrives as
+patch 0006 in the same shape as 0003, 0004 and 0005 - a table entry carrying the
+value - but with these two hooks rather than clip-path's.
 
 ## The compositing operation, per customer
 
