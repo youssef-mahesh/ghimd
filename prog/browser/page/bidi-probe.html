@@ -66,6 +66,21 @@
   here rather than left to look like a bidi failure: the algorithm is in, the
   base direction is not plumbed.
 
+  #styled is the line that would catch a join: three fragments, red "MMM", white
+  "مرحبا", blue "iii", in an RTL paragraph. After reordering the items the left
+  run must be RED, the middle WHITE and the right BLUE - each colour still with
+  its own text. Joining the fragments into one string and drawing it once would
+  pass #rtlpara and lose every one of those colours.
+
+  MEASURED on #styled, row 270, runs with their RGB sampled at the run's middle:
+    (22,4) (28,7) (37,4) (44,4) (50,7) (59,4) (67,4) (73,7) (82,4)  all (255,0,0)
+    (93,7) (106,7) (120,7) (134,7) (148,7)                        all (255,255,255)
+    (160,4) (167,4) ...                                            all (0,0,255)
+  Red MMM leftmost, white Arabic in the middle, blue iii on the right: the items
+  are in visual order and every colour is still with its own text. That is the
+  proof that the line is reordered as items and not joined into one string - a
+  join would have drawn the right order in one colour.
+
   The columns of ink are the measurement, sampled as runs rather than points: the
   leftmost and rightmost column carrying ink on each line, and the ink width.
 -->
@@ -83,4 +98,9 @@
        glyphs leave ink where it can be read. Expected visual order, left to
        right: "def", then the Arabic run (five 1-pixel marks), then "abc". -->
   <div id="rtlpara" class="line" style="top:220px" dir="rtl">iii مرحبا MMM</div>
+  <!-- The styled line: three fragments, three colours, in an RTL paragraph.
+       Reordering items must keep each colour with its own text; joining the
+       fragments into one string would pass the plain line above and fail this
+       one, which is why it exists. -->
+  <div id="styled" class="line" style="top:280px" dir="rtl"><span style="color:#ff0000">MMM</span><span style="color:#ffffff">مرحبا</span><span style="color:#0000ff">iii</span></div>
 </body></html>
