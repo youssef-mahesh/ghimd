@@ -71,7 +71,28 @@
     the parent's box is now drawn at half strength. On the previous boot the
     same pixels were (0,0,0), which is the layer clipping the child away.
 
-  The fallback path this probe cannot reach, and why: if the union does not fit
+  THE FALLBACK, measured on a MEASUREMENT BUILD - not a build anyone should use.
+  The per-layer ceiling was lowered to 170000 bytes for one boot, because the
+  real 8 MiB ceiling cannot be reached on a 1280x800 screen. The serial line says
+  so before anything is drawn, the commit that carries it says so, and the
+  constant is called LAYER_CEILING_FOR_MEASUREMENT for the same reason. The
+  arithmetic: the element's box is 200x200 = 160000 bytes, its union with the
+  overhanging child is 280x160 = 179200 bytes, and 170000 sits between them, so
+  the union is declined and the element's box is accepted.
+
+    serial line: "layer: MEASUREMENT BUILD, the per-layer ceiling is lowered to
+    170000 bytes; this frame is not a test of the real budget"
+    serial line: "layer: declined, the ... box is ... over the per-layer ceiling"
+    serial line: "layer: falling back to the element's own box, the overhang will
+    be clipped"
+
+    both halves of the fallback, which is the point of choosing it over a decline:
+      #modal (60,300) (0,80,0) - the element is still composited at half strength
+      #modal (280,340), (290,400), (280,310) all (0,0,0) - the overhang is clipped
+    and the rest of the page is unchanged by the lowered ceiling: identity 40000
+    compared, 40000 identical, 0 different; #half (255,127,127) and (127,127,255).
+
+  The fallback path in a normal build cannot be reached, and why: if the union does not fit
   the budget the layer falls back to the element's own box, which is the
   previous boot's behaviour, and says so on the serial line. On a 1280x800
   screen the largest possible union is 4096000 bytes, half the 8 MiB ceiling and

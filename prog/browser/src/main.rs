@@ -288,7 +288,7 @@ extern "C" fn emit(text: *const u8, length: usize) {
 /// The page this program paints: his own site, with its stylesheet inside it,
 /// because there is no fetch here yet. It is embedded rather than served, and
 /// docs/browser-port.md says why and what that costs.
-const PAGE: &[u8] = include_bytes!("../page/index.html");
+const PAGE: &[u8] = include_bytes!("../page/layer-probe.html");
 /// His portrait, the same bytes the site serves at
 /// /assets/opt/portrait-560.webp. Bundled because this stack has no fetch: the
 /// asset travels with the page until a file system and a network are in place.
@@ -355,6 +355,17 @@ const LAYER_MAX: usize = 2;
 /// quarter of the arena it was granted. Both limits are checked where the
 /// allocation happens, not assumed from the machine this was written on.
 const LAYER_MAX_BYTES: usize = 8 * 1024 * 1024;
+/// A MEASUREMENT SWITCH, and it must be 0 in any build anyone uses.
+///
+/// The fallback - a union too big for the budget falls back to the element's own
+/// box - cannot be reached on a 1280x800 screen, where the largest possible
+/// union is 4 MB, half the real ceiling. A code path whose first run is in front
+/// of a person is not a code path anyone should trust, so this exists to lower
+/// the ceiling for one build, one boot and one frame, and the probe that uses it
+/// says so in its header. When it is not 0 the serial line says so too, before
+/// anything is drawn, so a frame can never be mistaken for a test of the real
+/// budget.
+const LAYER_CEILING_FOR_MEASUREMENT: usize = 170000;
 
 static mut SCREEN_SURFACE: Option<Surface> = None;
 static mut LAYER_DEPTH: usize = 0;
@@ -375,7 +386,12 @@ unsafe fn layer_open(element: usize, rect: Rect, alpha: i32, what: &str) -> i32 
         return 0;
     }
     let bytes = (rect.w as usize) * (rect.h as usize) * 4;
-    if bytes > LAYER_MAX_BYTES {
+    let ceiling = if LAYER_CEILING_FOR_MEASUREMENT > 0 {
+        LAYER_CEILING_FOR_MEASUREMENT
+    } else {
+        LAYER_MAX_BYTES
+    };
+    if bytes > ceiling {
         say("layer: declined, the ");
         say(what);
         say(" box is ");
@@ -987,6 +1003,11 @@ pub extern "C" fn _start() -> ! {
         // The screen is kept as its own view: a layer replaces TARGET, and
         // compositing has to have somewhere to go back to.
         SCREEN_SURFACE = TARGET.as_ref().map(|surface| surface.view());
+    }
+    if LAYER_CEILING_FOR_MEASUREMENT > 0 {
+        say("layer: MEASUREMENT BUILD, the per-layer ceiling is lowered to ");
+        say_number(LAYER_CEILING_FOR_MEASUREMENT);
+        say(" bytes; this frame is not a test of the real budget\n");
     }
     if ty::text::install(FONT) {
         say("browser: the typeface is in the image\n");
