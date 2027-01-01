@@ -43,15 +43,31 @@ Measured on this machine, from the boot's own serial line:
 
 So one layer is affordable and eight are not.
 
-**The budget, decided before any code: 8 MiB, which is two full-screen layers.**
+**The budget, decided before any code, is two limits rather than one number:**
+
+1. **no single layer larger than 8 MiB** - two full-screen layers at 1280x800;
+2. **no allocation that would take the browser past a quarter of the arena it
+   was actually granted**, measured at the moment of allocation rather than
+   assumed from the build machine.
+
+The fraction is the one that makes the code right on hardware it was not
+measured on: the same browser on a 128 MiB arena and on a 32 MiB one declines in
+the same documented way, and the number comes from what the loader handed over,
+not from this machine. A quarter is chosen because a page already uses a few MiB
+for its DOM and its images, the layer is the largest thing the browser allocates
+on a page's behalf, and three quarters of the arena left free is what keeps the
+next allocation from failing somewhere less visible than here. Raising it is a
+decision with a measurement behind it, not a nudge: change this paragraph, say
+what the page was and what the arena was, and take the number again.
+
 A layer is allocated for the smallest rectangle that contains the element's box,
-never for the screen, so the ordinary case is a few hundred kilobytes; the 8 MiB
-is the ceiling that a pathological page is allowed to reach, not the expected
-use. Layers nest at most two deep. A request that would take the total past
-8 MiB is declined: the effect is not drawn, the element is drawn unlayered, and
-the serial line names the element and the size it asked for. An allocation
-failure that draws something plausible is worse than one that draws the plain
-box, because the plain box is visibly wrong and the plausible one is not.
+never for the screen, so the ordinary case is a few hundred kilobytes; the
+ceilings are what a pathological page is allowed to reach, not the expected use.
+Layers nest at most two deep. A request past either limit is declined: the
+effect is not drawn, the element is drawn unlayered, and the serial line names
+the element, the reason, and the size it asked for - the same shape as the mask
+fold's "declined" line, because an effect that silently does nothing is the
+failure this tree keeps removing.
 
 The buffer comes from the same `ghimd_alloc` the parse uses, and is released the
 moment the layer is composited: one layer alive at a time per nesting level, not
