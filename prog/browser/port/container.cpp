@@ -8,13 +8,14 @@
  * screen shows.
  *
  * What is deliberately thin here, and why it is written down rather than hidden:
- *   - images: this browser has no image decoder, so load_image() does nothing and
- *     get_image_size() answers zero. A page whose hero is a picture shows the
- *     picture's box and no picture.
  *   - borders: drawn as four solid edges, which is right for a solid border and
  *     an approximation for anything else.
- *   - gradients: the first stop's colour fills the box. A gradient is a gradient
- *     later.
+ *   - gradients: linear and radial are drawn, as runs of one colour per row;
+ *     a conic gradient still draws nothing, and a gradient that names a colour
+ *     space other than sRGB is interpolated in sRGB and says so on the serial
+ *     line. Repeating gradients are not yet asked for by the page.
+ *   - images: one decoder, WebP, because that is what his site serves. Another
+ *     format is a box with no picture in it.
  */
 
 #include <stddef.h>
@@ -87,6 +88,217 @@ void say_number(const char *label, long long value)
     ghimd_say(label, label_len);
     ghimd_say(&digits[at], sizeof(digits) - at);
     ghimd_say("\n", 1);
+}
+
+/* ---- gradients ----------------------------------------------------------
+ *
+ * litehtml does the hard part before it calls here: it resolves a gradient to
+ * a line (or an ellipse) with the stops already normalised to 0..1 along it.
+ * What is left is turning that into pixels, and there is no per-pixel paint
+ * call on this machine - the paint interface is a rectangle. So a gradient is
+ * drawn as runs of one colour through the same ghimd_paint_rect everything
+ * else uses: a run ends where the interpolated colour rounds to a different
+ * byte, which is exact to what the display can show. A vertical gradient is
+ * one call per row; a diagonal one is at most 256 per row, because that is how
+ * many steps a byte has.
+ *
+ * The arithmetic is not invented here. Stops are interpolated premultiplied in
+ * sRGB, which is what Skia does for a gradient that names no colour space
+ * (SkGradientShader::InterpolateColors) and what makes a fade to transparent
+ * fade its colour instead of washing towards grey; the colour hint between two
+ * stops re-maps that segment's halfway point, as CSS Images 3 says and Skia
+ * implements. A gradient that names another colour space (oklab, display-p3)
+ * is drawn in sRGB anyway and says so on the serial line rather than being
+ * quietly wrong.
+ */
+struct gradient_stop {
+    float offset;
+    float red;   /* premultiplied by alpha, 0..1 */
+    float green;
+    float blue;
+    float alpha;
+    bool has_hint;
+    float hint;
+};
+
+struct gradient_ramp {
+    gradient_stop stops[16];
+    int count;
+    bool repeating;
+    float first;
+    float last;
+};
+
+static unsigned int byte_of(float value)
+{
+    int scaled = (int) (value * 255.0f + 0.5f);
+    if (scaled < 0) scaled = 0;
+    if (scaled > 255) scaled = 255;
+    return (unsigned int) scaled;
+}
+
+static void ramp_build(gradient_ramp &ramp,
+                       const litehtml::background_layer::gradient_base &gradient, bool repeating)
+{
+    const auto &points = gradient.color_points;
+    int count = (int) points.size();
+    if (count > 16) count = 16;
+    ramp.count = count;
+    ramp.repeating = repeating;
+    ramp.first = count > 0 ? points[0].offset : 0.0f;
+    ramp.last = count > 0 ? points[count - 1].offset : 1.0f;
+    for (int i = 0; i < count; i++) {
+        const litehtml::background_layer::color_point &point = points[i];
+        float alpha = (float) point.color.alpha / 255.0f;
+        ramp.stops[i].offset = point.offset;
+        ramp.stops[i].red = ((float) point.color.red / 255.0f) * alpha;
+        ramp.stops[i].green = ((float) point.color.green / 255.0f) * alpha;
+        ramp.stops[i].blue = ((float) point.color.blue / 255.0f) * alpha;
+        ramp.stops[i].alpha = alpha;
+        ramp.stops[i].has_hint = point.hint.has_value();
+        ramp.stops[i].hint = ramp.stops[i].has_hint ? *point.hint : 0.0f;
+    }
+}
+
+static unsigned int ramp_color_at(const gradient_ramp &ramp, float t)
+{
+    if (ramp.count <= 0) return 0;
+    if (ramp.repeating) {
+        float period = ramp.last - ramp.first;
+        if (period > 0.0001f) {
+            float offset = (t - ramp.first) / period;
+            int whole = (int) offset;
+            if ((float) whole > offset) whole--;   /* floor, without floorf */
+            t = ramp.first + (offset - (float) whole) * period;
+        } else {
+            t = ramp.first;
+        }
+    } else {
+        if (t < ramp.first) t = ramp.first;
+        if (t > ramp.last) t = ramp.last;
+    }
+    int index = 0;
+    while (index + 1 < ramp.count && ramp.stops[index + 1].offset <= t) index++;
+    const gradient_stop &low = ramp.stops[index];
+    float alpha = low.alpha;
+    float red = low.red;
+    float green = low.green;
+    float blue = low.blue;
+    if (index + 1 < ramp.count) {
+        const gradient_stop &high = ramp.stops[index + 1];
+        float span = high.offset - low.offset;
+        float f = span > 0.0001f ? (t - low.offset) / span : 0.0f;
+        if (low.has_hint && low.hint > low.offset && low.hint < high.offset) {
+            float middle = (low.hint - low.offset) / span;
+            f = f < middle ? 0.5f * (f / middle)
+                           : 0.5f + 0.5f * ((f - middle) / (1.0f - middle));
+        }
+        alpha = low.alpha + (high.alpha - low.alpha) * f;
+        red = low.red + (high.red - low.red) * f;
+        green = low.green + (high.green - low.green) * f;
+        blue = low.blue + (high.blue - low.blue) * f;
+    }
+    unsigned int out_red = alpha > 0.0f ? byte_of(red / alpha) : 0;
+    unsigned int out_green = alpha > 0.0f ? byte_of(green / alpha) : 0;
+    unsigned int out_blue = alpha > 0.0f ? byte_of(blue / alpha) : 0;
+    return (out_red << 24) | (out_green << 16) | (out_blue << 8) | byte_of(alpha);
+}
+
+/* The radius the engine computed, clamped to half the shorter side: Tailwind
+ * writes `rounded-full` as 2147483647px, and a pill is what it means. */
+static int clamped_radius(const litehtml::border_radiuses &radius, const litehtml::position &area)
+{
+    int rx = (int) radius.top_left_x;
+    if ((int) radius.top_right_x > rx) rx = (int) radius.top_right_x;
+    if ((int) radius.bottom_right_x > rx) rx = (int) radius.bottom_right_x;
+    if ((int) radius.bottom_left_x > rx) rx = (int) radius.bottom_left_x;
+    int limit = (int) (area.height < area.width ? area.height : area.width) / 2;
+    if (rx > limit) rx = limit;
+    return rx;
+}
+
+/* How far a row is inset from each side by a corner circle of radius rx. */
+static int row_inset(int rx, int row, int height)
+{
+    int dy = row < rx ? rx - row : (row >= height - rx ? row - (height - rx) + 1 : 0);
+    if (dy <= 0) return 0;
+    int rest = rx * rx - dy * dy;
+    int root = 0;
+    while ((root + 1) * (root + 1) <= rest) root++;
+    return rx - root;
+}
+
+/* One row of a gradient, as runs of a single colour. kind 0 is a linear line
+ * through origin with direction (axis_x, axis_y); kind 1 is an ellipse around
+ * origin, whose radius is folded into (scale_x, scale_y). */
+static void paint_gradient_row(int y, int from, int to, const gradient_ramp &ramp, float origin_x,
+                               float origin_y, float axis_x, float axis_y, float scale_x,
+                               float scale_y, int kind)
+{
+    if (to <= from) return;
+    unsigned int colour = 0;
+    int run_start = from;
+    bool started = false;
+    for (int x = from; x < to; x++) {
+        float px = (float) x + 0.5f - origin_x;
+        float py = (float) y + 0.5f - origin_y;
+        float t;
+        if (kind == 0) {
+            t = (px * axis_x + py * axis_y) / (axis_x * axis_x + axis_y * axis_y);
+        } else {
+            float u = px * scale_x;
+            float v = py * scale_y;
+            t = sqrtf(u * u + v * v);
+        }
+        unsigned int next = ramp_color_at(ramp, t);
+        if (!started) {
+            started = true;
+            colour = next;
+            run_start = x;
+        } else if (next != colour) {
+            ghimd_paint_rect(run_start, y, x - run_start, 1, colour);
+            run_start = x;
+            colour = next;
+        }
+    }
+    if (started && to > run_start) ghimd_paint_rect(run_start, y, to - run_start, 1, colour);
+}
+
+/* The box a gradient covers: the border box, rounded like a solid fill and cut
+ * to the clip box the engine supplied. */
+static void paint_gradient_box(const litehtml::background_layer &layer, float origin_x,
+                               float origin_y, float axis_x, float axis_y, float scale_x,
+                               float scale_y, const gradient_ramp &ramp, int kind)
+{
+    const litehtml::position &area = layer.border_box;
+    if (area.width <= 0 || area.height <= 0) return;
+    if (kind == 0 && axis_x * axis_x + axis_y * axis_y <= 0.0001f) return;
+    const int width = (int) area.width;
+    const int height = (int) area.height;
+    const int rx = clamped_radius(layer.border_radius, area);
+    int clip_left = (int) area.x;
+    int clip_right = (int) area.x + width;
+    int clip_top = (int) area.y;
+    int clip_bottom = (int) area.y + height;
+    const litehtml::position &clip = layer.clip_box;
+    if (clip.width > 0 && clip.height > 0) {
+        if ((int) clip.x > clip_left) clip_left = (int) clip.x;
+        if ((int) clip.y > clip_top) clip_top = (int) clip.y;
+        if ((int) clip.x + (int) clip.width < clip_right) clip_right = (int) clip.x + (int) clip.width;
+        if ((int) clip.y + (int) clip.height < clip_bottom)
+            clip_bottom = (int) clip.y + (int) clip.height;
+    }
+    for (int row = 0; row < height; row++) {
+        int y = (int) area.y + row;
+        if (y < clip_top || y >= clip_bottom) continue;
+        int inset = rx > 0 ? row_inset(rx, row, height) : 0;
+        int from = (int) area.x + inset;
+        int to = (int) area.x + width - inset;
+        if (from < clip_left) from = clip_left;
+        if (to > clip_right) to = clip_right;
+        paint_gradient_row(y, from, to, ramp, origin_x, origin_y, axis_x, axis_y, scale_x,
+                           scale_y, kind);
+    }
 }
 
 }  // namespace
@@ -356,24 +568,56 @@ public:
         }
     }
 
-    void draw_linear_gradient(litehtml::uint_ptr, const litehtml::background_layer &,
-                              const litehtml::background_layer::linear_gradient &) override
+    void draw_linear_gradient(litehtml::uint_ptr, const litehtml::background_layer &layer,
+                              const litehtml::background_layer::linear_gradient &gradient) override
     {
-        /* Nothing, on purpose. There is no gradient renderer here, and painting
-         * the first colour stop as a solid box is not a gradient: it is a black
-         * rectangle over whatever the gradient was meant to fade out. The
-         * resolver drops these declarations for the same reason. A real
-         * gradient stage replaces both. */
+        gradient_ramp ramp;
+        ramp_build(ramp, gradient, false);
+        if (ramp.count < 2) return;
+        {
+            static int seen = 0;
+            if (seen < 6) {
+                seen++;
+                say_number("gradient: linear box x ", (long long) layer.border_box.x);
+                say_number("gradient: linear box y ", (long long) layer.border_box.y);
+                say_number("gradient: linear box w ", (long long) layer.border_box.width);
+                say_number("gradient: linear box h ", (long long) layer.border_box.height);
+                say_number("gradient: linear stops ", (long long) ramp.count);
+            }
+        }
+        if (gradient.color_space != litehtml::color_space_none
+            && gradient.color_space != litehtml::color_space_srgb) {
+            ghimd_say("gradient: interpolated in sRGB, the page named another colour space\n", 68);
+        }
+        paint_gradient_box(layer, gradient.start.x, gradient.start.y,
+                           gradient.end.x - gradient.start.x,
+                           gradient.end.y - gradient.start.y, 0.0f, 0.0f, ramp, 0);
     }
 
-    void draw_radial_gradient(litehtml::uint_ptr, const litehtml::background_layer &,
-                              const litehtml::background_layer::radial_gradient &) override
+    void draw_radial_gradient(litehtml::uint_ptr, const litehtml::background_layer &layer,
+                              const litehtml::background_layer::radial_gradient &gradient) override
     {
-        /* Nothing, on purpose. There is no gradient renderer here, and painting
-         * the first colour stop as a solid box is not a gradient: it is a black
-         * rectangle over whatever the gradient was meant to fade out. The
-         * resolver drops these declarations for the same reason. A real
-         * gradient stage replaces both. */
+        gradient_ramp ramp;
+        ramp_build(ramp, gradient, false);
+        if (ramp.count < 2) return;
+        if (gradient.radius.x <= 0.0f || gradient.radius.y <= 0.0f) return;
+        {
+            static int seen = 0;
+            if (seen < 6) {
+                seen++;
+                say_number("gradient: radial box x ", (long long) layer.border_box.x);
+                say_number("gradient: radial box y ", (long long) layer.border_box.y);
+                say_number("gradient: radial box w ", (long long) layer.border_box.width);
+                say_number("gradient: radial box h ", (long long) layer.border_box.height);
+                say_number("gradient: radial stops ", (long long) ramp.count);
+            }
+        }
+        if (gradient.color_space != litehtml::color_space_none
+            && gradient.color_space != litehtml::color_space_srgb) {
+            ghimd_say("gradient: interpolated in sRGB, the page named another colour space\n", 68);
+        }
+        paint_gradient_box(layer, gradient.position.x, gradient.position.y, 0.0f, 0.0f,
+                           1.0f / gradient.radius.x, 1.0f / gradient.radius.y, ramp, 1);
     }
 
     void draw_conic_gradient(litehtml::uint_ptr, const litehtml::background_layer &,

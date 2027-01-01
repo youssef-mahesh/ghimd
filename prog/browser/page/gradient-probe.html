@@ -1,0 +1,38 @@
+<!doctype html>
+<!--
+  The gradient probe: five boxes, one gradient each, so a frame can be measured
+  instead of admired. It is not linked from the build - the browser's page is
+  index.html - and it was used by pointing `const PAGE` at this file for one
+  build and one boot.
+
+  What the frame said, at 1280x800, sampled from the screendump with the
+  expected value from the CSS in brackets (255 levels):
+    across  x=10 (248,0,7)    [248.6,0,6.4]     x=200 (127,0,128)  [127,0,127]
+            x=390 (6,0,249)   [6.4,0,248.6]
+    down    y=150 (126,126,126) [127]            y=195 (11,11,11)   [11.5]
+    middle  x=10 (242,13,0)   [241.6,13.4,0]    x=200 (0,254,1)    [0,255,0]
+            x=390 (0,12,243)  [0,12.7,242.3]
+    radial  centre (254,254,254) [255]           edge (14,14,14)    [13.4]
+    solid   (128,64,32)       [128,64,32]  exact, which is the control: the
+  same paint path draws a flat colour with no arithmetic in the way.
+
+  The three-stop box is what makes this a test of interpolation rather than of
+  two colours: a renderer that painted the first stop, or that ignored the
+  middle one, passes the first box and fails the third.
+-->
+<html><head><meta charset="utf-8"><style>
+  html, body { margin: 0; padding: 0; background: #ffffff; }
+  .box { width: 400px; height: 100px; margin: 0; padding: 0; }
+  #across { background-image: linear-gradient(to right, #ff0000, #0000ff); }
+  #down   { background-image: linear-gradient(to bottom, #ffffff, #000000); }
+  #middle { background-image: linear-gradient(to right, #ff0000 0%, #00ff00 50%, #0000ff 100%); }
+  #radial { background-image: radial-gradient(circle at 200px 50px, #ffffff 0%, #000000 100%); }
+  #solid  { background-color: #804020; }
+</style></head>
+<body>
+  <div id="across" class="box"></div>
+  <div id="down" class="box"></div>
+  <div id="middle" class="box"></div>
+  <div id="radial" class="box"></div>
+  <div id="solid" class="box"></div>
+</body></html>
