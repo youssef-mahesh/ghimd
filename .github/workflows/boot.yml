@@ -79,7 +79,11 @@ jobs:
           python3 tools/ci-boot.py \
             --image lubb/build/lubb-usb.img \
             --iso lubb/build/kernel.iso \
+            --dump build/ci-frame.ppm \
             --check expected/boot.txt
+
+      - name: the composition fills the screen it was drawn for
+        run: python3 tools/check-borders.py --ppm build/ci-frame.ppm
 
       # When the frame check goes red, the runner says what the number was.
       #
@@ -586,6 +590,14 @@ jobs:
           test "$differ" = "0" || { echo "the canvas and the screen disagree about $differ pixels"; exit 1; }
           grep -a -o "on screen [0-9]* px" build/scaling-serial.txt | tail -1
           grep -a -o "windows [0-9]*" build/scaling-serial.txt | tail -1
+
+      # The hash and the canvas-versus-screen difference cannot see a band: a
+      # desktop drawn sixty rows too high is a frame that is internally perfect
+      # and wrong on the screen. This measures where the composition sits, which
+      # is the one thing about the look that a person notices and no checksum
+      # catches.
+      - name: the composition sits centred on that screen
+        run: python3 tools/check-borders.py --ppm build/scaling-frame.ppm
 
       - name: keep the frame at that size
         if: always()
