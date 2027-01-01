@@ -18,13 +18,38 @@ fn main() {
     let root = PathBuf::from(std::env::var("CARGO_MANIFEST_DIR").unwrap());
     let vendor = root.join("../../vendor");
     let out = PathBuf::from(std::env::var("OUT_DIR").unwrap());
-    let obj = out.join("c");
+    // Objects live in the target directory rather than in OUT_DIR, and a unit
+    // whose object is newer than everything it was built from is not compiled
+    // again. OUT_DIR is emptied when this script's fingerprint changes, and the
+    // script re-runs whenever a file in port/ is touched, so before this a
+    // one-line edit to the port recompiled all 437 C and C++ units here - three
+    // minutes on the machine this was measured on, in a stage made of small
+    // edits that each want a frame. The stamp below is what keeps the cache
+    // honest: change a patch or the mbedTLS configuration and every object is
+    // thrown away, because the flags and the vendored sources they came from
+    // are part of the key.
+    let obj = root.join("../../target/cobj");
     std::fs::create_dir_all(&obj).unwrap();
+    let stamp = format!(
+        "v1 patches={:?} mbedtls={:?}",
+        newest_in(&vendor.join("patches")),
+        newest_in(&root.join("mbedtls"))
+    );
+    let stamp_file = obj.join("stamp");
+    if std::fs::read_to_string(&stamp_file).unwrap_or_default() != stamp {
+        let _ = std::fs::remove_dir_all(&obj);
+        std::fs::create_dir_all(&obj).unwrap();
+        std::fs::write(&stamp_file, &stamp).unwrap();
+    }
 
     let mut sources: Vec<PathBuf> = Vec::new();
     collect(&vendor.join("lexbor/source"), &mut sources);
     collect(&root.join("port"), &mut sources);
     sources.sort();
+
+    // The port is the only tree edited by hand, so its headers are inputs to
+    // every port unit: editing one has to recompile all of them.
+    let port_newest = newest_in(&root.join("port"));
 
     // The trust anchors. A CA bundle is data, not a library, so it does not go
     // through the loop below: it becomes one C string here, with the terminating
@@ -65,6 +90,14 @@ fn main() {
     for source in &sources {
         let name = source.to_string_lossy().replace('/', "_").replace('.', "_") + ".o";
         let object = obj.join(name);
+        let mut origin = modified(source);
+        if source.starts_with(&root.join("port")) {
+            origin = origin.max(port_newest);
+        }
+        if fresh(&object, origin) {
+            objects.push(object);
+            continue;
+        }
         let include = vendor.join("lexbor/source");
         let status = Command::new("gcc")
             .args(["-c", "-O2", "-std=gnu11", "-ffreestanding", "-fno-builtin"])
@@ -102,6 +135,18 @@ fn main() {
             + &source.to_string_lossy().replace('/', "_").replace('.', "_")
             + ".o";
         let object = obj.join(name);
+        // litehtml is compiled from the patched copy, so freshness is judged
+        // against the vendored file it was copied from; the port's own C++ is
+        // in this loop too, and that one is judged against the port itself.
+        let origin = if source.starts_with(&litehtml) {
+            modified(&vendor.join("litehtml").join(source.strip_prefix(&litehtml).unwrap()))
+        } else {
+            modified(source).max(port_newest)
+        };
+        if fresh(&object, origin) {
+            objects.push(object);
+            continue;
+        }
         // No `-ffreestanding` here, and that is deliberate. libstdc++ 13 refuses
         // its own headers in freestanding mode - `bits/requires_hosted.h` is a
         // single `#error` when __STDC_HOSTED__ is 0 - and litehtml includes
@@ -143,6 +188,10 @@ fn main() {
             + &source.to_string_lossy().replace('/', "_").replace('.', "_")
             + ".o";
         let object = obj.join(name);
+        if fresh(&object, modified(source)) {
+            objects.push(object);
+            continue;
+        }
         let status = Command::new("gcc")
             .args(["-c", "-O2", "-std=gnu11", "-ffreestanding", "-fno-builtin"])
             .args(["-fno-stack-protector", "-fno-pic", "-mno-red-zone"])
@@ -180,6 +229,10 @@ fn main() {
             + &source.to_string_lossy().replace('/', "_").replace('.', "_")
             + ".o";
         let object = obj.join(name);
+        if fresh(&object, modified(source)) {
+            objects.push(object);
+            continue;
+        }
         let status = Command::new("gcc")
             .args(["-c", "-O2", "-std=gnu11", "-ffreestanding", "-fno-builtin"])
             .args(["-fno-stack-protector", "-fno-pic", "-mno-red-zone", "-mcmodel=large"])
@@ -344,4 +397,43 @@ fn apply_patch(patch: &Path, root: &Path) {
         matches
     );
     std::fs::write(&path, source.replacen(before.as_str(), after, 1)).unwrap();
+}
+
+/// When a file was last modified, or None when it cannot be read.
+fn modified(path: &Path) -> Option<std::time::SystemTime> {
+    let meta = std::fs::metadata(path).ok()?;
+    meta.modified().ok()
+}
+
+/// True when `object` is at least as new as everything it was built from, so
+/// compiling it again would produce the same bytes.
+fn fresh(object: &Path, origin: Option<std::time::SystemTime>) -> bool {
+    match (modified(object), origin) {
+        (Some(object_time), Some(origin_time)) => object_time >= origin_time,
+        _ => false,
+    }
+}
+
+/// The newest modification time anywhere under a directory.
+fn newest_in(dir: &Path) -> Option<std::time::SystemTime> {
+    let mut newest = None;
+    let entries = match std::fs::read_dir(dir) {
+        Ok(entries) => entries,
+        Err(_) => return None,
+    };
+    for entry in entries.flatten() {
+        let path = entry.path();
+        let time = if path.is_dir() {
+            newest_in(&path)
+        } else {
+            modified(&path)
+        };
+        if let Some(time) = time {
+            newest = Some(match newest {
+                Some(current) if current > time => current,
+                _ => time,
+            });
+        }
+    }
+    newest
 }
