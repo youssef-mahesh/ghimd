@@ -297,6 +297,26 @@ bool at_keyword(const char *at, const char *word)
 
 }  // namespace
 
+bool parse_opacity(const char *text, unsigned char &out)
+{
+    length_value value;
+    const char *at = text;
+    if (!read_length(&at, value)) return false;
+    while (is_space(*at)) at++;
+    if (*at != '\0') return false;
+    float alpha = value.percent ? value.value * 255.0f / 100.0f : value.value * 255.0f;
+    if (alpha <= 0.0f) {
+        out = 0;
+        return true;
+    }
+    if (alpha >= 255.0f) {
+        out = 255;
+        return true;
+    }
+    out = (unsigned char) (alpha + 0.5f);
+    return true;
+}
+
 bool parse_clip_path(const char *text, float box_width, float box_height, clip_shape &out)
 {
     out.type = clip_shape::none;

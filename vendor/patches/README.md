@@ -1,6 +1,6 @@
 # Patches applied to vendored code
 
-Five patches, all against **litehtml v0.10**, commit
+Six patches, all against **litehtml v0.10**, commit
 `9bc84b8b8d15a4e50f18b327aa30955048b441c2`. They are applied by
 `prog/browser/build.rs` to a copy of the tree in the build directory, so the
 vendored tree in this repository stays byte-for-byte upstream and a reader can
@@ -18,6 +18,7 @@ when they are switched off.
 | `0003-box-shadow.patch` | `src/style.cpp`, `src/css_properties.cpp`, `include/litehtml/*.h`, `src/html_tag.cpp` | carries `box-shadow` through as text and calls `draw_box_shadow` before and after the background | **yes** - the port draws it; proved by `prog/browser/page/box-shadow-probe.html` |
 | `0004-clip-path.patch` | `src/style.cpp`, `src/css_properties.cpp`, `include/litehtml/*.h`, `src/html_tag.cpp`, `src/render_item.cpp` | carries `clip-path` through as text and pushes it around the element's own background and borders and around its children | **yes** - the port clips to it; proved by `prog/browser/page/clip-path-probe.html` |
 | `0005-mask-image.patch` | `src/style.cpp`, `src/css_properties.cpp`, `include/litehtml/*.h` | carries `mask-image` through as text so a mask written in a class rule reaches the port | **yes** - the port folds it into the image; proved by `prog/browser/page/mask-class-probe.html` |
+| `0006-opacity.patch` | `src/style.cpp`, `src/css_properties.cpp`, `include/litehtml/*.h`, `src/html_tag.cpp`, `src/render_item.cpp` | carries `opacity` through as text and opens one group before the element draws and closes it after its children have | **yes** - the port composites it in an offscreen layer; proved by `prog/browser/page/layer-probe.html` |
 
 ## The one file not compiled, and why
 

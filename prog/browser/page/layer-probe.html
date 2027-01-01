@@ -1,0 +1,75 @@
+<!doctype html>
+<!--
+  layer probe: the offscreen layer's identity control and its first customer.
+
+  The identity is the frame's control, and it is the test the layer has to pass
+  before any customer is worth looking at: a group composited at full strength
+  must be byte identical to the same content drawn with no group at all. The
+  alpha that forces a real layer at full strength is 0.999, which rounds to 255
+  in the port's parser - so a buffer is allocated, painted and composited, and
+  the result must not differ by one pixel from the control beside it.
+
+  What the boxes differ by, stated before measuring: all three are the same
+  markup, the same size, the same two overlapping children, at the same offsets
+  inside their box. The only differences are the position on the stage and one
+  declaration: #opaque carries opacity: 0.999, #half carries opacity: 0.5, and
+  #control carries neither. #control and #opaque are therefore a pair that must
+  be identical, and #half is the customer.
+
+    #control 200x200 at (20,20): red 120x120 at its origin, then blue 120x120
+             pulled back over it by a negative margin, so the two overlap and the
+             overlap is blue. The children are IN FLOW on purpose: an absolutely
+             positioned child is drawn after its parent's group has closed, which
+             this probe states as a limitation rather than hiding.
+             (30,30) red, (100,100) blue, (170,170) blue
+    #opaque  200x200 at (260,20), opacity: 0.999
+             every pixel of its box must equal the control's pixel at the same
+             offset: 40000 compared, 40000 identical, 0 different
+    #half    200x200 at (500,20), opacity: 0.5
+             the group is composited once, so the overlap is the group's blue at
+             half strength over the stage: (127,127,255)
+             (510,30) red at half strength: (255,127,127)
+             (580,100) the overlap: (127,127,255)
+             (650,170) blue at half strength: (127,127,255)
+             A per-primitive alpha would give the overlap as blue drawn at half
+             strength OVER red already drawn at half strength, which is
+             (127,63,191) - a different picture, and the number that says the
+             layer is real rather than a per-element alpha.
+
+  What the boot said, 1280x800, one frame, and the serial line with it:
+    layer: opened alpha 255 and layer: opened alpha 128 - two real buffers, one
+    for the identity pair and one for the customer
+
+    the identity: control against opaque, 40000 pixels compared, 40000
+    identical, 0 different. That is the blend's acceptance test, and it passed
+    with a buffer allocated, painted and composited - not with the path skipped.
+
+    #half (510,30) (255,127,127) red at half strength over the stage
+    #half (580,100) (127,127,255) the OVERLAP at half strength
+    #half (650,170) (127,127,255) blue at half strength
+    The overlap is the number that matters: (127,127,255) is the group
+    composited once. A per-primitive alpha would have put blue at half strength
+    over red already at half strength and produced (127,63,191) - a different
+    picture, and this frame is not that.
+
+  What the first boot of this probe said, and why the children are in flow: the
+  children were absolutely positioned, and #half came out (255,0,0) - full
+  strength, no group at all. The reason is a real limitation of where the hooks
+  sit: litehtml draws an element's in-flow children inside that element's
+  draw_children, but it draws absolutely positioned descendants from the
+  ancestor's stacking context, after the element's group has already closed. So
+  a positioned descendant escapes its parent's opacity group. That is named
+  here, not fixed, and the group's own compositing is what this page proves.
+-->
+<html><head><meta charset="utf-8"><style>
+  html, body { margin: 0; padding: 0; }
+  .box { position: absolute; width: 200px; height: 200px; }
+  .red { width: 120px; height: 120px; background: #ff0000; }
+  .blue { width: 120px; height: 120px; background: #0000ff; margin-left: 60px; margin-top: -60px; }
+</style></head>
+<body>
+  <div id="stage" style="position:absolute;left:0;top:0;width:900px;height:300px;background:#ffffff"></div>
+  <div id="control" class="box" style="left:20px;top:20px"><div class="red"></div><div class="blue"></div></div>
+  <div id="opaque"  class="box" style="left:260px;top:20px;opacity:0.999"><div class="red"></div><div class="blue"></div></div>
+  <div id="half"    class="box" style="left:500px;top:20px;opacity:0.5"><div class="red"></div><div class="blue"></div></div>
+</body></html>

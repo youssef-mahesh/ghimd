@@ -78,6 +78,12 @@ struct clip_shape {
  * than this has its extra runs dropped rather than wrapped or merged. */
 const int max_runs = 4;
 
+/* `opacity`: a number 0..1 or a percentage, to an 8-bit alpha. A value outside
+ * the range is clamped, which is what CSS says; text that is not a number at all
+ * is refused rather than read as 1, because a fade silently drawn at full
+ * strength is the failure this parser is here to prevent. */
+bool parse_opacity(const char *text, unsigned char &out);
+
 /* `none`, or one of inset(), circle(), ellipse(), polygon(). A percentage is
  * taken against the box: x against its width, y against its height. Refuses
  * rather than guessing: an unknown shape, a missing argument, a length in a

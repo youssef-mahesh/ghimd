@@ -337,6 +337,188 @@ fn style_for(px: i32) -> ty::text::Style {
     best.1
 }
 
+/// ---- the offscreen layer -------------------------------------------------
+///
+/// One buffer per open opacity group, painted by the same calls that paint the
+/// screen and composited onto it once. Why it exists, what it may cost, and the
+/// four customers it is for are in docs/browser-offscreen-layer.md.
+///
+/// Two things about the buffer are deliberate and worth reading before changing
+/// them. It is **reused** rather than allocated per element: the arena is a bump
+/// allocator with no free, so a layer per element would leak the page's memory
+/// one group at a time. And it **starts as a copy of the screen underneath it**,
+/// so a pixel the group never paints composites to exactly the value that was
+/// already there - the blend's identity, not an approximation of it, which is
+/// what makes an opaque layer byte identical to no layer at all.
+const LAYER_MAX: usize = 2;
+/// No single layer larger than this, and nothing that takes the browser past a
+/// quarter of the arena it was granted. Both limits are checked where the
+/// allocation happens, not assumed from the machine this was written on.
+const LAYER_MAX_BYTES: usize = 8 * 1024 * 1024;
+
+static mut SCREEN_SURFACE: Option<Surface> = None;
+static mut LAYER_DEPTH: usize = 0;
+static mut LAYER_BASE: [usize; LAYER_MAX] = [0; LAYER_MAX];
+static mut LAYER_CAPACITY: [usize; LAYER_MAX] = [0; LAYER_MAX];
+static mut LAYER_RECT: [Rect; LAYER_MAX] = [Rect::NOTHING; LAYER_MAX];
+static mut LAYER_ALPHA: [u8; LAYER_MAX] = [255; LAYER_MAX];
+static mut LAYER_ELEMENT: [usize; LAYER_MAX] = [0; LAYER_MAX];
+
+/// Opens a group for `element`: 1 when a layer was started, 0 when it was
+/// declined, and a decline always says which element, why, and how big.
+#[no_mangle]
+pub extern "C" fn ghimd_layer_begin(
+    element: usize,
+    x: i32,
+    y: i32,
+    width: i32,
+    height: i32,
+    alpha: i32,
+) -> i32 {
+    // SAFETY: called from the container while the frame is being drawn, on this
+    // thread, and every table it touches is written only here.
+    unsafe {
+        if LAYER_DEPTH >= LAYER_MAX {
+            say("layer: declined, nested deeper than ");
+            say_number(LAYER_MAX);
+            say(" layers\n");
+            return 0;
+        }
+        let Some(screen) = SCREEN_SURFACE.as_ref() else {
+            say("layer: declined, there is no screen to composite onto\n");
+            return 0;
+        };
+        let rect = screen.bounds().intersect(Rect::new(x, y, width, height));
+        if rect.is_empty() {
+            say("layer: declined, the box is empty or off the screen\n");
+            return 0;
+        }
+        let bytes = (rect.w as usize) * (rect.h as usize) * 4;
+        if bytes > LAYER_MAX_BYTES {
+            say("layer: declined, ");
+            say_number(bytes);
+            say(" bytes is over the per-layer ceiling\n");
+            return 0;
+        }
+        let slot = LAYER_DEPTH;
+        if bytes > LAYER_CAPACITY[slot] {
+            let used = ARENA_USED.load(Ordering::Relaxed);
+            let budget = ARENA_BYTES / 4;
+            if used + bytes > budget {
+                say("layer: declined, ");
+                say_number(bytes);
+                say(" bytes would take the arena past a quarter, used ");
+                say_number(used);
+                say(" of ");
+                say_number(budget);
+                say("\n");
+                return 0;
+            }
+            let fresh = ghimd_alloc(bytes) as usize;
+            if fresh == 0 {
+                say("layer: declined, the arena refused ");
+                say_number(bytes);
+                say(" bytes\n");
+                return 0;
+            }
+            LAYER_BASE[slot] = fresh;
+            LAYER_CAPACITY[slot] = bytes;
+        }
+        let layer = Surface::from_buffer(
+            LAYER_BASE[slot] as *mut u32,
+            rect.w as usize,
+            rect.h as usize,
+            screen.format,
+        )
+        .with_origin(rect.x, rect.y);
+        for row in rect.y..rect.bottom() {
+            for column in rect.x..rect.right() {
+                layer.write(column, row, screen.read(column, row));
+            }
+        }
+        TARGET = Some(layer);
+        LAYER_RECT[slot] = rect;
+        LAYER_ALPHA[slot] = if alpha < 0 {
+            0
+        } else if alpha > 255 {
+            255
+        } else {
+            alpha as u8
+        };
+        LAYER_ELEMENT[slot] = element;
+        LAYER_DEPTH = slot + 1;
+        1
+    }
+}
+
+/// Closes the group and composites it, at the group's alpha, onto whatever it
+/// was opened over.
+#[no_mangle]
+pub extern "C" fn ghimd_layer_end(element: usize) {
+    // SAFETY: as above.
+    unsafe {
+        if LAYER_DEPTH == 0 {
+            say("layer: pop with nothing open\n");
+            return;
+        }
+        let slot = LAYER_DEPTH - 1;
+        LAYER_DEPTH = slot;
+        if LAYER_ELEMENT[slot] != element {
+            say("layer: pop for a different element than the push\n");
+        }
+        let rect = LAYER_RECT[slot];
+        let alpha = LAYER_ALPHA[slot] as u32;
+        let Some(screen) = SCREEN_SURFACE.as_ref() else {
+            return;
+        };
+        let layer = Surface::from_buffer(
+            LAYER_BASE[slot] as *mut u32,
+            rect.w as usize,
+            rect.h as usize,
+            screen.format,
+        )
+        .with_origin(rect.x, rect.y);
+        let parent = if slot == 0 {
+            screen.view()
+        } else {
+            let below = LAYER_RECT[slot - 1];
+            Surface::from_buffer(
+                LAYER_BASE[slot - 1] as *mut u32,
+                below.w as usize,
+                below.h as usize,
+                screen.format,
+            )
+            .with_origin(below.x, below.y)
+        };
+        if alpha > 0 {
+            for row in rect.y..rect.bottom() {
+                for column in rect.x..rect.right() {
+                    let foreground = layer.read(column, row);
+                    if alpha >= 255 {
+                        parent.write(column, row, foreground);
+                    } else {
+                        let under = parent.read(column, row);
+                        let mix = |fg: u8, bg: u8| {
+                            ((fg as u32 * alpha + bg as u32 * (255 - alpha)) / 255) as u8
+                        };
+                        parent.write(
+                            column,
+                            row,
+                            Color {
+                                r: mix(foreground.r, under.r),
+                                g: mix(foreground.g, under.g),
+                                b: mix(foreground.b, under.b),
+                                a: 255,
+                            },
+                        );
+                    }
+                }
+            }
+        }
+        TARGET = Some(parent);
+    }
+}
+
 /// The clip-path a clip-path element pushed, as runs of x per row.
 ///
 /// A clip path is not drawn; it decides what everything else may draw. The
@@ -762,6 +944,9 @@ pub extern "C" fn _start() -> ! {
                 }
             },
         ));
+        // The screen is kept as its own view: a layer replaces TARGET, and
+        // compositing has to have somewhere to go back to.
+        SCREEN_SURFACE = TARGET.as_ref().map(|surface| surface.view());
     }
     if ty::text::install(FONT) {
         say("browser: the typeface is in the image\n");

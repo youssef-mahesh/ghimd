@@ -318,6 +318,22 @@ int main()
                    && from[0] == 0 && to[0] == 200);
     }
 
+    // opacity: a number 0..1 or a percentage, to an 8-bit alpha.
+    {
+        unsigned char alpha = 7;
+        expect("opacity 0.5 is 128", cssvalues::parse_opacity("0.5", alpha) && alpha == 128);
+        expect("opacity 1 is 255", cssvalues::parse_opacity("1", alpha) && alpha == 255);
+        expect("opacity 0 is 0", cssvalues::parse_opacity("0", alpha) && alpha == 0);
+        expect("opacity 50% is 128", cssvalues::parse_opacity("50%", alpha) && alpha == 128);
+        expect("opacity 0.35 is 89", cssvalues::parse_opacity("0.35", alpha) && alpha == 89);
+        expect("opacity 1.5 clamps to 255", cssvalues::parse_opacity("1.5", alpha) && alpha == 255);
+        expect("opacity -0.5 clamps to 0", cssvalues::parse_opacity("-0.5", alpha) && alpha == 0);
+        expect("opacity with junk after the number is refused",
+               !cssvalues::parse_opacity("0.5x", alpha));
+        expect("opacity of text is refused", !cssvalues::parse_opacity("fade", alpha));
+        expect("an empty opacity is refused", !cssvalues::parse_opacity("", alpha));
+    }
+
     // Numbers, which everything above is built from.
     {
         const char *at = "123abc";

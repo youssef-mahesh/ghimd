@@ -41,6 +41,8 @@ void *lexbor_free(void *block);
 void ghimd_clip_set(int first_row, int rows, const int *from, const int *to,
                     const unsigned char *counts, int left, int right);
 void ghimd_clip_clear(void);
+int ghimd_layer_begin(size_t element, int x, int y, int width, int height, int alpha);
+void ghimd_layer_end(size_t element);
 }
 
 using cssvalues::find_text;
@@ -1316,6 +1318,64 @@ public:
         clip_pushed--;
         if (clip_depth > clip_pushed) clip_depth = clip_pushed;
         clip_rebuild();
+    }
+
+    /* ---- the offscreen layer ---------------------------------------------
+     *
+     * One group per element, opened before the element draws anything and
+     * closed after its children have, which is why these two hooks are not the
+     * clip-path pair: an alpha applied to the element and again to its children
+     * is a different picture where they overlap.
+     *
+     * The port keeps its own stack of the elements that actually opened a
+     * layer, because a group can be declined - over the budget, over the
+     * per-layer ceiling, or nested deeper than the stack - and a pop for a
+     * declined group must not close somebody else's. That stack is what makes
+     * a decline safe rather than merely reported.
+     */
+    static const int layer_stack_capacity = 8;
+    const void *layer_stack[layer_stack_capacity];
+    int layer_depth = 0;
+
+    void push_layer(litehtml::uint_ptr, const void *element, const litehtml::position &box,
+                    const litehtml::string &opacity) override
+    {
+        unsigned char alpha = 255;
+        if (!cssvalues::parse_opacity(opacity.c_str(), alpha)) {
+            ghimd_say("layer: not understood ", 23);
+            ghimd_say(opacity.c_str(), text_length(opacity.c_str()));
+            ghimd_say("\n", 1);
+            return;
+        }
+        /* A declaration of exactly "1" never reaches here - litehtml does not
+         * push it - but 0.999 rounds to 255 and does, which is the case that
+         * makes the identity test possible: a real buffer, painted and
+         * composited at full strength, must not change a pixel. */
+        if (layer_depth >= layer_stack_capacity) {
+            ghimd_say("layer: declined, the port's own stack is full\n", 44);
+            return;
+        }
+        if (ghimd_layer_begin((size_t) element, (int) box.x, (int) box.y, (int) box.width,
+                              (int) box.height, (int) alpha) == 0) {
+            return;                 /* the layer said why */
+        }
+        layer_stack[layer_depth++] = element;
+        say_number("layer: opened alpha ", (long long) alpha);
+        say_number("layer: opened box x ", (long long) box.x);
+        say_number("layer: opened box y ", (long long) box.y);
+        say_number("layer: opened box w ", (long long) box.width);
+        say_number("layer: opened box h ", (long long) box.height);
+    }
+
+    void pop_layer(litehtml::uint_ptr, const void *element) override
+    {
+        if (layer_depth <= 0) return;
+        if (layer_stack[layer_depth - 1] != element) {
+            ghimd_say("layer: pop for an element that did not open the group\n", 50);
+            return;
+        }
+        layer_depth--;
+        ghimd_layer_end((size_t) element);
     }
 
     void draw_borders(litehtml::uint_ptr, const litehtml::borders &borders,

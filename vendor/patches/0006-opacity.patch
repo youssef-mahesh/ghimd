@@ -1,0 +1,157 @@
+Applies to: litehtml v0.10, commit 9bc84b8b8d15a4e50f18b327aa30955048b441c2
+Files: include/litehtml/string_id.h, src/style.cpp, include/litehtml/css_properties.h,
+src/css_properties.cpp, include/litehtml/document_container.h, src/html_tag.cpp,
+src/render_item.cpp
+
+litehtml has no opacity in its property table, so `opacity: 0.5` was dropped by
+the parser and every fade and overlay on the ordinary web was drawn at full
+strength.
+
+It travels as text, like box-shadow, clip-path and mask-image, and for a second
+reason as well: litehtml has no float property, and its length parser would read
+"0.5" as half a pixel. Text keeps the declaration intact and lets the embedder
+parse a number it can check against known answers on the host.
+
+The hooks are where this patch deliberately differs from clip-path's. A clip path
+is pushed twice - once around the element's own background and borders, once
+around its children - and that is harmless, because clipping the two separately
+is the same as clipping them together. An opacity group pushed twice is not: the
+alpha would apply to the element and again to its children, and where they
+overlap the result is a different and visibly wrong picture. That is exactly the
+per-primitive error the layer exists to prevent. So the push happens once, before
+the element draws anything, and the pop once, after its children have drawn - in
+render_item::draw_children, which the parent's loop calls for that same element
+immediately after html_tag::draw_background.
+
+The element pointer goes to both hooks so the embedder can check that the pop it
+is given closes the group it opened instead of trusting that the halves always
+arrive in pairs.
+
+The value "1" is never pushed: an opaque group is the identity, and the cheapest
+way to keep "an opaque layer is byte identical to no layer" true is not to make
+one.
+
+--- a/include/litehtml/string_id.h
++++ b/include/litehtml/string_id.h
+@@ -282,6 +282,7 @@
+ 	_box_shadow_,
+ 	_clip_path_,
+ 	_mask_image_,
++	_opacity_,
+ 	_z_index_,
+ 	_float_,
+ 	_clear_,
+--- a/include/litehtml/css_properties.h
++++ b/include/litehtml/css_properties.h
+@@ -40,6 +40,7 @@
+ 		string					m_box_shadow;
+ 		string					m_clip_path;
+ 		string					m_mask_image;
++		string					m_opacity;
+ 		css_length				m_z_index;
+ 		vertical_align			m_vertical_align;
+ 		element_float			m_float;
+@@ -179,6 +180,7 @@
+ 		const string& get_box_shadow() const;
+ 		const string& get_clip_path() const;
+ 		const string& get_mask_image() const;
++		const string& get_opacity() const;
+ 		void set_box_sizing(box_sizing mBoxSizing);
+ 
+ 		int get_z_index() const;
+@@ -390,6 +392,11 @@
+ 		return m_mask_image;
+ 	}
+ 
++	inline const string& css_properties::get_opacity() const
++	{
++		return m_opacity;
++	}
++
+ 	inline void css_properties::set_box_sizing(box_sizing mBoxSizing)
+ 	{
+ 		m_box_sizing = mBoxSizing;
+--- a/src/css_properties.cpp
++++ b/src/css_properties.cpp
+@@ -23,6 +23,7 @@
+ 	m_box_shadow	 = el->get_property<string>( _box_shadow_,		false,	"",						 offset(m_box_shadow));
+ 	m_clip_path		 = el->get_property<string>( _clip_path_,		false,	"",						 offset(m_clip_path));
+ 	m_mask_image	 = el->get_property<string>( _mask_image_,		false,	"",						 offset(m_mask_image));
++	m_opacity		 = el->get_property<string>( _opacity_,			false,	"",						 offset(m_opacity));
+ 	m_overflow		 = (overflow)			el->get_property<int>( _overflow_,		false,	overflow_visible,		 offset(m_overflow));
+ 	m_text_align	 = (text_align)			el->get_property<int>( _text_align_,		true,	text_align_left,			offset(m_text_align));
+ 	m_vertical_align = (vertical_align)		el->get_property<int>( _vertical_align_,	false,	va_baseline,				 offset(m_vertical_align));
+--- a/src/style.cpp
++++ b/src/style.cpp
+@@ -445,6 +445,14 @@
+ 		add_parsed_property(name, property_value(get_repr(value, 0, -1, true), important));
+ 		break;
+ 
++	// Opacity travels as text too, and for a reason worth writing down: litehtml
++	// has no float property, and its length parser would read "0.5" as half a
++	// pixel. The embedder parses the number, which also means the embedder's own
++	// known-answers test covers it.
++	case _opacity_:
++		add_parsed_property(name, property_value(get_repr(value, 0, -1, true), important));
++		break;
++
+ 	case _font_family_:
+ 		if (parse_font_family(value, str))
+ 			add_parsed_property(name, property_value(str, important));
+--- a/include/litehtml/document_container.h
++++ b/include/litehtml/document_container.h
+@@ -62,6 +62,13 @@
+ 		// children, because a clip path belongs to the element and not to one box.
+ 		virtual void				push_clip_path(litehtml::uint_ptr /*hdc*/, const litehtml::position& /*box*/, const litehtml::string& /*path*/) {}
+ 		virtual void				pop_clip_path(litehtml::uint_ptr /*hdc*/) {}
++		// An opacity group, which is not a clip and is not pushed twice: the push
++		// happens before the element draws anything and the pop after its children
++		// have drawn, so the group's alpha is applied once to the composite rather
++		// than once per primitive. The element pointer is what lets the embedder
++		// check that the pop it is given closes the group it opened.
++		virtual void				push_layer(litehtml::uint_ptr /*hdc*/, const void* /*element*/, const litehtml::position& /*box*/, const litehtml::string& /*opacity*/) {}
++		virtual void				pop_layer(litehtml::uint_ptr /*hdc*/, const void* /*element*/) {}
+ 
+ 		virtual	void				set_caption(const char* caption) = 0;
+ 		virtual	void				set_base_url(const char* base_url) = 0;
+--- a/src/html_tag.cpp
++++ b/src/html_tag.cpp
+@@ -869,6 +869,21 @@
+ 	// borders here and the children in render_item::draw_children. The box it is
+ 	// measured against is the border box, which is CSS Masking 1's default
+ 	// reference box.
++	// The opacity group opens here and closes in render_item::draw_children for
++	// this same element, which is where its children are drawn. Not two pushes:
++	// an alpha applied to the element and again to its children is a different,
++	// visibly wrong picture where they overlap.
++	const string& opacity = m_css.get_opacity();
++	if(!opacity.empty() && opacity != "1")
++	{
++		position layer_box = ri->pos();
++		layer_box.x	+= x;
++		layer_box.y	+= y;
++		layer_box += ri->get_paddings();
++		layer_box += ri->get_borders();
++		get_document()->container()->push_layer(hdc, this, layer_box, opacity);
++	}
++
+ 	const string& clip_path = m_css.get_clip_path();
+ 	if(!clip_path.empty())
+ 	{
+--- a/src/render_item.cpp
++++ b/src/render_item.cpp
+@@ -936,6 +936,14 @@
+     {
+         doc->container()->pop_clip_path(hdc);
+     }
++
++    // The other half of the opacity group opened in html_tag::draw for this
++    // element: its children have drawn, so the group can be composited.
++    const string& opacity = src_el()->css().get_opacity();
++    if(!opacity.empty() && opacity != "1")
++    {
++        doc->container()->pop_layer(hdc, src_el().get());
++    }
+ }
+ 
+ std::shared_ptr<litehtml::element>  litehtml::render_item::get_child_by_point(pixel_t x, pixel_t y, pixel_t client_x, pixel_t client_y, draw_flag flag, int zindex, const std::function<bool(const std::shared_ptr<render_item>&)>& check)
