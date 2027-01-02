@@ -45,11 +45,20 @@ Two lessons, both cheap to state and expensive to learn:
   names and the evidence belongs in an artifact.
 
 ## Where the logs live
+CI does not write to this repository. Every log, frame and serial a job produces
+is uploaded as an artifact on the run, and that is the only channel.
 
-The keyboard boot's serial log is committed to the `ci-logs` branch of this
-repository, as `ci-logs/usb-keyboard.txt` and `.raw`. It goes to its own branch
-and not to the branch the workflow was built from: a CI that commits to master
-makes every local push race it, and the push that loses is a rebase somebody has
-to do at midnight. The step runs on every keyboard boot, green or red, because a
-green run's log is evidence too - and a step that only runs when something is
-already wrong is a step nobody has ever seen work.
+Two things used to write here and both are gone. The keyboard and network jobs
+pushed their serials to a `ci-logs` branch, which kept them out of master but still
+made the repository a thing CI mutates. Worse, the boot job had a step that rewrote
+`expected/boot.txt`, committed it and pushed it to the branch the run was for
+whenever a frame assertion failed, which turned every frame assertion here into a
+check that could not fail: the machine that drew a wrong frame wrote the new truth,
+and a real regression in the paint would have arrived as a green commit from CI.
+
+What happens now: a frame mismatch fails the job, prints what it measured, and
+uploads the frame and serial as `boot-frame-this-runner`. A person compares them
+and, if the change was intended, updates `expected/boot.txt` with
+`tools/ci-boot.py --write expected/boot.txt` and commits it with a message that says
+the frame changed on purpose and why. That command is a local tool; no workflow
+runs it.
