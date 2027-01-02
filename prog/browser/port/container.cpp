@@ -2220,6 +2220,11 @@ ghimd_render_page(litehtml::document_container *container, const char *html, siz
                             say_number("probe: right units ", (long long) item->src_el()->css().get_offsets().right.units());
                             say_number("probe: css width ", (long long) item->src_el()->css().get_width().val());
                             say_number("probe: css width units ", (long long) item->src_el()->css().get_width().units());
+                            /* The hero's height is calc(100vh * var(--stage-pct,.95)).
+                             * A value and a unit here means calc() reached a length;
+                             * zero and none means the declaration never became one. */
+                            say_number("probe: css height ", (long long) item->src_el()->css().get_height().val());
+                            say_number("probe: css height units ", (long long) item->src_el()->css().get_height().units());
 
                         }
                     }
