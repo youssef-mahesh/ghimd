@@ -204,6 +204,35 @@ fn shaped_for(text: &str) -> Option<alloc::vec::Vec<arabic::Shaped>> {
 /// size and blended as coverage, and the font's own GPOS pair kerning applied
 /// between glyphs. No hinting: that is what the atlas still does, and why the
 /// file only takes the sizes where hinting matters least.
+/// Instrument: how many characters, glyphs, rasterised outlines and blitted
+/// boxes the last draws went through. Read by the browser's probe; the numbers
+/// say where a run of text stops existing when nothing appears on the screen.
+pub static DRAW_CHARS: core::sync::atomic::AtomicUsize = core::sync::atomic::AtomicUsize::new(0);
+pub static DRAW_GLYPHS: core::sync::atomic::AtomicUsize = core::sync::atomic::AtomicUsize::new(0);
+pub static DRAW_RASTERISED: core::sync::atomic::AtomicUsize = core::sync::atomic::AtomicUsize::new(0);
+pub static DRAW_BLITTED: core::sync::atomic::AtomicUsize = core::sync::atomic::AtomicUsize::new(0);
+/// The same four for the baked-atlas path, which is what sizes below the
+/// threshold use and what a missing font file falls back to.
+pub static ATLAS_CHARS: core::sync::atomic::AtomicUsize = core::sync::atomic::AtomicUsize::new(0);
+pub static ATLAS_GLYPHS: core::sync::atomic::AtomicUsize = core::sync::atomic::AtomicUsize::new(0);
+pub static ATLAS_BLITS: core::sync::atomic::AtomicUsize = core::sync::atomic::AtomicUsize::new(0);
+/// Glyph boxes that fell outside the clip or the screen, and the pixels actually
+/// blended. Together they say whether a run was drawn and lost, or never drawn.
+pub static ATLAS_OFFSCREEN: core::sync::atomic::AtomicUsize = core::sync::atomic::AtomicUsize::new(0);
+pub static ATLAS_PIXELS: core::sync::atomic::AtomicUsize = core::sync::atomic::AtomicUsize::new(0);
+/// The last glyph box a blit was asked for: baseline, bearing_y, height and the
+/// resulting top. Four numbers that say why a box lands where it does.
+pub static LAST_BASELINE: core::sync::atomic::AtomicUsize = core::sync::atomic::AtomicUsize::new(0);
+pub static LAST_BEARING_Y: core::sync::atomic::AtomicUsize = core::sync::atomic::AtomicUsize::new(0);
+pub static LAST_HEIGHT: core::sync::atomic::AtomicUsize = core::sync::atomic::AtomicUsize::new(0);
+pub static LAST_GLYPH_TOP: core::sync::atomic::AtomicUsize = core::sync::atomic::AtomicUsize::new(0);
+
+/// Whether a font file was installed at startup. A run of large text that draws
+/// nothing is a different fault depending on this answer.
+pub fn file_font_installed() -> bool {
+    file_font().is_some()
+}
+
 fn draw_file(
     target: &Surface,
     x: i32,
@@ -218,10 +247,12 @@ fn draw_file(
     let mut coverage = [0u8; OUTLINE_BOX * OUTLINE_BOX];
     let mut previous: Option<u16> = None;
     for character in text.chars() {
+        DRAW_CHARS.fetch_add(1, core::sync::atomic::Ordering::Relaxed);
         let glyph = match loaded.glyph(character) {
             Some(glyph) => glyph,
             None => continue,
         };
+        DRAW_GLYPHS.fetch_add(1, core::sync::atomic::Ordering::Relaxed);
         if let Some(left) = previous {
             let kern = loaded.kerning(left, glyph) as f32 * px / loaded.units_per_em as f32;
             pen += (kern * 64.0) as i64;
@@ -229,6 +260,7 @@ fn draw_file(
         previous = Some(glyph);
         let advance = loaded.advance(glyph).unwrap_or(0) as f32 * px / loaded.units_per_em as f32;
         if character != ' ' {
+            DRAW_RASTERISED.fetch_add(1, core::sync::atomic::Ordering::Relaxed);
             draw_outline(
                 target,
                 baseline,
@@ -292,6 +324,7 @@ fn draw_outline(
     if area.is_empty() {
         return;
     }
+    DRAW_BLITTED.fetch_add(1, core::sync::atomic::Ordering::Relaxed);
     for y in area.y..area.bottom() {
         let row = y - top;
         if row < 0 || row as usize >= OUTLINE_BOX {
@@ -367,6 +400,32 @@ pub fn width(text: &str, style: Style) -> i32 {
 }
 
 /// How wide `text` is in one face, in pixels.
+/// The vertical metrics of the face that will draw this size, in whole pixels:
+/// ascent above the baseline, descent below it.
+///
+/// The same threshold that picks the face for drawing picks the metrics here,
+/// because a layout that positions a line with one face's ascent and draws it
+/// with another's puts the glyphs where they do not belong. Above the threshold
+/// the file font answers in font units scaled to this size; below it, the baked
+/// face answers in 1/64 of a pixel.
+pub fn metrics_px(px: i32, weight: u16) -> (i32, i32) {
+    let threshold = unsafe { FILE_THRESHOLD };
+    if px >= threshold {
+        if let Some(loaded) = file_font() {
+            if loaded.units_per_em != 0 {
+                let scale = px as f32 / loaded.units_per_em as f32;
+                let ascent = (loaded.ascender as f32 * scale + 0.5) as i32;
+                let descent = (-(loaded.descender as f32) * scale + 0.5) as i32;
+                if ascent > 0 && descent >= 0 {
+                    return (ascent, descent);
+                }
+            }
+        }
+    }
+    let face = face_for(px, weight);
+    ((face.ascent + 63) >> 6, (face.descent + 63) >> 6)
+}
+
 pub fn width_face(text: &str, face: &'static Face) -> i32 {
     let shaped = shaped_for(text);
     let loaded = arabic_font();
@@ -707,9 +766,18 @@ pub fn draw_face(
                 pen += face.kerning(left, character) as i64;
             }
         }
+        ATLAS_CHARS.fetch_add(1, core::sync::atomic::Ordering::Relaxed);
         let glyph = face.glyph(character);
+        ATLAS_GLYPHS.fetch_add(1, core::sync::atomic::Ordering::Relaxed);
         let glyph_x = (pen >> 6) as i32 + glyph.bearing_x as i32;
         let glyph_y = baseline - glyph.bearing_y as i32 - glyph.height as i32;
+        if glyph.width > 0 && glyph.height > 0 {
+            ATLAS_BLITS.fetch_add(1, core::sync::atomic::Ordering::Relaxed);
+            LAST_BASELINE.store(baseline as usize, core::sync::atomic::Ordering::Relaxed);
+            LAST_BEARING_Y.store(glyph.bearing_y as i32 as usize, core::sync::atomic::Ordering::Relaxed);
+            LAST_HEIGHT.store(glyph.height as usize, core::sync::atomic::Ordering::Relaxed);
+            LAST_GLYPH_TOP.store(glyph_y as i32 as usize, core::sync::atomic::Ordering::Relaxed);
+        }
         blit(target, face, glyph, glyph_x, glyph_y, color, clip);
         pen += glyph.advance as i64;
         previous = Some(character);
@@ -761,12 +829,17 @@ pub fn draw(
     let mut previous: Option<char> = None;
 
     for character in text.chars() {
+        ATLAS_CHARS.fetch_add(1, core::sync::atomic::Ordering::Relaxed);
         if let Some(left) = previous {
             pen += face.kerning(left, character) as i64;
         }
         let glyph = face.glyph(character);
+        ATLAS_GLYPHS.fetch_add(1, core::sync::atomic::Ordering::Relaxed);
         let glyph_x = (pen >> 6) as i32 + glyph.bearing_x as i32;
         let glyph_y = baseline - glyph.bearing_y as i32 - glyph.height as i32;
+        if glyph.width > 0 && glyph.height > 0 {
+            ATLAS_BLITS.fetch_add(1, core::sync::atomic::Ordering::Relaxed);
+        }
         blit(target, face, glyph, glyph_x, glyph_y, color, clip);
         pen += glyph.advance as i64;
         previous = Some(character);
@@ -843,6 +916,7 @@ fn blit(
         .intersect(clip)
         .intersect(target.bounds());
     if area.is_empty() {
+        ATLAS_OFFSCREEN.fetch_add(1, core::sync::atomic::Ordering::Relaxed);
         return;
     }
 
@@ -853,6 +927,7 @@ fn blit(
             if coverage == 0 {
                 continue;
             }
+            ATLAS_PIXELS.fetch_add(1, core::sync::atomic::Ordering::Relaxed);
             target.blend(x, y, color.scaled_alpha(coverage as u32, 255));
         }
     }

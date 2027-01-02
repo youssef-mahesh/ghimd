@@ -1,0 +1,81 @@
+Applies to: litehtml v0.10, commit 9bc84b8b8d15a4e50f18b327aa30955048b441c2
+Files: include/litehtml/string_id.h, include/litehtml/types.h, src/media_query.cpp
+
+His page hides its hero copy until JavaScript reveals it:
+`.wt-word{transform:translateY(105%);filter:blur(7px)}` inside
+`.wt-mask{overflow:hidden}`, with `.wt.is-on .wt-word{transform:translate(0)}`
+added on load. No script runs here, so the copy stays clipped and the hero is
+empty - the layout is right and the page is hiding it.
+
+The page also carries its own answer: `@media (prefers-reduced-motion:reduce)`
+sets `.wt-word{transition:none!important;transform:none!important}`. A browser
+that cannot run a transition or an animation is exactly the case that media
+feature exists for. Media Queries 5, prefers-reduced-motion
+(https://drafts.csswg.org/mediaqueries-5/#prefers-reduced-motion): the user's
+preference is a hint the UA honours by not animating, and a UA that cannot
+animate at all is in the "reduce" state by construction. Ladybird exposes it as
+a browser setting, Blink reads it from the OS; there is no setting here to
+expose, so there is one truthful value.
+
+litehtml had no such media feature: media_feature::check knew width, height,
+orientation, aspect-ratio, color, color-index, monochrome and resolution, and
+an unknown feature is "unknown", which is false in a @media list. This adds the
+feature as a discrete keyword feature with its two values, the field on
+media_features, and the check that compares them the way orientation already
+does. The container answers 1.
+
+Not modelled: `no-preference` is simply the false value, so a page that asks
+for it gets the motion it asked for, and this engine still does not animate.
+--- include/litehtml/string_id.h
++++ include/litehtml/string_id.h
+@@ -346,6 +346,11 @@
+ 	_orientation_,
+ 	_portrait_,
+ 	_landscape_,
++
++	// ghimd patch 0016: prefers-reduced-motion, and its two values.
++	_prefers_reduced_motion_,
++	_no_preference_,
++	_reduce_,
+ 	_device_width_,
+ 	_device_height_,
+ 	_aspect_ratio_,
+--- include/litehtml/types.h
++++ include/litehtml/types.h
+@@ -985,6 +985,7 @@
+ 		int			color_index;	// The number of entries in the color lookup table of the output device. If the device does not use a color lookup table, the value is zero.
+ 		int			monochrome;		// The number of bits per pixel in a monochrome frame buffer. If the device is not a monochrome device, the output device value will be 0.
+ 		pixel_t		resolution;		// The resolution of the output device (in DPI)
++		int			prefers_reduced_motion; // 1 when the user asks for reduced motion, 0 for no preference
+ 
+ 		media_features()
+ 		{
+@@ -997,6 +998,7 @@
+ 			color_index = 0;
+ 			monochrome = 0;
+ 			resolution = 0;
++			prefers_reduced_motion = 0;
+ 		}
+ 	};
+ 
+--- src/media_query.cpp
++++ src/media_query.cpp
+@@ -50,6 +50,8 @@
+ 		return compare(feat.device_height);
+ 	case _orientation_:
+ 		return compare(feat.height >= feat.width ? _portrait_ : _landscape_);
++	case _prefers_reduced_motion_:
++		return compare(feat.prefers_reduced_motion ? _reduce_ : _no_preference_);
+ 	case _aspect_ratio_:
+ 		// The standard calls 1/0 "a degenerate ratio" https://drafts.csswg.org/css-values-4/#ratio-value,
+ 		// but it doesn't specify exactly how it behaves in this context: https://drafts.csswg.org/mediaqueries-5/#aspect-ratio.
+@@ -365,6 +367,9 @@
+ 	// https://drafts.csswg.org/mediaqueries/#orientation
+ 	{"orientation", {_discrete_, _keyword_, {_portrait_, _landscape_}}},
+ 
++	// https://drafts.csswg.org/mediaqueries-5/#prefers-reduced-motion
++	{"prefers-reduced-motion", {_discrete_, _keyword_, {_no_preference_, _reduce_}}},
++
+ 	////////////////////////////////////////////////
+ 	// 5. Display Quality Media Features
+ 	////////////////////////////////////////////////

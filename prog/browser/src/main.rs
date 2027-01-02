@@ -1561,6 +1561,40 @@ pub extern "C" fn ghimd_paint_text(
                 let (first, rows, left, right) = (CLIP_FIRST, CLIP_ROWS, CLIP_LEFT, CLIP_RIGHT);
                 clip = clip.intersect(Rect::new(left, first, right - left, rows));
             }
+            {
+                static CLIP_PROBE: AtomicUsize = AtomicUsize::new(0);
+                let seen = CLIP_PROBE.fetch_add(1, Ordering::Relaxed);
+                if seen < 24 && px >= 30 {
+                    say("clip: text px ");
+                    say_number(if px < 0 { 0 } else { px as usize });
+                    say(" base ");
+                    say_number(if baseline < 0 { 0 } else { baseline as usize });
+                    say(" active ");
+                    say_number(if clip_is_active() { 1 } else { 0 });
+                    say(" rect ");
+                    say_number(if clip.x < 0 { 0 } else { clip.x as usize });
+                    say(",");
+                    say_number(if clip.y < 0 { 0 } else { clip.y as usize });
+                    say(" ");
+                    say_number(if clip.w < 0 { 0 } else { clip.w as usize });
+                    say("x");
+                    say_number(if clip.h < 0 { 0 } else { clip.h as usize });
+                    say("\n");
+                }
+            }
+            let atlas_before = (
+                ty::text::ATLAS_CHARS.load(Ordering::Relaxed),
+                ty::text::ATLAS_GLYPHS.load(Ordering::Relaxed),
+                ty::text::ATLAS_BLITS.load(Ordering::Relaxed),
+                ty::text::ATLAS_OFFSCREEN.load(Ordering::Relaxed),
+                ty::text::ATLAS_PIXELS.load(Ordering::Relaxed),
+            );
+            let before = (
+                ty::text::DRAW_CHARS.load(Ordering::Relaxed),
+                ty::text::DRAW_GLYPHS.load(Ordering::Relaxed),
+                ty::text::DRAW_RASTERISED.load(Ordering::Relaxed),
+                ty::text::DRAW_BLITTED.load(Ordering::Relaxed),
+            );
             ty::text::draw_face(
                 surface,
                 x,
@@ -1571,6 +1605,91 @@ pub extern "C" fn ghimd_paint_text(
                 clip,
                 TEXT_RTL == 0,
             );
+            let wanted = px == 11 || px == 16 || px == 19 || px == 66 || px == 67 || px == 69;
+            if wanted {
+                static SAID: [AtomicUsize; 6] = [
+                    AtomicUsize::new(0),
+                    AtomicUsize::new(0),
+                    AtomicUsize::new(0),
+                    AtomicUsize::new(0),
+                    AtomicUsize::new(0),
+                    AtomicUsize::new(0),
+                ];
+                let slot = match px {
+                    11 => 0,
+                    16 => 1,
+                    19 => 2,
+                    66 => 3,
+                    67 => 4,
+                    _ => 5,
+                };
+                let n = SAID[slot].fetch_add(1, Ordering::Relaxed);
+                let limit = if px == 67 { 4 } else { 1 };
+                if n < limit {
+                    say("glyphs: px ");
+                    say_number(px as usize);
+                    say(" len ");
+                    say_number(length);
+                    say(" rgba ");
+                    say_number((rgba >> 24) as usize);
+                    say(",");
+                    say_number(((rgba >> 16) & 0xFF) as usize);
+                    say(",");
+                    say_number(((rgba >> 8) & 0xFF) as usize);
+                    say(",");
+                    say_number((rgba & 0xFF) as usize);
+                    say(" fontfile ");
+                    say_number(if ty::text::file_font_installed() { 1 } else { 0 });
+                    say(" filechars ");
+                    say_number(ty::text::DRAW_CHARS.load(Ordering::Relaxed) - before.0);
+                    say(" fileglyphs ");
+                    say_number(ty::text::DRAW_GLYPHS.load(Ordering::Relaxed) - before.1);
+                    say(" fileraster ");
+                    say_number(ty::text::DRAW_RASTERISED.load(Ordering::Relaxed) - before.2);
+                    say(" fileblit ");
+                    say_number(ty::text::DRAW_BLITTED.load(Ordering::Relaxed) - before.3);
+                    say(" atlaschars ");
+                    say_number(ty::text::ATLAS_CHARS.load(Ordering::Relaxed) - atlas_before.0);
+                    say(" atlasglyphs ");
+                    say_number(ty::text::ATLAS_GLYPHS.load(Ordering::Relaxed) - atlas_before.1);
+                    say(" atlasblits ");
+                    say_number(ty::text::ATLAS_BLITS.load(Ordering::Relaxed) - atlas_before.2);
+                    say(" offscreen ");
+                    say_number(ty::text::ATLAS_OFFSCREEN.load(Ordering::Relaxed) - atlas_before.3);
+                    say(" pixels ");
+                    say_number(ty::text::ATLAS_PIXELS.load(Ordering::Relaxed) - atlas_before.4);
+                    say(" geom base ");
+                    say_number(ty::text::LAST_BASELINE.load(Ordering::Relaxed) as i32 as usize);
+                    say(" bearing ");
+                    say_number(ty::text::LAST_BEARING_Y.load(Ordering::Relaxed) as i32 as usize);
+                    say(" h ");
+                    say_number(ty::text::LAST_HEIGHT.load(Ordering::Relaxed));
+                    say(" top ");
+                    say_number(ty::text::LAST_GLYPH_TOP.load(Ordering::Relaxed) as i32 as usize);
+                    say(" surface ");
+                    say_number(surface.bounds().w as usize);
+                    say("x");
+                    say_number(surface.bounds().h as usize);
+                    say("\n");
+                }
+            }
+        }
+    }
+}
+
+/// The ascent and descent the layout must use for this size and weight, in
+/// pixels. Asked before any text is drawn: a line box is built from these, so a
+/// guessed value here moves every glyph on the page relative to its box.
+#[no_mangle]
+pub extern "C" fn ghimd_font_metrics(px: i32, weight: u16, ascent: *mut i32, descent: *mut i32) {
+    let (up, down) = ty::text::metrics_px(px, weight);
+    // SAFETY: the container hands two pointers to its own integers.
+    unsafe {
+        if !ascent.is_null() {
+            *ascent = up;
+        }
+        if !descent.is_null() {
+            *descent = down;
         }
     }
 }

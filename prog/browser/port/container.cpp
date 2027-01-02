@@ -48,6 +48,7 @@ void *lexbor_free(void *block);
 void ghimd_clip_set(int first_row, int rows, const int *from, const int *to,
                     const unsigned char *counts, int left, int right);
 void ghimd_clip_clear(void);
+void ghimd_font_metrics(int px, unsigned short weight, int *ascent, int *descent);
 void ghimd_shadow_blur(int x, int y, int width, int height, int radius, int blur,
                         unsigned int rgba);
 int ghimd_layer_mask(int origin_x, int origin_y, int axis_x, int axis_y,
@@ -1002,10 +1003,31 @@ public:
             }
         }
         if (metrics != nullptr) {
-            metrics->height = px * 4 / 3;
-            metrics->ascent = px;
-            metrics->descent = px / 3;
-            metrics->x_height = px / 2;
+            /* The font's own vertical metrics, not a guess. These decide where
+             * every baseline and every line box goes, so an invented ascent is
+             * a page whose glyphs sit outside the boxes built for them: with
+             * ascent = px, a 67 px word in a 59 px line box (line-height .88)
+             * was drawn from y -14 and clipped away by its own mask. */
+            int ascent = px;
+            int descent = px / 3;
+            ghimd_font_metrics(px, (unsigned short) descr.weight, &ascent, &descent);
+            if (ascent <= 0) ascent = px;
+            if (descent < 0) descent = px / 3;
+            {
+                static int seen = 0;
+                if (seen < 12) {
+                    say_number("font: metrics px ", (long long) px);
+                    say_number("font: metrics ascent ", (long long) ascent);
+                    say_number("font: metrics descent ", (long long) descent);
+                    say_number("font: metrics height ", (long long) (ascent + descent));
+                    say_number("font: metrics x-height ", (long long) ((ascent * 2) / 3));
+                    seen++;
+                }
+            }
+            metrics->height = ascent + descent;
+            metrics->ascent = ascent;
+            metrics->descent = descent;
+            metrics->x_height = (ascent * 2) / 3;
             metrics->draw_spaces = true;
         }
         return (litehtml::uint_ptr) (long) ((px << 3) | bucket);
@@ -1046,9 +1068,10 @@ public:
         }
         {
             static int seen = 0;
-            if (seen < 40) {
+            if (seen < 400) {
                 seen++;
                 say_number("paint: text px ", (long long) px);
+                say_number("paint: text x ", (long long) pos.x);
                 say_number("paint: text y ", (long long) pos.y);
                 size_t n = length < 12 ? length : 12;
                 ghimd_say("paint: text ", 12);
@@ -1813,6 +1836,12 @@ public:
         media.color_index = 256;
         media.monochrome = 0;
         media.resolution = 96;
+        /* This engine cannot run a transition or an animation: there is no
+         * clock between frames and nothing interpolates. Media Queries 5 asks a
+         * UA that cannot honour "no motion" to say so, and a page that gates a
+         * reveal on JavaScript - his hero copy is one - carries its own
+         * reduced-motion rule for exactly this case. */
+        media.prefers_reduced_motion = 1;
     }
 
     void get_language(litehtml::string &language, litehtml::string &culture) const override
