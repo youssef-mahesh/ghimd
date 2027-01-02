@@ -1,0 +1,88 @@
+Applies to: litehtml v0.10, commit 9bc84b8b8d15a4e50f18b327aa30955048b441c2
+Files: src/render_item.cpp
+
+An instrument, not a fix: it prints the containing block every positioned box was
+resolved against, the box of the render item that owns it, and whether each of the
+box's own offsets arrived or is still auto. It exists because the page's hero chain
+collapsed to zero and there were two very different explanations - a containing
+block of zero, or offsets that never parsed - and the box report cannot tell them
+apart, since a missing offset and an explicit `0` both read as 0.
+
+What it printed on youssef-mahesh.pages.dev, 1280x800, one boot:
+
+    abspos: cb 1280x800 self 1264x6237 pos 3 top_pre 1 bottom_pre 1 height_pre 0 class pointer-events-none fixed inset-0 z-[9999] h-full w-full opacity-[0.16] mix-blend-overlay
+    abspos: cb 1264x310 self 1264x310 pos 2 top_pre 1 bottom_pre 1 height_pre 1 class hero-dissolve pointer-events-none absolute inset-0
+    abspos: cb 1264x0  self 1264x0  pos 2 top_pre 1 bottom_pre 1 height_pre 1 class absolute inset-0 hidden xl:block
+    abspos: cb 0x0      self 0x0     pos 2 top_pre 1 bottom_pre 0 height_pre 1 class hero-stage pointer-events-none absolute bottom-0 end-0 z-0 w-[62%] select-none overflow-hidden xl:w-[70%]
+
+`top_pre 1` means top is still auto. So `inset-0` sets nothing, `bottom-0` does, and
+the containing block is correct (1264x310): the boxes are zero because the offsets
+never arrived, not because the block they were measured against was zero.
+
+It prints only for boxes whose class contains hero-stage, hero-dissolve or inset-0,
+so it costs a handful of lines per boot and nothing on a page without them.
+diff --git src/render_item.cpp src/render_item.cpp
+index b2109e7..33425a9 100644
+--- src/render_item.cpp
++++ src/render_item.cpp
+@@ -4,6 +4,9 @@
+ #include "document_container.h"
+ #include "types.h"
+ 
++// ghimd probe: the container's line printer, for the abspos instrumentation.
++extern "C" void ghimd_say(const char* text, size_t length);
++
+ litehtml::render_item::render_item(std::shared_ptr<element>  _src_el) :
+         m_element(std::move(_src_el)),
+         m_skip(false)
+@@ -282,6 +285,50 @@ void litehtml::render_item::render_positioned(render_type rt)
+ 				containing_block_size.width		= m_pos.width + m_padding.width();
+             }
+ 
++            // ghimd probe: what containing block each positioned box was
++            // resolved against, and whether its offsets arrived. Printed only
++            // for the boxes this investigation is about, so the log stays small.
++            {
++                const char* klass = el->src_el()->get_attr("class");
++                bool wanted = false;
++                if (klass)
++                {
++                    const char* names[] = {"hero-stage", "hero-dissolve", "inset-0"};
++                    for (const char* name : names)
++                    {
++                        for (size_t i = 0; klass[i] != 0 && !wanted; i++)
++                        {
++                            size_t j = 0;
++                            while (name[j] != 0 && klass[i + j] == name[j]) j++;
++                            if (name[j] == 0) wanted = true;
++                        }
++                    }
++                }
++                if (wanted)
++                {
++                    litehtml::string line = "abspos: cb ";
++                    line += std::to_string((long long) containing_block_size.width);
++                    line += "x";
++                    line += std::to_string((long long) containing_block_size.height);
++                    line += " self ";
++                    line += std::to_string((long long) m_pos.width);
++                    line += "x";
++                    line += std::to_string((long long) m_pos.height);
++                    line += " pos ";
++                    line += std::to_string((long long) el_position);
++                    line += " top_pre ";
++                    line += el->src_el()->css().get_offsets().top.is_predefined() ? "1" : "0";
++                    line += " bottom_pre ";
++                    line += el->src_el()->css().get_offsets().bottom.is_predefined() ? "1" : "0";
++                    line += " height_pre ";
++                    line += el->src_el()->css().get_height().is_predefined() ? "1" : "0";
++                    line += " class ";
++                    line += klass ? klass : "";
++                    line += "\n";
++                    ghimd_say(line.c_str(), line.size());
++                }
++            }
++
+             css_length	css_left	= el->src_el()->css().get_offsets().left;
+             css_length	css_right	= el->src_el()->css().get_offsets().right;
+             css_length	css_top		= el->src_el()->css().get_offsets().top;

@@ -91,3 +91,39 @@ not its height (0 where `inset-0` asks for 310), and `div.absolute inset-0
 hidden xl:block` gets neither. So the next fault is in absolute positioning's
 offsets, not in the cascade: a box with `top` and `bottom` set resolves its width
 from the insets and its height to zero.
+
+## The hero chain, and what the boxes were measured against
+
+The chain from the boot above, with the instrument in
+`vendor/patches/0012-abspos-probe.patch`, which prints the containing block each
+positioned box was resolved against and whether its own offsets arrived:
+
+```
+abspos: cb 1280x800 self 1264x6237 pos 3 top_pre 1 bottom_pre 1 height_pre 0 class pointer-events-none fixed inset-0 z-[9999] h-full w-full opacity-[0.16] mix-blend-overlay
+abspos: cb 1264x310 self 1264x310 pos 2 top_pre 1 bottom_pre 1 height_pre 1 class hero-dissolve pointer-events-none absolute inset-0
+abspos: cb 1264x0  self 1264x0  pos 2 top_pre 1 bottom_pre 1 height_pre 1 class absolute inset-0 hidden xl:block
+abspos: cb 0x0      self 0x0     pos 2 top_pre 1 bottom_pre 0 height_pre 1 class hero-stage pointer-events-none absolute bottom-0 end-0 z-0 w-[62%] select-none overflow-hidden xl:w-[70%]
+```
+
+`top_pre 1` means `top` is still auto. Read it against CSS 2.1 10.6.4 case 5 -
+height auto with top and bottom both set resolves to containing block height
+minus both - and the fault is not in the resolution: the branch is never taken,
+because the offsets never arrived. `inset-0` sets nothing while `bottom-0` sets
+`bottom`. The containing block is right (1264x310 for the dissolve), and the box
+is still 0 tall, so the box report's "0" was the absence of a declaration and not
+a computed zero.
+
+Why: litehtml has no `inset` property at all, and the page is a Tailwind v4 build,
+which writes the logical shorthands:
+
+```
+.inset-0{inset:0}                    .inset-x-0{inset-inline:0}
+.end-0{inset-inline-end:calc(var(--spacing) * 0)}    .bottom-0{bottom:0}
+```
+
+So the physical longhands work and every logical one is dropped. The next patch is
+the inset family - `inset`, `inset-inline`, `inset-block` and the four logical
+longhands - expanded to the physical ones at declaration time, with the
+horizontal-tb LTR mapping stated as the approximation and the RTL swap named as
+what it will get wrong until `direction` is consulted. `.end-0` also needs calc/var,
+so that path has to land too before the hero has its width.
