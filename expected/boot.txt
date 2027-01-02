@@ -1,14 +1,10 @@
 # What a boot must produce. A change here is a change someone reviews.
-# on_screen_px is counted by the program from the display's own memory after the
-# frame was copied there: a frame that never arrived, or a window that drew
-# nothing, changes it.
-# canvas_screen_differ is how many pixels the frame in the canvas and the frame on
-# the display disagree about. It must be zero, because one copy is what puts the
-# frame up.
-# The kernel's checksum and the dumped frame's hash are printed on every run and
-# not asserted here: both include the desktop's clock and its frame-rate readout,
-# which are built from ticks spent getting to the first frame, so the same build
-# gives a different number from one boot to the next.
+# on_screen_px is counted by the program from the display's memory after the
+# frame was copied there; canvas_screen_differ is how many pixels the frame in
+# the canvas and the frame on the display disagree about, and it must be zero.
+# The kernel's checksum and the dumped frame's hash are printed every run and
+# not asserted: both include the clock and the frame-rate readout, which are
+# built from ticks spent getting to the first frame and change from boot to boot.
 windows 2
 on_screen_px 1022600
 canvas_screen_differ 0
