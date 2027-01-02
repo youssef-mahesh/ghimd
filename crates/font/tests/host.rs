@@ -164,3 +164,19 @@ fn mark_anchors_match_fonttools() {
     // this does not read yet, and a Latin base has no anchor for it at all.
     assert_eq!(font.mark_offset(glyph('A'), glyph('\u{064e}')), None);
 }
+
+/// A mark stacking on a mark, against fontTools reading the same `mkmk` table.
+/// fatha on shadda is (6, 189) font units and shadda on fatha (-16, 130): the
+/// second mark sits above the first, not on the letter.
+#[test]
+fn mark_on_mark_matches_fonttools() {
+    let data = std::fs::read("../../assets/fonts/IBMPlexSansArabic-Regular.ttf").expect("the font");
+    let font = Font::parse(&data).expect("a TrueType font");
+    let fatha = font.glyph('\u{064e}').expect("a glyph");
+    let shadda = font.glyph('\u{0651}').expect("a glyph");
+    assert_eq!(font.mark_mark_offset(shadda, fatha), Some((6, 189)));
+    assert_eq!(font.mark_mark_offset(fatha, shadda), Some((-16, 130)));
+    // A Latin pair has no mark anchors at all.
+    let a = font.glyph('A').expect("a glyph");
+    assert_eq!(font.mark_mark_offset(a, fatha), None);
+}

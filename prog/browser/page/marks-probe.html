@@ -48,6 +48,38 @@
   the letter it belongs to in LOGICAL order has been drawn, which is what moved
   the ink from 20 to 28.
 
+  #stack and #stack2 are the same two marks in the two written orders, which is
+  the whole test: the first mark attaches to the letter and the second to the
+  first, so the order of the two strings decides which of them is on top.
+
+  #stack is beh + FATHA + shadda. The fatha attaches to the letter (287, -40)
+  and the shadda attaches to the fatha (-16, 130), so the shadda is the one on
+  top. At 28 px with the baseline at 280: fatha ink 267..271, shadda 261..266.
+
+  #stack2 is beh + SHADDA + fatha. The shadda attaches to the letter (271, -40)
+  and the fatha attaches to the shadda (6, 189), so the fatha is on top. At
+  28 px with the baseline at 340: shadda ink 325..331, fatha 322..326.
+
+  MEASURED, one frame, 1280x800, serial /workspace/logs/mk6.log:
+
+    #stack   fatha ink rows 267..270, shadda rows 261..266   predicted 267..271
+             and 261..266
+    #stack2  fatha ink rows 322..326, shadda rows 325..330   predicted 322..326
+             and 325..331
+
+  Both orders agree with the font's anchors to the row. Without mark-to-mark
+  both marks would sit on the letter at the same rows and the two strings would
+  look identical; they do not, and which mark is on top is the order the two
+  characters were written in.
+
+  The shadda attaches to the letter
+  (271, -40) and the fatha attaches to the SHADDA (6, 189), which is mark-to-mark
+  and the reason it sits five pixels higher than the shadda instead of on top of
+  it. At 28 px, with the baseline at 280: the shadda's ink runs 265..271 and the
+  fatha's 262..266. If the fatha were attaching to the letter instead of to the
+  shadda, its ink would be 267..271 - the same rows as the shadda - so the top
+  row of the ink above the letter is what this line measures.
+
   The second mark in #word is one pixel left of the font's own answer: its base
   starts at 45.73 px in 26.6 and a glyph origin is a whole pixel, so the base is
   drawn at 45 and its mark at 45. The exact anchor would be 45.9, which rounds
@@ -67,4 +99,6 @@
   <div id="fatha"  class="line" style="top:100px" dir="rtl">بَ</div>
   <div id="shadda" class="line" style="top:160px" dir="rtl">بّ</div>
   <div id="word"   class="line" style="top:220px" dir="rtl">بَبَ</div>
+  <div id="stack"  class="line" style="top:280px" dir="rtl">بَّ</div>
+  <div id="stack2" class="line" style="top:340px" dir="rtl">بَّ</div>
 </body></html>

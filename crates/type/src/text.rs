@@ -498,6 +498,27 @@ pub fn item_visual_order(text: &str, ends: &[i32], base_ltr: bool) -> alloc::vec
     out
 }
 
+/// A mark waiting for the letter it attaches to.
+///
+/// A mark cannot be drawn where it is reached: in a right-to-left run the
+/// visual order of "beh fatha" is fatha then beh, so its letter has not been
+/// drawn yet. It waits here, and when its letter is drawn it lands on the
+/// letter's anchor - or, when it is the second of a stack, on the anchor of the
+/// mark below it.
+#[derive(Clone, Copy)]
+struct Waiting {
+    glyph: u16,
+    /// Where the mark is in the string, so a stack is placed in written order.
+    index: usize,
+    /// The letter it attaches to: the nearest preceding character that is not
+    /// itself a mark.
+    base: usize,
+    /// The mark immediately before it, when there is one.
+    after: usize,
+}
+
+const NO_INDEX: usize = usize::MAX;
+
 pub fn draw_face(
     target: &Surface,
     x: i32,
@@ -525,7 +546,12 @@ pub fn draw_face(
      * base to be drawn. Four is enough for the stacks Arabic actually uses
      * (a shadda and a vowel); past that a mark is drawn at the pen and the
      * serial line says so. */
-    let mut waiting: [(u16, usize); 4] = [(0, usize::MAX); 4];
+    let mut waiting: [Waiting; 4] = [Waiting {
+        glyph: 0,
+        index: 0,
+        base: NO_INDEX,
+        after: NO_INDEX,
+    }; 4];
     let mut waiting_count = 0usize;
     let bases = base_indices(text);
     for (index, right_to_left) in visual_indices(text, base_ltr) {
@@ -546,7 +572,20 @@ pub fn draw_face(
                     let origin = (pen >> 6) as i32;
                     if arabic::joining(character) == arabic::Joining::Transparent {
                         if waiting_count < waiting.len() {
-                            waiting[waiting_count] = (step.glyph, bases[index]);
+                            let after = if index > 0
+                                && arabic::joining(characters[index - 1])
+                                    == arabic::Joining::Transparent
+                            {
+                                index - 1
+                            } else {
+                                NO_INDEX
+                            };
+                            waiting[waiting_count] = Waiting {
+                                glyph: step.glyph,
+                                index,
+                                base: bases[index],
+                                after,
+                            };
                             waiting_count += 1;
                             pen += outline_advance(loaded, step.glyph, px);
                             continue;
@@ -580,41 +619,77 @@ pub fn draw_face(
                     );
                     pen += outline_advance(loaded, step.glyph, px);
                     previous = None;
-                    /* The letters waiting for this one: a mark is drawn at its
-                     * base's anchor, which is what puts a shadda on its letter
-                     * instead of in the gap after it. */
+                    /* The marks waiting for this letter, in the order they
+                     * were written: the first lands on the letter's anchor,
+                     * the next on the anchor of the mark below it. */
+                    let mut group: [usize; 4] = [0; 4];
+                    let mut group_count = 0usize;
+                    for slot in 0..waiting_count {
+                        if waiting[slot].base != index {
+                            continue;
+                        }
+                        let mut at = group_count;
+                        while at > 0 && waiting[group[at - 1]].index > waiting[slot].index {
+                            group[at] = group[at - 1];
+                            at -= 1;
+                        }
+                        group[at] = slot;
+                        group_count += 1;
+                    }
+                    let scale = px / loaded.units_per_em as f32;
+                    let mut placed: [usize; 4] = [0; 4];
+                    let mut placed_x: [i32; 4] = [0; 4];
+                    let mut placed_y: [i32; 4] = [0; 4];
+                    let mut placed_count = 0usize;
+                    for member in 0..group_count {
+                        let slot = group[member];
+                        let mark = waiting[slot];
+                        let mut below: Option<(u16, i32, i32)> = None;
+                        for at in 0..placed_count {
+                            if waiting[placed[at]].index == mark.after {
+                                below = Some((waiting[placed[at]].glyph, placed_x[at], placed_y[at]));
+                                break;
+                            }
+                        }
+                        let (offset, base_x, base_y) = match below {
+                            Some((under, x, y)) => match loaded.mark_mark_offset(under, mark.glyph) {
+                                Some(offset) => (Some(offset), x, y),
+                                None => (loaded.mark_offset(step.glyph, mark.glyph), origin, baseline),
+                            },
+                            None => (loaded.mark_offset(step.glyph, mark.glyph), origin, baseline),
+                        };
+                        let (x, y) = match offset {
+                            Some((dx, dy)) => (
+                                base_x + round_px(dx as f32 * scale),
+                                base_y - round_px(dy as f32 * scale),
+                            ),
+                            None => (origin, baseline),
+                        };
+                        draw_outline(
+                            target,
+                            y,
+                            x,
+                            px,
+                            mark.glyph,
+                            color,
+                            clip,
+                            loaded,
+                            &mut coverage,
+                        );
+                        placed[placed_count] = slot;
+                        placed_x[placed_count] = x;
+                        placed_y[placed_count] = y;
+                        placed_count += 1;
+                    }
                     let mut remaining = 0usize;
                     for slot in 0..waiting_count {
-                        let (mark_glyph, base_index) = waiting[slot];
-                        if base_index == index {
-                            match loaded.mark_offset(step.glyph, mark_glyph) {
-                                Some((dx, dy)) => {
-                                    let scale = px / loaded.units_per_em as f32;
-                                    draw_outline(
-                                        target,
-                                        baseline - round_px(dy as f32 * scale),
-                                        origin + round_px(dx as f32 * scale),
-                                        px,
-                                        mark_glyph,
-                                        color,
-                                        clip,
-                                        loaded,
-                                        &mut coverage,
-                                    );
-                                }
-                                None => draw_outline(
-                                    target,
-                                    baseline,
-                                    origin,
-                                    px,
-                                    mark_glyph,
-                                    color,
-                                    clip,
-                                    loaded,
-                                    &mut coverage,
-                                ),
+                        let mut was_placed = false;
+                        for at in 0..placed_count {
+                            if placed[at] == slot {
+                                was_placed = true;
                             }
-                        } else {
+                        }
+                        if !was_placed {
                             waiting[remaining] = waiting[slot];
                             remaining += 1;
                         }
@@ -644,7 +719,7 @@ pub fn draw_face(
      * which is where an unattached mark belongs. */
     if let Some(loaded) = loaded {
         for slot in 0..waiting_count {
-            let (mark_glyph, _) = waiting[slot];
+            let mark_glyph = waiting[slot].glyph;
             draw_outline(
                 target,
                 baseline,

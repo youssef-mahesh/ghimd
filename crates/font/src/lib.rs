@@ -460,6 +460,11 @@ impl<'a> Font<'a> {
         self.lookups_for(0x6d61_726b, &[0x6172_6162, 0x6c61_746e, 0x4446_4c54])
     }
 
+    /// The lookups the `mkmk` feature names: a mark stacking on a mark.
+    fn mkmk_lookups(&self) -> u64 {
+        self.lookups_for(0x6d6b_6d6b, &[0x6172_6162, 0x6c61_746e, 0x4446_4c54])
+    }
+
     /// One pair positioning subtable's value for a pair, in font units, or
     /// `None` when the subtable does not cover it.
     fn pair_value(&self, sub: usize, left: u16, right: u16) -> Option<i32> {
@@ -669,6 +674,68 @@ impl<'a> Font<'a> {
                 let mark_xy = self.anchor(mark_array + mark_anchor)?;
                 let base_xy = self.anchor(base_array + base_anchor)?;
                 return Some((base_xy.0 - mark_xy.0, base_xy.1 - mark_xy.1));
+            }
+        }
+        None
+    }
+
+    /// Where a mark goes when it stacks on another mark, in font units, as an
+    /// offset from the mark it sits on: that mark's anchor minus this one's.
+    /// `None` when the font does not stack the pair.
+    ///
+    /// OpenType GPOS, lookup type 6, mark-to-mark attachment, subtable format
+    /// 1: a mark1 coverage (the mark being placed), a mark2 coverage (the mark
+    /// it sits on), the number of mark classes, a mark1 array of (class,
+    /// anchor) per mark, and a mark2 array of one anchor per class per mark.
+    /// A shadda and a vowel on the same letter is what this is for.
+    pub fn mark_mark_offset(&self, mark2: u16, mark1: u16) -> Option<(i32, i32)> {
+        let mask = self.mkmk_lookups();
+        if mask == 0 {
+            return None;
+        }
+        let list = self.gpos.offset + be_u16(self.data, self.gpos.offset + 8)? as usize;
+        let count = be_u16(self.data, list)? as usize;
+        for index in 0..count.min(64) {
+            if mask & (1u64 << index) == 0 {
+                continue;
+            }
+            let lookup = list + be_u16(self.data, list + 2 + index * 2)? as usize;
+            if be_u16(self.data, lookup)? != 6 {
+                continue;
+            }
+            let subtables = be_u16(self.data, lookup + 4)? as usize;
+            for sub in 0..subtables {
+                let at = lookup + be_u16(self.data, lookup + 6 + sub * 2)? as usize;
+                if be_u16(self.data, at)? != 1 {
+                    continue;
+                }
+                let mark1_coverage = at + be_u16(self.data, at + 2)? as usize;
+                let mark2_coverage = at + be_u16(self.data, at + 4)? as usize;
+                let classes = be_u16(self.data, at + 6)? as usize;
+                let mark1_array = at + be_u16(self.data, at + 8)? as usize;
+                let mark2_array = at + be_u16(self.data, at + 10)? as usize;
+                let Some(mark1_index) = self.coverage_index(mark1_coverage, mark1) else {
+                    continue;
+                };
+                let Some(mark2_index) = self.coverage_index(mark2_coverage, mark2) else {
+                    continue;
+                };
+                let record = mark1_array + 2 + mark1_index as usize * 4;
+                let class = be_u16(self.data, record)? as usize;
+                let mark1_anchor = be_u16(self.data, record + 2)? as usize;
+                if class >= classes || mark1_anchor == 0 {
+                    continue;
+                }
+                let mark2_anchor = be_u16(
+                    self.data,
+                    mark2_array + 2 + (mark2_index as usize * classes + class) * 2,
+                )? as usize;
+                if mark2_anchor == 0 {
+                    continue;
+                }
+                let upper = self.anchor(mark1_array + mark1_anchor)?;
+                let lower = self.anchor(mark2_array + mark2_anchor)?;
+                return Some((lower.0 - upper.0, lower.1 - upper.1));
             }
         }
         None
