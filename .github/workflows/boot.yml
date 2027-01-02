@@ -835,6 +835,15 @@ jobs:
           LUBB_FEATURES=smoltcp-net ./build.sh
           ./tools/make-usb-image.sh
 
+      # A boot-time budget measured on a developer host does not transfer here.
+      # Measured on 2027-01-02, same kernel, same self-test suite, same 20 rounds
+      # of the file-program test:
+      #   host:          1106 "ahci: command 6 after N polls"
+      #   this container: 7240 of the same line
+      # so every disk command waits about 6.5x longer here and a suite that
+      # finishes at 40 s on the host was still running at 294 s in the container.
+      # Any job whose window is sized on a host number will time out here for a
+      # reason that has nothing to do with the code it is checking.
       - name: boot it with the card, and let a program drive it
         run: |
           python3 tools/ci-boot.py \
