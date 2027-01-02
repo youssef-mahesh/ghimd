@@ -80,15 +80,26 @@ expected to render one of them harfrust stops being optional and becomes the onl
 forward. Arabic is the script that fits this shape; it is not evidence that shaping is
 a solved problem here.
 
-Also not read, and named on the serial line and in the commit rather than left to be
-discovered:
+What is left, after measuring each of the three things this section first listed as
+debt. Two of them turned out not to exist in this face, and the measurement is the
+answer rather than an omission:
 
-- **GPOS mark attachment.** A shadda or a vowel mark sits where the font puts it
-  relative to the pen, not on the letter it belongs to.
-- **Other required ligatures.** Only lam-alef is baked; `rlig`'s others, including
-  the Allah ligature, are not.
-- **Cursive attachment.** Two joined letters meet at their own side bearings, not at
-  the font's GPOS anchors, so a joined word can sit a pixel off the baseline.
+- **GPOS mark attachment** - done. Mark-to-base (lookup type 4) and mark-to-mark
+  (type 6) are read in `crates/font`, and the drawn mark agrees with the font's own
+  anchors to the pixel (prog/browser/page/marks-probe.html).
+- **Cursive attachment** - nothing to do on this face. IBM Plex Sans Arabic has
+  **zero** GPOS lookups of type 3 (`fontTools` over the font's LookupList), so there
+  are no entry and exit anchors to connect: its joined letters meet because the
+  outlines are cut to meet. Measured rather than assumed - in a two-letter joined
+  word the baseline stroke is one continuous run of 30 px with no gap. A face that
+  joins by anchors would need type 3 read; this one does not, and a page that brings
+  such a face would say so here.
+- **Other required ligatures** - none in this face. Shaping alef-lam-lam-heh with
+  the same rustybuzz the build uses gives **four glyphs, not one**; the face carries
+  no Allah ligature. It does carry `uniFDF2`, which is the ligature for the single
+  character U+FDF2, not a sequence substitution. So there is nothing to bake.
+- **Four marks wait.** A stack deeper than four is drawn at the pen and named on the
+  serial line; Arabic stacks two or three.
 
 ## The cross-check this system now uses twice
 

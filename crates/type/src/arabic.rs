@@ -17,10 +17,13 @@
 //! join. A join-causing character, which is tatweel and the zero-width joiner,
 //! joins on both sides the way a dual-joining letter does.
 //!
-//! Two things are deliberately not here, both named rather than hidden. Marks
-//! are drawn at the position the font gives them, because GPOS mark attachment
-//! is not applied; and the only ligature is lam-alef, the one the script
-//! requires, because `rlig`'s other substitutions are not read.
+//! What is deliberately not here, named rather than hidden: the only ligature
+//! baked is lam-alef, the one the script requires. The face carries no other
+//! required ligature - shaping alef-lam-lam-heh gives four glyphs, not one - so
+//! there is nothing else to bake for it, and a face that has others would need
+//! its `rlig` sequences read the way lam-alef's is. Marks are not this module's
+//! work: they are placed by `crate::text`, which holds each one until its letter
+//! is drawn and then puts it on the font's own anchors (GPOS types 4 and 6).
 
 use alloc::vec::Vec;
 

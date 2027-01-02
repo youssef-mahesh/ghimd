@@ -37,3 +37,26 @@ fn the_mono_face_has_equal_advances_and_the_sans_face_does_not() {
     assert!(SANS_22.size_px > SANS_15.size_px);
     assert!(SANS_15.size_px > MONO_13.size_px);
 }
+
+/// What the face itself makes of the sequences this system draws by rule.
+///
+/// The joining analysis bakes lam-alef because the script requires that
+/// ligature. Whether the face has any OTHER required ligature is a question
+/// about the font, not about the renderer, so it is asked here with the same
+/// shaper the build uses: shape the sequence, count the glyphs.
+#[test]
+fn what_the_face_itself_ligates() {
+    let bytes = std::fs::read("../../assets/fonts/IBMPlexSansArabic-Regular.ttf").expect("the font");
+    let face = rustybuzz::Face::from_slice(&bytes, 0).expect("a face");
+    for (name, text) in [
+        ("lam-alef", "\u{0644}\u{0627}"),
+        ("allah", "\u{0627}\u{0644}\u{0644}\u{0647}"),
+        ("beh-beh joined", "\u{0628}\u{0628}"),
+    ] {
+        let mut buffer = rustybuzz::UnicodeBuffer::new();
+        buffer.push_str(text);
+        let shaped = rustybuzz::shape(&face, &[], buffer);
+        let glyphs: Vec<u32> = shaped.glyph_infos().iter().map(|info| info.glyph_id).collect();
+        println!("{name}: {} characters -> {} glyphs {:?}", text.chars().count(), glyphs.len(), glyphs);
+    }
+}

@@ -18,3 +18,6 @@ unicode-bidi = { version = "0.3.18", default-features = false, features = ["hard
 [build-dependencies]
 fontdue = "0.9"
 rustybuzz = "0.14"
+
+[dev-dependencies]
+rustybuzz = "0.14"
