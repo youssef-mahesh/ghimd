@@ -150,8 +150,14 @@ static void report_layout(const std::shared_ptr<litehtml::render_item> &item, in
      * unit code), and the viewport height this container reports back. */
     if (klass != nullptr && strstr(klass, "hero-stage") != nullptr) {
         litehtml::css_length height = item->src_el()->css().get_height();
+        litehtml::css_length width = item->src_el()->css().get_width();
         say_number("hero: css height value ", (long long) height.val());
         say_number("hero: css height units ", (long long) height.units());
+        /* The width is the escaped-selector question: `w-[62%]` is the class
+         * `.w-\[62\%\]`, and a width of none here means the rule never
+         * matched the element rather than that the value was dropped. */
+        say_number("hero: css width value ", (long long) width.val());
+        say_number("hero: css width units ", (long long) width.units());
         say_number("hero: viewport height ", (long long) report_viewport_height);
         say_number("hero: box height ", (long long) p.height);
     }
@@ -1737,6 +1743,38 @@ public:
         baseurl.clear();
         if (took > 0) {
             text.assign((const char *) style, (size_t) took);
+            /* What the stylesheet contains, counted from its own text, because
+             * a rule the engine never matched and a rule it matched and then
+             * dropped look the same from the outside. The arbitrary-value
+             * utilities his page is built out of are written as escaped
+             * selectors (.w-\[62\%\]), so the second count is the one that
+             * says whether that whole family can work at all. */
+            long rules = 0;
+            long escaped = 0;
+            long unevaluable = 0;
+            long index;
+            bool in_selector = true;
+            for (index = 0; index < (long) text.size(); index++) {
+                char c = text[(size_t) index];
+                if (c == '{') {
+                    rules++;
+                    in_selector = false;
+                } else if (c == '}') {
+                    in_selector = true;
+                } else if (c == '\\' && in_selector) {
+                    escaped++;
+                }
+                if (index + 4 < (long) text.size()) {
+                    const char *at = text.c_str() + index;
+                    if ((at[0] == 'c' && at[1] == 'a' && at[2] == 'l' && at[3] == 'c' && at[4] == '(') ||
+                        (at[0] == 'v' && at[1] == 'a' && at[2] == 'r' && at[3] == '(')) {
+                        unevaluable++;
+                    }
+                }
+            }
+            say_number("style: rules in the text ", rules);
+            say_number("style: escaped selectors ", escaped);
+            say_number("style: calc/var occurrences ", unevaluable);
         }
     }
 
