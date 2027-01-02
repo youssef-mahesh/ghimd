@@ -843,6 +843,7 @@ jobs:
       # cannot print. The job was red for that reason and not for a network fault.
       - name: build the system, so the boot runs the program this job is about
         run: |
+          . "$HOME/.cargo/env"
           ./build.sh
           mkdir -p lubb/build
           cp build/program.elf lubb/build/program.elf
@@ -981,6 +982,15 @@ jobs:
     container: ubuntu:25.10
     timeout-minutes: 45
     steps:
+      # The boot tool is the system's: tools/ci-boot.py boots an image and reads
+      # the serial. This job used to check out the kernel alone and call it, so
+      # the step failed with "can't open file .../tools/ci-boot.py" and never
+      # booted anything - and the version of the fix that pointed at
+      # lubb/tools/ci-boot.py failed the same way, because the kernel has no
+      # such file either.
+      - name: the system
+        uses: actions/checkout@v4
+
       - name: the kernel
         uses: actions/checkout@v4
         with:
@@ -1013,10 +1023,7 @@ jobs:
 
       - name: boot it and let the self-tests run
         run: |
-          # lubb/tools/, not tools/: this job checks out the kernel alone, and
-          # "python3 tools/ci-boot.py" here failed with "can't open file
-          # .../tools/ci-boot.py" - a red step that never booted anything.
-          python3 lubb/tools/ci-boot.py \
+          python3 tools/ci-boot.py \
             --ready none \
             --image lubb/build/lubb-usb.img \
             --iso lubb/build/kernel.iso \
