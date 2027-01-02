@@ -126,6 +126,15 @@ jobs:
       - name: the frame this runner actually drew
         if: failure()
         run: |
+          # CI NEVER writes to this repository. This step used to rewrite
+          # expected/boot.txt, commit it and push it to the branch the run was
+          # for, which turned every frame assertion in the repo into a check that
+          # cannot fail: the machine that drew a wrong frame also wrote the new
+          # truth, and a real regression would arrive as a green commit from CI.
+          # The frame is uploaded instead, and a person updates expected/boot.txt
+          # in a commit that says the frame changed on purpose and why.
+          # tools/ci-boot.py --write expected/boot.txt is that helper, and it is
+          # a thing a person runs, not a thing a workflow does.
           python3 tools/ci-boot.py \
             --expect-program desktop \
             --image lubb/build/lubb-usb.img \
@@ -133,18 +142,19 @@ jobs:
             --dump build/ci-frame.ppm \
             --serial build/ci-serial.log \
             --log build/ci-serial.txt \
-            --write expected/boot.txt \
             --timeout 300 || true
-          if ! git diff --quiet -- expected/boot.txt; then
-            git diff -- expected/boot.txt
-            git config user.name "Youssef Mahesh"
-            git config user.email "youssefmahesh@gmail.com"
-            git add expected/boot.txt
-            git commit -m "expected: the frame this runner drew, written by the boot that drew it"
-            # A push event checks out a commit, not a branch, so the ref has to
-            # be named: HEAD:refs/heads/<the branch this run is for>.
-            git push origin "HEAD:refs/heads/${GITHUB_REF_NAME}"
-          fi
+          echo "== what this runner measured =="
+          grep -a -E "measured:|matches expected|the boot ran the" build/ci-serial.txt || true
+
+      - name: keep the frame this runner drew, for a person to compare
+        if: failure()
+        uses: actions/upload-artifact@v4
+        with:
+          name: boot-frame-this-runner
+          path: |
+            build/ci-frame.ppm
+            build/ci-serial.txt
+          if-no-files-found: warn
 
       # The same image, but the disk is a stick on a USB controller instead of a
       # plain disk on AHCI. That is the path a real machine takes, and it is a
@@ -423,74 +433,6 @@ jobs:
       # the same explicit ref the frame hand-back uses: the evidence is then a
       # file in a public repository, readable by anyone, and the next attempt is
       # made against what actually happened rather than against a guess.
-      - name: hand the guest's log back through the branch
-        if: always()
-        env:
-          GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
-        run: |
-          # `if: always()`, not `if: failure()`: a green run's log is evidence
-          # too, and a step that only runs when something is wrong is a step that
-          # is never tested. It was never tested - it failed with "fatal: not in a
-          # git directory" the one time it ran, because this container's checkout
-          # does not leave a repository in the working directory.
-          mkdir -p ci-logs
-          cp build/kbd-serial.txt ci-logs/usb-keyboard.txt 2>/dev/null || true
-          cp build/kbd-serial.log ci-logs/usb-keyboard.raw 2>/dev/null || true
-          ls -l ci-logs
-          # Printed here as well as committed: if the hand-back itself fails, the
-          # step's own output still says what the guest said, and the run log
-          # needs a sign-in only for the part a person has to click.
-          if [ -f ci-logs/usb-keyboard.txt ]; then
-            echo "== the last 40 lines of the guest's log =="
-            tail -40 ci-logs/usb-keyboard.txt
-            echo "== the USB and input lines =="
-            grep -a -E "usb: |input: |machine: input|usb: DEFECT" ci-logs/usb-keyboard.txt | head -40 || true
-          fi
-          # A repository to commit into, whatever the container's checkout left
-          # behind: if this working directory is not one, clone the branch into a
-          # scratch directory and put the log there. Two lines of configuration
-          # and a directory that is known to be a repository, instead of a step
-          # that fails only when it is needed.
-          # The logs go to their own branch, never to the branch this workflow
-          # was built from: CI committing to master makes every local push race
-          # it, and a race in the repository is a worse trade than one more
-          # branch to look at. docs/ci-steps.md says where they live.
-          if [ ! -d .git ]; then
-            git clone --depth 1 \
-              "https://x-access-token:${GITHUB_TOKEN}@github.com/${GITHUB_REPOSITORY}.git" /tmp/handback
-            mkdir -p /tmp/handback/ci-logs
-            cp -f "${GITHUB_WORKSPACE}"/ci-logs/* /tmp/handback/ci-logs/ 2>/dev/null || true
-            cd /tmp/handback
-          fi
-          git config user.name "Youssef Mahesh"
-          git config user.email "youssefmahesh@gmail.com"
-          git checkout -B ci-logs
-          git add -f ci-logs
-          git commit -m "ci: the guest's log from the keyboard boot, because the run log needs a sign-in" || true
-          # Forced: ci-logs is a rolling record, not a history. Every run
-          # replaces the previous run's log and the job starts from the default
-          # branch, so a plain push is always a non-fast-forward against the log
-          # already there. Measured on the runner: "! [rejected] HEAD -> ci-logs
-          # (fetch first)" after every assertion in the job had passed.
-          git push --force "https://x-access-token:${GITHUB_TOKEN}@github.com/${GITHUB_REPOSITORY}.git" "HEAD:refs/heads/ci-logs"
-
-  # The fit check: a maintained stack driving the same card.
-  #
-  # It builds its own image instead of taking the artifact the boot job proved,
-  # because that artifact is the boot path with the feature off. A job that
-  # tested a different image from the one it names would be worse than no job.
-  #
-  # The assertions are the guest's own lines, one step each, so the step names
-  # say what passed without anyone opening a log. A feature that builds on one
-  # machine is not built, and that is the rule this job exists to keep.
-  # Stage five: sound.
-  #
-  # One boot with an HD Audio controller and its codec on the machine, and the
-  # codec's output recorded to a file. The assertion that matters most is the
-  # ring count: this driver spent three boots answering every verb through the
-  # immediate command interface while the command ring it was supposed to use
-  # consumed nothing, and a log line saying "vendor 0x1af40022" cannot tell the
-  # two roads apart. A count can.
   sound:
     name: an HD Audio codec, a command ring and a tone in a file
     runs-on: ubuntu-24.04
@@ -953,44 +895,6 @@ jobs:
             echo "no serial was written at all: the boot did not get that far"
           fi
 
-      - name: hand the guest's log back through the branch
-        if: always()
-        env:
-          GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
-        run: |
-          mkdir -p ci-logs
-          cp build/fit-serial.txt ci-logs/smoltcp-fit.txt 2>/dev/null || true
-          cp build/fit-serial.log ci-logs/smoltcp-fit.raw 2>/dev/null || true
-          ls -l ci-logs
-          if [ -f ci-logs/smoltcp-fit.txt ]; then
-            echo "== the fit check's own lines =="
-            grep -a -E "net: the address is|net: the name resolves to|net: connected to|net: the program |net: DEFECT" ci-logs/smoltcp-fit.txt | head -40 || true
-          fi
-          if [ ! -d .git ]; then
-            git clone --depth 1 \
-              "https://x-access-token:${GITHUB_TOKEN}@github.com/${GITHUB_REPOSITORY}.git" /tmp/handback
-            mkdir -p /tmp/handback/ci-logs
-            cp -f "${GITHUB_WORKSPACE}"/ci-logs/* /tmp/handback/ci-logs/ 2>/dev/null || true
-            cd /tmp/handback
-          fi
-          git config user.name "Youssef Mahesh"
-          git config user.email "youssefmahesh@gmail.com"
-          git checkout -B ci-logs
-          git add -f ci-logs
-          git commit -m "ci: the guest's log from the smoltcp fit check" || true
-          # Forced: ci-logs is a rolling record, not a history. Every run
-          # replaces the previous run's log and the job starts from the default
-          # branch, so a plain push is always a non-fast-forward against the log
-          # already there. Measured on the runner: "! [rejected] HEAD -> ci-logs
-          # (fetch first)" after every assertion in the job had passed.
-          git push --force "https://x-access-token:${GITHUB_TOKEN}@github.com/${GITHUB_REPOSITORY}.git" "HEAD:refs/heads/ci-logs"
-
-  # The reproduction, kept so the coverage above is not decoration.
-  #
-  # It builds the kernel from before the fix and boots it on the newer QEMU. That
-  # boot must fail, and it must fail with the fault a real machine reported: a
-  # General Protection fault at 0xFFFFFFFF800215D1 with error 0x28. If this job
-  # ever passes, the newer-QEMU job above is testing nothing.
   disk-self-tests:
     name: the disk self-tests still run, in their own boot
     runs-on: ubuntu-24.04
