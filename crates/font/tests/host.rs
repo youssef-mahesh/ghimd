@@ -136,3 +136,31 @@ fn composite_outlines_match_fonttools() {
         assert_eq!(outline.bbox, bbox, "bbox of {:?}", character);
     }
 }
+
+/// Where a mark attaches, against the anchors fontTools reads from the same
+/// GPOS. beh + fatha is offset (287, -40) font units and beh + shadda
+/// (271, -40); the joined beh (uniFE91, the initial form) puts its fatha at
+/// (6, 91), almost straight above the letter.
+#[test]
+fn mark_anchors_match_fonttools() {
+    let data = std::fs::read("../../assets/fonts/IBMPlexSansArabic-Regular.ttf").expect("the font");
+    let font = Font::parse(&data).expect("a TrueType font");
+    let glyph = |name: char| font.glyph(name).expect("a glyph");
+    for (base, mark, expected) in [
+        ('\u{0628}', '\u{064e}', (287, -40)),
+        ('\u{0628}', '\u{0651}', (271, -40)),
+    ] {
+        assert_eq!(
+            font.mark_offset(glyph(base), glyph(mark)),
+            Some(expected),
+            "{:?} with {:?}",
+            base,
+            mark
+        );
+    }
+    // The initial form of beh, glyph 389, which is what a joined word draws.
+    assert_eq!(font.mark_offset(389, glyph('\u{064e}')), Some((6, 91)));
+    // A pair the font does not attach: a mark on a mark is lookup type 6, which
+    // this does not read yet, and a Latin base has no anchor for it at all.
+    assert_eq!(font.mark_offset(glyph('A'), glyph('\u{064e}')), None);
+}

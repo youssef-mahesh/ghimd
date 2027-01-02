@@ -397,30 +397,32 @@ impl<'a> Font<'a> {
     /// Which lookups the `kern` feature of the chosen script and language
     /// system names, as a bit per lookup index. Zero when the font has no GPOS
     /// or no such feature.
-    fn kern_lookups(&self) -> u64 {
+    /// The lookup indices a feature names, as a bitmask, for the first script
+    /// in `script_tags` the font carries.
+    fn lookups_for(&self, feature_tag: u32, script_tags: &[u32]) -> u64 {
         if self.gpos.offset == 0 {
             return 0;
         }
         let base = self.gpos.offset;
         let scripts = base + be_u16(self.data, base + 4).unwrap_or(0) as usize;
         let features = base + be_u16(self.data, base + 6).unwrap_or(0) as usize;
-        // Latin first, then the default script, then nothing: a font whose
-        // Latin text is not under either tag is not one this claims to kern.
         let mut langsys = 0usize;
-        let count = be_u16(self.data, scripts).unwrap_or(0) as usize;
-        for index in 0..count {
-            let record = scripts + 2 + index * 6;
-            let tag = be_u32(self.data, record).unwrap_or(0);
-            if tag != 0x6c61_746e && tag != 0x4446_4c54 {
-                continue;
-            }
-            let script = scripts + be_u16(self.data, record + 4).unwrap_or(0) as usize;
-            let default = be_u16(self.data, script).unwrap_or(0) as usize;
-            if default != 0 {
-                langsys = script + default;
-                if tag == 0x6c61_746e {
+        for wanted in script_tags.iter() {
+            let count = be_u16(self.data, scripts).unwrap_or(0) as usize;
+            for index in 0..count {
+                let record = scripts + 2 + index * 6;
+                if be_u32(self.data, record).unwrap_or(0) != *wanted {
+                    continue;
+                }
+                let script = scripts + be_u16(self.data, record + 4).unwrap_or(0) as usize;
+                let default = be_u16(self.data, script).unwrap_or(0) as usize;
+                if default != 0 {
+                    langsys = script + default;
                     break;
                 }
+            }
+            if langsys != 0 {
+                break;
             }
         }
         if langsys == 0 {
@@ -431,7 +433,7 @@ impl<'a> Font<'a> {
         for index in 0..indices {
             let feature = be_u16(self.data, langsys + 6 + index * 2).unwrap_or(0) as usize;
             let record = features + 2 + feature * 6;
-            if be_u32(self.data, record).unwrap_or(0) != 0x6b65_726e {
+            if be_u32(self.data, record).unwrap_or(0) != feature_tag {
                 continue;
             }
             let table = features + be_u16(self.data, record + 4).unwrap_or(0) as usize;
@@ -444,6 +446,18 @@ impl<'a> Font<'a> {
             }
         }
         mask
+    }
+
+    /// The lookups the `kern` feature names: Latin first, then the default
+    /// script, then nothing.
+    fn kern_lookups(&self) -> u64 {
+        self.lookups_for(0x6b65_726e, &[0x6c61_746e, 0x4446_4c54])
+    }
+
+    /// The lookups the `mark` feature names: Arabic first, then Latin, then the
+    /// default script.
+    fn mark_lookups(&self) -> u64 {
+        self.lookups_for(0x6d61_726b, &[0x6172_6162, 0x6c61_746e, 0x4446_4c54])
     }
 
     /// One pair positioning subtable's value for a pair, in font units, or
@@ -580,6 +594,84 @@ impl<'a> Font<'a> {
             total += self.advance_px(character, px).unwrap_or(0);
         }
         total
+    }
+
+    /// An anchor table's point, in font units. OpenType GPOS, anchor tables:
+    /// format 1 is a point, format 2 adds a contour point index, format 3 adds
+    /// device tables. The point is the first two fields in all three, and the
+    /// rest is hinting this renderer does not do.
+    fn anchor(&self, at: usize) -> Option<(i32, i32)> {
+        let format = be_u16(self.data, at)?;
+        if format == 0 || format > 3 {
+            return None;
+        }
+        Some((
+            be_i16(self.data, at + 2)? as i32,
+            be_i16(self.data, at + 4)? as i32,
+        ))
+    }
+
+    /// Where a mark glyph goes when it attaches to a base glyph, in font units,
+    /// as an offset from the base glyph's own origin: the base's anchor minus
+    /// the mark's, which is the offset that lands the two anchors on the same
+    /// point. `None` when the font attaches no such pair.
+    ///
+    /// OpenType GPOS, lookup type 4, mark-to-base attachment, subtable format
+    /// 1: a mark coverage, a base coverage, the number of mark classes, a mark
+    /// array of (class, anchor) per mark, and a base array of one anchor per
+    /// class per base. The mark's class picks which of the base's anchors is
+    /// the one it belongs on.
+    pub fn mark_offset(&self, base: u16, mark: u16) -> Option<(i32, i32)> {
+        let mask = self.mark_lookups();
+        if mask == 0 {
+            return None;
+        }
+        let list = self.gpos.offset + be_u16(self.data, self.gpos.offset + 8)? as usize;
+        let count = be_u16(self.data, list)? as usize;
+        for index in 0..count.min(64) {
+            if mask & (1u64 << index) == 0 {
+                continue;
+            }
+            let lookup = list + be_u16(self.data, list + 2 + index * 2)? as usize;
+            if be_u16(self.data, lookup)? != 4 {
+                continue;
+            }
+            let subtables = be_u16(self.data, lookup + 4)? as usize;
+            for sub in 0..subtables {
+                let at = lookup + be_u16(self.data, lookup + 6 + sub * 2)? as usize;
+                if be_u16(self.data, at)? != 1 {
+                    continue;
+                }
+                let mark_coverage = at + be_u16(self.data, at + 2)? as usize;
+                let base_coverage = at + be_u16(self.data, at + 4)? as usize;
+                let classes = be_u16(self.data, at + 6)? as usize;
+                let mark_array = at + be_u16(self.data, at + 8)? as usize;
+                let base_array = at + be_u16(self.data, at + 10)? as usize;
+                let Some(base_index) = self.coverage_index(base_coverage, base) else {
+                    continue;
+                };
+                let Some(mark_index) = self.coverage_index(mark_coverage, mark) else {
+                    continue;
+                };
+                let record = mark_array + 2 + mark_index as usize * 4;
+                let class = be_u16(self.data, record)? as usize;
+                let mark_anchor = be_u16(self.data, record + 2)? as usize;
+                if class >= classes || mark_anchor == 0 {
+                    continue;
+                }
+                let base_anchor = be_u16(
+                    self.data,
+                    base_array + 2 + (base_index as usize * classes + class) * 2,
+                )? as usize;
+                if base_anchor == 0 {
+                    continue;
+                }
+                let mark_xy = self.anchor(mark_array + mark_anchor)?;
+                let base_xy = self.anchor(base_array + base_anchor)?;
+                return Some((base_xy.0 - mark_xy.0, base_xy.1 - mark_xy.1));
+            }
+        }
+        None
     }
 
     fn glyph_data(&self, glyph: u16) -> Option<(usize, usize)> {

@@ -1,0 +1,70 @@
+<!doctype html>
+<!--
+  marks probe: where a vowel mark lands, and whether it lands on its letter.
+
+  A mark has no advance of its own. Drawn at the pen it lands wherever the base
+  glyph's advance left the pen - which for beh at 28 px is 23 px to the right of
+  where the letter actually is. Attached, it lands where the font's GPOS anchors
+  put it: the mark's anchor on the base's anchor, both in font units.
+
+  The expected columns are computed from the font, not from this system, with
+  fontTools reading the same GPOS the renderer reads. IBM Plex Sans Arabic
+  Regular 1.005, units per em 1000, at 28 px (scale 0.028):
+
+    uni0628 (beh)    glyph 512, advance 839, xmin 43
+    uni064E (fatha)  glyph 1600, advance 0, xmin 0
+    uni0651 (shadda) glyph 1674, advance 0, xmin 10
+
+    beh + fatha   mark-to-base, lookup 7, class 1
+                  base anchor (418, 249), mark anchor (131, 289)
+                  offset (287, -40) font units = (8.0, -1.1) px at 28 px
+    beh + shadda  same lookup and class
+                  base anchor (418, 249), mark anchor (147, 289)
+                  offset (271, -40) font units = (7.6, -1.1) px
+
+  The lines start at x = 20 (the div's left edge), so the base's origin is 20:
+
+    attached   mark origin = 20 + round(287 * 0.028) = 28, and with the fatha's
+               xmin of 0 the ink starts at column 28
+    unattached mark origin = 20 + the base's advance 23.5 -> 43, ink at 43
+
+  Fifteen pixels apart. That is the number this page exists to read: if the ink
+  is at 28 the mark is attached, and at 43 it is only in the pen's way.
+
+  #word is two behs, each with a fatha: in a joined word the first beh takes its
+  initial form (uniFE91, glyph 389), whose anchor is (137, 380) with an offset of
+  (6, 91) - the mark sits almost straight above it, 2.5 px up.
+
+  MEASURED, one frame, 1280x800, serial /workspace/logs/mk2.log:
+
+    #fatha   mark ink columns 28..33, rows 87..90.   expected 28
+    #shadda  mark ink columns 28..35, rows 145..150. expected 28
+    #word    marks at columns 28..35 and 45..52.     expected 28 and 46
+
+  The first run of this page measured 20 - the pen's position with no
+  attachment - and that is the number that made the fault visible: in a
+  right-to-left run the visual order of "beh fatha" is fatha then beh, so the
+  mark was drawn before its base existed. The renderer now holds a mark until
+  the letter it belongs to in LOGICAL order has been drawn, which is what moved
+  the ink from 20 to 28.
+
+  The second mark in #word is one pixel left of the font's own answer: its base
+  starts at 45.73 px in 26.6 and a glyph origin is a whole pixel, so the base is
+  drawn at 45 and its mark at 45. The exact anchor would be 45.9, which rounds
+  to 46. One pixel, and it is the pen's rounding rather than the anchor's.
+
+  Vertical: the fatha's top row is 87 where the exact anchor puts its ink at
+  85.9. The y offset is -40 units, -1.12 px, which rounds to one whole pixel of
+  origin offset, so the mark lands at 87 rather than 86.
+-->
+<html><head><meta charset="utf-8"><style>
+  html, body { margin: 0; padding: 0; background: #000000; }
+  .line { position: absolute; left: 20px; width: 900px; height: 40px;
+          font-size: 28px; color: #ffffff; background: #101010; }
+</style></head>
+<body>
+  <div id="base"   class="line" style="top:40px"  dir="rtl">ب</div>
+  <div id="fatha"  class="line" style="top:100px" dir="rtl">بَ</div>
+  <div id="shadda" class="line" style="top:160px" dir="rtl">بّ</div>
+  <div id="word"   class="line" style="top:220px" dir="rtl">بَبَ</div>
+</body></html>

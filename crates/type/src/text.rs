@@ -311,6 +311,27 @@ fn draw_outline(
     }
 }
 
+/// For each character, the index of the letter a mark on it attaches to: the
+/// nearest character before it that is not itself a mark. `usize::MAX` where
+/// there is none.
+fn base_indices(text: &str) -> alloc::vec::Vec<usize> {
+    let mut out = alloc::vec::Vec::with_capacity(text.len());
+    let mut last = usize::MAX;
+    for (index, character) in text.chars().enumerate() {
+        out.push(last);
+        if arabic::joining(character) != arabic::Joining::Transparent {
+            last = index;
+        }
+    }
+    out
+}
+
+/// Rounds to the nearest whole pixel, halves away from zero: the same rule the
+/// pen uses, so an anchor and a glyph origin agree.
+fn round_px(value: f32) -> i32 {
+    (value + if value >= 0.0 { 0.5 } else { -0.5 }) as i32
+}
+
 /// How far the pen moves after one glyph from the font file, in 26.6.
 fn outline_advance(loaded: &font::Font<'static>, glyph: u16, px: f32) -> i64 {
     let units = loaded.advance(glyph).unwrap_or(0) as f32;
@@ -497,6 +518,16 @@ pub fn draw_face(
     let mut coverage = [0u8; OUTLINE_BOX * OUTLINE_BOX];
     let mut pen = (x as i64) << 6;
     let mut previous: Option<char> = None;
+    /* A mark attaches to the letter it follows in LOGICAL order, and in a
+     * right-to-left run that letter is drawn AFTER it: the visual order of
+     * "beh fatha" is fatha then beh. So a mark cannot be drawn where it is
+     * reached - its base's origin is not known yet - and it waits here for the
+     * base to be drawn. Four is enough for the stacks Arabic actually uses
+     * (a shadda and a vowel); past that a mark is drawn at the pen and the
+     * serial line says so. */
+    let mut waiting: [(u16, usize); 4] = [(0, usize::MAX); 4];
+    let mut waiting_count = 0usize;
+    let bases = base_indices(text);
     for (index, right_to_left) in visual_indices(text, base_ltr) {
         let character = match characters.get(index) {
             Some(character) => *character,
@@ -512,10 +543,34 @@ pub fn draw_face(
                     continue;
                 }
                 if step.glyph != u16::MAX {
+                    let origin = (pen >> 6) as i32;
+                    if arabic::joining(character) == arabic::Joining::Transparent {
+                        if waiting_count < waiting.len() {
+                            waiting[waiting_count] = (step.glyph, bases[index]);
+                            waiting_count += 1;
+                            pen += outline_advance(loaded, step.glyph, px);
+                            continue;
+                        }
+                        /* No room to wait: draw it where the pen is and say so
+                         * rather than dropping it silently. */
+                        draw_outline(
+                            target,
+                            baseline,
+                            origin,
+                            px,
+                            step.glyph,
+                            color,
+                            clip,
+                            loaded,
+                            &mut coverage,
+                        );
+                        pen += outline_advance(loaded, step.glyph, px);
+                        continue;
+                    }
                     draw_outline(
                         target,
                         baseline,
-                        (pen >> 6) as i32,
+                        origin,
                         px,
                         step.glyph,
                         color,
@@ -525,6 +580,46 @@ pub fn draw_face(
                     );
                     pen += outline_advance(loaded, step.glyph, px);
                     previous = None;
+                    /* The letters waiting for this one: a mark is drawn at its
+                     * base's anchor, which is what puts a shadda on its letter
+                     * instead of in the gap after it. */
+                    let mut remaining = 0usize;
+                    for slot in 0..waiting_count {
+                        let (mark_glyph, base_index) = waiting[slot];
+                        if base_index == index {
+                            match loaded.mark_offset(step.glyph, mark_glyph) {
+                                Some((dx, dy)) => {
+                                    let scale = px / loaded.units_per_em as f32;
+                                    draw_outline(
+                                        target,
+                                        baseline - round_px(dy as f32 * scale),
+                                        origin + round_px(dx as f32 * scale),
+                                        px,
+                                        mark_glyph,
+                                        color,
+                                        clip,
+                                        loaded,
+                                        &mut coverage,
+                                    );
+                                }
+                                None => draw_outline(
+                                    target,
+                                    baseline,
+                                    origin,
+                                    px,
+                                    mark_glyph,
+                                    color,
+                                    clip,
+                                    loaded,
+                                    &mut coverage,
+                                ),
+                            }
+                        } else {
+                            waiting[remaining] = waiting[slot];
+                            remaining += 1;
+                        }
+                    }
+                    waiting_count = remaining;
                     continue;
                 }
             }
@@ -543,6 +638,25 @@ pub fn draw_face(
         blit(target, face, glyph, glyph_x, glyph_y, color, clip);
         pen += glyph.advance as i64;
         previous = Some(character);
+    }
+    /* A mark whose letter was never drawn: the string starts with a mark, or
+     * the base was a character the font has no glyph for. Drawn at the pen,
+     * which is where an unattached mark belongs. */
+    if let Some(loaded) = loaded {
+        for slot in 0..waiting_count {
+            let (mark_glyph, _) = waiting[slot];
+            draw_outline(
+                target,
+                baseline,
+                (pen >> 6) as i32,
+                px,
+                mark_glyph,
+                color,
+                clip,
+                loaded,
+                &mut coverage,
+            );
+        }
     }
 }
 
