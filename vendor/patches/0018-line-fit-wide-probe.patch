@@ -1,0 +1,38 @@
+Applies to: litehtml v0.10, commit 9bc84b8b8d15a4e50f18b327aa30955048b441c2
+Files: src/line_box.cpp
+
+An instrument, on top of 0017. 0017 printed the first fourteen fit decisions,
+which all belong to the header and the nav - containers 88 and 0 px wide - and
+none of them is the paragraph that renders one word per line. This prints the
+first twenty-four decisions on a line wider than 200 px instead, so the paragraph
+that the frame shows broken is in the log.
+
+Nothing about the comparison changes.
+--- src/line_box.cpp
++++ src/line_box.cpp
+@@ -839,14 +839,18 @@
+ {
+ 	{
+ 		static int seen = 0;
+-		if (seen < 14 && item->get_type() == line_box_item::type_text_part)
++		static int wide = 0;
++		const bool is_text = item->get_type() == line_box_item::type_text_part;
++		const bool big_line = m_right - m_left > 200;
++		if (is_text && (seen < 14 || (big_line && wide < 24)))
+ 		{
+-			seen++;
+-			lbox_number("fit: left ", m_left);
+-			lbox_number("fit: width ", m_width);
+-			lbox_number("fit: item ", item->width());
+-			lbox_number("fit: right ", m_right);
+-			lbox_number("fit: last ", get_last_text_part() ? 1 : 0);
++			if (seen < 14) seen++;
++			if (big_line) wide++;
++			lbox_number(big_line ? "wide: left " : "fit: left ", m_left);
++			lbox_number(big_line ? "wide: width " : "fit: width ", m_width);
++			lbox_number(big_line ? "wide: item " : "fit: item ", item->width());
++			lbox_number(big_line ? "wide: right " : "fit: right ", m_right);
++			lbox_number(big_line ? "wide: last " : "fit: last ", get_last_text_part() ? 1 : 0);
+ 		}
+ 	}
+     if(!item->get_el()->src_el()->is_inline()) return false;

@@ -1,0 +1,33 @@
+Applies to: litehtml v0.10, commit 9bc84b8b8d15a4e50f18b327aa30955048b441c2
+Files: src/line_box.cpp
+
+An instrument, on top of 0017 and 0018. 0017 printed the first fit decisions, all
+in the header; 0018 printed the first decisions on wide lines, and those are
+correct - m_width climbs 60, 64, 122, 186, 226, 264, 329 as words are placed
+against a right edge of 1264. So a line that is 1264 wide is filled properly and
+neither 0017 nor 0018 caught the paragraph that the frame shows broken.
+
+This prints only the decisions that FAIL - the ones that start a new line - with
+the sum that caused the refusal, so the paragraph in question names its own
+numbers instead of being found by scanning.
+--- src/line_box.cpp
++++ src/line_box.cpp
+@@ -842,6 +842,18 @@
+ 		static int wide = 0;
+ 		const bool is_text = item->get_type() == line_box_item::type_text_part;
+ 		const bool big_line = m_right - m_left > 200;
++		(void) big_line;
++		const bool refuse = is_text && get_last_text_part() && m_left + m_width + item->width() > m_right;
++		static int refused = 0;
++		if (is_text && refuse && refused < 24)
++		{
++			refused++;
++			lbox_number("refuse: left ", m_left);
++			lbox_number("refuse: width ", m_width);
++			lbox_number("refuse: item ", item->width());
++			lbox_number("refuse: right ", m_right);
++			lbox_number("refuse: sum ", m_left + m_width + item->width());
++		}
+ 		if (is_text && (seen < 14 || (big_line && wide < 24)))
+ 		{
+ 			if (seen < 14) seen++;

@@ -1,0 +1,83 @@
+Applies to: litehtml v0.10, commit 9bc84b8b8d15a4e50f18b327aa30955048b441c2
+Files: src/render_inline_context.cpp
+
+An instrument, on top of 0017, 0018 and 0019. Those showed that every line that
+breaks after one word has an available width of zero (right = 0), while the lines
+1264 px wide fill correctly. So some blocks are being laid out with a used width
+of 0, and their paragraphs have no room for a second word.
+
+This prints, for the first eight such blocks, the element's tag and class and the
+render width it was given, so the element whose width collapsed is named rather
+than guessed at from the item dump.
+--- src/render_inline_context.cpp
++++ src/render_inline_context.cpp
+@@ -2,6 +2,8 @@
+ #include "document.h"
+ #include "iterators.h"
+ #include "types.h"
++#include <cstring>
++extern "C" void ghimd_say(const char* text, size_t length);
+ 
+ litehtml::rendered_width litehtml::render_item_inline_context::_render_content(
+ 	pixel_t /*x*/, pixel_t /*y*/, bool /*second_pass*/, const containing_block_context& self_size,
+@@ -217,6 +219,60 @@
+ 	el_pos.el_pos.width	   += text_indent + first_line_margin;
+ 	auto new_pos			= fmt_ctx->place_to_left(el_pos);
+ 
++	{
++		static int seen = 0;
++		if (new_pos.width <= 0 && seen < 6)
++		{
++			seen++;
++			char digits[24];
++			element::ptr cur = src_el();
++			for (int depth = 0; depth < 8 && cur; depth++)
++			{
++				ghimd_say("zero: depth ", 12);
++				size_t at = sizeof(digits);
++				long long d = depth;
++				if (d == 0) digits[--at] = '0';
++				while (d > 0) { digits[--at] = (char) ('0' + (d % 10)); d /= 10; }
++				ghimd_say(&digits[at], sizeof(digits) - at);
++				ghimd_say("\n", 1);
++				ghimd_say("zero: tag ", 10);
++				const char* tag = cur->get_tagName();
++				if (tag != nullptr) ghimd_say(tag, strlen(tag));
++				ghimd_say("\n", 1);
++				ghimd_say("zero: class ", 12);
++				const char* cls = cur->get_attr("class");
++				if (cls != nullptr) ghimd_say(cls, strlen(cls));
++				ghimd_say("\n", 1);
++				ghimd_say("zero: display ", 14);
++				size_t at2 = sizeof(digits);
++				long long disp = (long long) cur->css().get_display();
++				if (disp == 0) digits[--at2] = '0';
++				while (disp > 0) { digits[--at2] = (char) ('0' + (disp % 10)); disp /= 10; }
++				ghimd_say(&digits[at2], sizeof(digits) - at2);
++				ghimd_say("\n", 1);
++				ghimd_say("zero: width ", 12);
++				auto ri = cur->get_render_item();
++				size_t at3 = sizeof(digits);
++				long long w = ri ? (long long) ri->pos().width : -1;
++				bool neg = w < 0;
++				unsigned long long mag = neg ? (unsigned long long) (-w) : (unsigned long long) w;
++				if (mag == 0) digits[--at3] = '0';
++				while (mag > 0) { digits[--at3] = (char) ('0' + (mag % 10)); mag /= 10; }
++				if (neg) digits[--at3] = '-';
++				ghimd_say(&digits[at3], sizeof(digits) - at3);
++				ghimd_say("\n", 1);
++				if (ri && ri->pos().width > 0) break;
++				cur = cur->parent();
++			}
++			ghimd_say("zero: render_width ", 20);
++			size_t at4 = sizeof(digits);
++			long long rw = (long long) self_size.render_width;
++			if (rw == 0) digits[--at4] = '0';
++			while (rw > 0) { digits[--at4] = (char) ('0' + (rw % 10)); rw /= 10; }
++			ghimd_say(&digits[at4], sizeof(digits) - at4);
++			ghimd_say("\n", 1);
++		}
++	}
+ 	m_line_boxes.emplace_back(std::make_unique<line_box>(new_pos.top, new_pos.left + first_line_margin + text_indent,
+ 														 new_pos.left + new_pos.width, css().line_height(),
+ 														 css().get_font_metrics(), css().get_text_align()));
