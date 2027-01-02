@@ -76,7 +76,7 @@ jobs:
       - name: build the system
         run: ./build.sh
 
-      - name: build the kernel and the image
+      - name: build lubb's kernel and the boot image
         run: |
           mkdir -p lubb/build
           cp build/program.elf lubb/build/program.elf
@@ -606,7 +606,7 @@ jobs:
             exit 1
           fi
 
-      - name: build the kernel and the image
+      - name: build lubb's kernel and the boot image
         run: |
           mkdir -p lubb/build
           cp build/program.elf lubb/build/program.elf
@@ -700,7 +700,7 @@ jobs:
           sed -i 's/resolution: 1280x800x32/resolution: ${{ matrix.resolution }}x32/' lubb/limine.conf
           grep resolution lubb/limine.conf
 
-      - name: build the kernel and the image
+      - name: build lubb's kernel and the boot image
         run: |
           mkdir -p lubb/build
           cp build/program.elf lubb/build/program.elf
@@ -745,6 +745,48 @@ jobs:
             build/size-frame.ppm
             build/size-serial.txt
           if-no-files-found: warn
+
+  # The class, not the instance: a syscall that exists only under
+  # `smoltcp-net` compiled, and every job here that builds lubb without the
+  # feature failed at a step whose name said nothing about the network. Both
+  # configurations are built here, by name, so the one nobody boots cannot rot.
+  kernel-both-ways:
+    name: the kernel builds with the stack and without it
+    runs-on: ubuntu-24.04
+    container: ubuntu:25.10
+    timeout-minutes: 25
+    steps:
+      - name: the kernel
+        uses: actions/checkout@v4
+        with:
+          repository: youssef-mahesh/lubb
+          path: lubb
+
+      - name: the tools a build needs
+        run: |
+          apt-get update
+          apt-get install -y --no-install-recommends \
+            qemu-system-x86 ovmf python3 ca-certificates git curl \
+            xorriso mtools dosfstools fdisk build-essential
+
+      - name: rust
+        run: |
+          curl --proto '=https' --tlsv1.2 -sSf https://sh.rustup.rs -o /tmp/rustup.sh
+          sh /tmp/rustup.sh -y --no-modify-path --default-toolchain nightly --profile minimal
+          . "$HOME/.cargo/env"
+          rustup target add x86_64-unknown-none
+
+      - name: the kernel without the stack
+        run: |
+          . "$HOME/.cargo/env"
+          cd lubb
+          ./build.sh
+
+      - name: the kernel with the stack
+        run: |
+          . "$HOME/.cargo/env"
+          cd lubb
+          LUBB_FEATURES=smoltcp-net ./build.sh
 
   smoltcp-fit-check:
     name: the maintained stack drives the card, from a program
@@ -915,7 +957,7 @@ jobs:
           . "$HOME/.cargo/env"
           ./build.sh
 
-      - name: build the kernel and the image
+      - name: build lubb's kernel and the boot image
         run: |
           . "$HOME/.cargo/env"
           mkdir -p lubb/build
