@@ -104,7 +104,7 @@ jobs:
             --image lubb/build/lubb-usb.img \
             --iso lubb/build/kernel.iso \
             --dump build/ci-frame.ppm \
-            --check expected/boot.txt
+            --check expected/boot.txt \
             --expect-program desktop \
 
       - name: the composition fills the screen it was drawn for
