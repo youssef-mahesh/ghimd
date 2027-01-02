@@ -1953,9 +1953,44 @@ pub extern "C" fn _start() -> ! {
                             }
                         }
                         abi::service::Event::Key(key) => {
-                            say("browser: a key arrived, pressed ");
-                            say_number(key.pressed as usize);
-                            say("\n");
+                            // The page scrolls on the arrow keys, which is the
+                            // same offset a wheel would move: the Scroll event
+                            // exists for a machine with a wheel, and this
+                            // proves the page half without one.
+                            extern "C" {
+                                fn ghimd_scroll(delta: i32) -> i32;
+                                fn ghimd_scroll_offset() -> i32;
+                                fn ghimd_link_box(index: i32, x: *mut i32, y: *mut i32, out: *mut u8, size: usize) -> i32;
+                            }
+                            if key.pressed {
+                                let step = match key.key {
+                                    abi::service::Key::Down => 40,
+                                    abi::service::Key::Up => -40,
+                                    _ => 0,
+                                };
+                                if step != 0 {
+                                    let before = unsafe { ghimd_scroll_offset() };
+                                    let after = unsafe { ghimd_scroll(step) };
+                                    // The link's box is in document coordinates
+                                    // and does not move; what moves is where the
+                                    // screen shows it, which is box minus offset.
+                                    let mut x = 0i32;
+                                    let mut y = 0i32;
+                                    let mut href = [0u8; 256];
+                                    let found = unsafe { ghimd_link_box(0, &mut x, &mut y, href.as_mut_ptr(), href.len()) };
+                                    say("browser: scrolled from ");
+                                    say_number(before as usize);
+                                    say(" to ");
+                                    say_number(after as usize);
+                                    if found > 0 {
+                                        say(", link 0 was on screen at y ");
+                                        say_number((y - before) as usize);
+                                        say(", now at ");
+                                        say_number((y - after) as usize);
+                                    }
+                                    say("\n");
+                                }
+                            }
                         }
                         abi::service::Event::Scroll(scroll) => {
                             say("browser: a scroll arrived, delta ");

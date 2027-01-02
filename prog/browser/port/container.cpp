@@ -1743,6 +1743,33 @@ ghimd_container_create(int width, int height)
 /* The document of the page that is on the screen. */
 static litehtml::document::ptr shown_document;
 
+/* How far down the page the screen is looking. The document is drawn at
+ * -offset, and a point is resolved with the offset added back, so there is one
+ * number and one geometry: a hit test that used screen coordinates against
+ * document boxes would be wrong by exactly this much. */
+static int scroll_offset = 0;
+static int scroll_limit = 0;
+
+extern "C" int
+ghimd_scroll(int delta)
+{
+    if (!shown_document) return -1;
+    int height = (int) shown_document->height();
+    int limit = height > 0 ? height : 0;
+    scroll_limit = limit;
+    scroll_offset += delta;
+    if (scroll_offset < 0) scroll_offset = 0;
+    if (scroll_offset > limit) scroll_offset = limit;
+    shown_document->draw((litehtml::uint_ptr) 0, 0, -scroll_offset, 0);
+    return scroll_offset;
+}
+
+extern "C" int
+ghimd_scroll_offset(void)
+{
+    return scroll_offset;
+}
+
 /* What is at a point: the nearest element with an href, from litehtml's own
  * box tree. Returns the href's length and copies it to `out`, or a negative
  * number: -1 when there is no page, -2 when nothing is at the point, -3 when
@@ -1754,7 +1781,7 @@ ghimd_hit_link(int x, int y, char *out, size_t size)
     std::shared_ptr<litehtml::render_item> root = shown_document->root_render();
     if (!root) return -1;
     auto accept = [](const std::shared_ptr<litehtml::render_item> &) { return true; };
-    litehtml::element::ptr found = root->get_element_by_point(x, y, x, y, accept);
+    litehtml::element::ptr found = root->get_element_by_point(x, y + scroll_offset, x, y + scroll_offset, accept);
     if (!found) return -2;
     litehtml::element::ptr walk = found;
     int depth = 0;
@@ -1824,7 +1851,7 @@ ghimd_hit_tag(int x, int y, char *out, size_t size)
     std::shared_ptr<litehtml::render_item> root = shown_document->root_render();
     if (!root) return -1;
     auto accept = [](const std::shared_ptr<litehtml::render_item> &) { return true; };
-    litehtml::element::ptr found = root->get_element_by_point(x, y, x, y, accept);
+    litehtml::element::ptr found = root->get_element_by_point(x, y + scroll_offset, x, y + scroll_offset, accept);
     if (!found) return -2;
     litehtml::estring tag = found->get_tagName();
     size_t length = tag.length();
@@ -1863,6 +1890,7 @@ ghimd_render_page(litehtml::document_container *container, const char *html, siz
      * this one on the first page where a float or a wrapped inline moves a box,
      * and the disagreement would look like a hit-testing bug. */
     shown_document.reset();
+    scroll_offset = 0;
     litehtml::document::ptr document = litehtml::document::createFromString(coded, container);
 
     if (!document) {
