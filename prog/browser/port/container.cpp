@@ -2195,12 +2195,31 @@ ghimd_render_page(litehtml::document_container *container, const char *html, siz
                                 interesting = true;
                             }
                         }
+                        /* The hero chain: the section lays out at 1264x310 and the
+                         * absolutely positioned boxes inside it come out 0x0, so
+                         * what each of them thinks its offsets and display are is
+                         * the next question. */
+                        const char *names[] = {"hero-stage", "hero-dissolve"};
+                        for (const char *name : names) {
+                            size_t length = 0;
+                            while (name[length] != '\0') length++;
+                            for (size_t i = 0; klass[i] != '\0'; i++) {
+                                size_t j = 0;
+                                while (j < length && klass[i + j] == name[j]) j++;
+                                if (j == length) interesting = true;
+                            }
+                        }
                         if (interesting) {
                             say_number("probe: position ", (long long) item->src_el()->css().get_position());
                             say_number("probe: display ", (long long) item->src_el()->css().get_display());
                             say_number("probe: left ", (long long) item->src_el()->css().get_offsets().left.val());
                             say_number("probe: right ", (long long) item->src_el()->css().get_offsets().right.val());
+                            say_number("probe: top ", (long long) item->src_el()->css().get_offsets().top.val());
+                            say_number("probe: bottom ", (long long) item->src_el()->css().get_offsets().bottom.val());
+                            say_number("probe: left units ", (long long) item->src_el()->css().get_offsets().left.units());
+                            say_number("probe: right units ", (long long) item->src_el()->css().get_offsets().right.units());
                             say_number("probe: css width ", (long long) item->src_el()->css().get_width().val());
+                            say_number("probe: css width units ", (long long) item->src_el()->css().get_width().units());
 
                         }
                     }
@@ -2236,6 +2255,75 @@ ghimd_render_page(litehtml::document_container *container, const char *html, siz
         ghimd_say("\n", 1);
     }
     ghimd_say("page: it is laid out\n", 22);
+    /* Which side of the comparison is wrong, and whether the rules arrive at
+     * all. Each selector prints its own parsed parts beside the number of
+     * elements it matched; the at-rule report then prints what the stylesheet
+     * parser kept, because a rule the engine never received and a rule it
+     * matched and dropped look identical from outside. */
+    {
+        auto say_text = [](const char *text) {
+            size_t n = 0;
+            while (text[n] != '\0') n++;
+            ghimd_say(text, n);
+        };
+        const char *probes[] = {".w-\\[62\\%\\]", ".xl\\:w-\\[70\\%\\]", ".hero-stage"};
+        for (const char *text : probes) {
+            litehtml::css_selector parsed;
+            bool ok = parsed.parse(text, litehtml::no_quirks_mode);
+            ghimd_say("selector: ", 10);
+            say_text(text);
+            say_number(" parsed ", (long long) ok);
+            say_number(" tag ", (long long) parsed.m_right.m_tag);
+            say_number(" attrs ", (long long) parsed.m_right.m_attrs.size());
+            for (const litehtml::css_attribute_selector &attribute : parsed.m_right.m_attrs) {
+                const litehtml::string &name = litehtml::_s(attribute.name);
+                say_number(" type ", (long long) attribute.type);
+                say_number(" name id ", (long long) attribute.name);
+                ghimd_say(" name [", 7);
+                ghimd_say(name.c_str(), name.size());
+                ghimd_say("]", 1);
+            }
+            say_number(" media ", (long long) parsed.is_media_valid());
+            litehtml::elements_list matched = document->root()->select_all(text);
+            say_number(" matched ", (long long) matched.size());
+        }
+        litehtml::elements_list heroes = document->root()->select_all(".hero-stage");
+        if (!heroes.empty()) {
+            const char *klass = heroes.front()->get_attr("class", "");
+            ghimd_say("element: class [", 16);
+            size_t klass_len = 0;
+            while (klass[klass_len] != '\0' && klass_len < 400) klass_len++;
+            ghimd_say(klass, klass_len);
+            ghimd_say("]\n", 2);
+            /* The element holds one interned id per whitespace-separated token
+             * of that attribute; interning each token here gives the same ids,
+             * so the comparison is between real values. */
+            size_t at = 0;
+            int tokens = 0;
+            ghimd_say("element: token ids ", 20);
+            while (klass[at] != '\0' && tokens < 64) {
+                while (klass[at] == ' ' || klass[at] == '\t' || klass[at] == '\n' || klass[at] == '\r') at++;
+                if (klass[at] == '\0') break;
+                size_t begin = at;
+                while (klass[at] != '\0' && klass[at] != ' ' && klass[at] != '\t' && klass[at] != '\n' && klass[at] != '\r') at++;
+                litehtml::string token(klass + begin, at - begin);
+                say_number(" ", (long long) litehtml::_id(token));
+                tokens++;
+            }
+        }
+        say_number("at-rules: rules parsed ", (long long) litehtml::g_at_rule_report.rules_parsed);
+        say_number("at-rules: invalid selectors ", (long long) litehtml::g_at_rule_report.rules_invalid_selector);
+        say_number("at-rules: layer blocks ", (long long) litehtml::g_at_rule_report.layer_blocks);
+        say_number("at-rules: layer statements ", (long long) litehtml::g_at_rule_report.layer_statements);
+        say_number("at-rules: rules inside layers ", (long long) litehtml::g_at_rule_report.layer_rules);
+        say_number("at-rules: supports answered true ", (long long) litehtml::g_at_rule_report.supports_true);
+        say_number("at-rules: supports answered false ", (long long) litehtml::g_at_rule_report.supports_false);
+        for (const litehtml::string &condition : litehtml::g_at_rule_report.supports_false_conditions) {
+            ghimd_say("at-rules: answered false [", 26);
+            ghimd_say(condition.c_str(), condition.size());
+            ghimd_say("]\n", 2);
+        }
+    }
     {
         int boxes = 0;
         report_viewport_height = height;

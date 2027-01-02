@@ -1,0 +1,296 @@
+Applies to: litehtml v0.10, commit 9bc84b8b8d15a4e50f18b327aa30955048b441c2
+Files: src/stylesheet.cpp, include/litehtml/html.h
+
+litehtml's stylesheet parser knew two at-rules, @media and @import. Every other
+at-rule fell to `css_parse_error("unrecognized rule @...")` and its whole block
+was dropped, which the file itself recorded: "`layer` and `supports` are not
+supported". That was survivable while stylesheets were flat. It is not survivable
+now: a Tailwind v4 build wraps everything in cascade layers, so the engine
+received a stylesheet whose rules it had all discarded, and the page laid out as
+if no stylesheet had arrived at all.
+
+Measured on youssef-mahesh.pages.dev, whose stylesheet is 54948 bytes and 670
+rules: 464 of those rules sit inside `@layer properties{}`, `@layer theme{}`,
+`@layer base{}` and `@layer utilities{}`, and 63 `@property` and 4 `@supports`
+blocks were discarded with them. The rule that gives the page's hero its width,
+`.w-\[62\%\]{width:62%}`, was one of the 464.
+
+What this patch does:
+
+* `@layer <name> { ... }` is parsed as a stylesheet, recursively, and
+  `@layer a, b;` is counted. The layer blocks of a sheet are parsed BEFORE that
+  sheet's unlayered rules, which gives their selectors lower order numbers and so
+  lets an unlayered rule win the cascade tie the specification says it wins.
+* `@supports <condition> { ... }` is answered rather than assumed. A condition is
+  true only when every declaration it names is one this engine can parse - the
+  test is litehtml's own style block, so a property the cascade would drop is
+  answered false and the page does not take a path for a feature we do not have.
+  Blocks answered false are recorded with their text in
+  `g_at_rule_report.supports_false_conditions`, so the answer can be read back
+  and argued with.
+* `g_at_rule_report` (html.h) counts layer blocks, layer statements, rules inside
+  layers, rules parsed, rules dropped for an invalid selector, and the @supports
+  answers. The container prints them, because a rule the engine never received
+  and a rule it matched and then dropped look identical from outside.
+
+The approximation, and what it will get wrong: the layer ORDER is not tracked.
+Precedence between layers is decided by source order alone, which is right for a
+sheet that emits its layers in the order it wants them to lose - this one does -
+and wrong for a sheet that declares `@layer base, components, utilities;` and
+then writes them in another order, or that relies on a later-declared layer
+beating an earlier one whose rules appear later in the file. When that page
+misbehaves, the fix is to record the declared order from the statement rule and
+sort by it; this patch deliberately does not, because a wrong winner between two
+layers is a smaller fault than losing 464 rules, and the smaller fault is
+measurable against the real page.
+
+Not fixed here: `@property` is still not supported. Each `@property` rule inside
+`@layer properties{}` is now discarded on its own instead of taking the whole
+layer with it, which is why registered custom properties still have no initial
+value or syntax. `var()` fallbacks carry the load in the meantime.
+diff --git include/litehtml/html.h include/litehtml/html.h
+index 87f1428..df524cf 100644
+--- include/litehtml/html.h
++++ include/litehtml/html.h
+@@ -181,6 +181,24 @@ namespace litehtml
+ 	{
+ 		return (line_height - line_base_line) - (height - baseline);
+ 	}
++
++	// What the at-rules litehtml used to discard actually held. The parser knew
++	// @media and @import and nothing else, so a stylesheet built out of cascade
++	// layers - Tailwind v4, and most modern builds - lost every rule inside every
++	// @layer block, silently. The counts are here so the container can print what
++	// arrived and what was answered rather than guess.
++	struct at_rule_report
++	{
++		int				layer_blocks = 0;
++		int				layer_statements = 0;
++		int				layer_rules = 0;
++		int				supports_true = 0;
++		int				supports_false = 0;
++		int				rules_parsed = 0;
++		int				rules_invalid_selector = 0;
++		string_vector	supports_false_conditions;	// the prelude text, roughly serialized
++	};
++	extern at_rule_report g_at_rule_report;
+ }
+ 
+ #endif  // LH_HTML_H
+diff --git src/stylesheet.cpp src/stylesheet.cpp
+index d6ddca5..ead6723 100644
+--- src/stylesheet.cpp
++++ src/stylesheet.cpp
+@@ -7,6 +7,124 @@
+ namespace litehtml
+ {
+ 
++at_rule_report g_at_rule_report;
++
++// How deep inside @layer blocks the sheet being parsed is. Rules parsed above
++// zero are counted, and they are parsed before the unlayered rules of the same
++// sheet so that they lose the cascade tie they are supposed to lose.
++static int layer_depth = 0;
++
++namespace
++{
++
++// A declaration is supported when litehtml's own style block keeps it: the same
++// parser the cascade uses. A property this engine would drop is answered false,
++// never true, so the page cannot take an unsupported path on our word.
++bool declaration_supported(const css_token_vector& tokens, document_container* container)
++{
++	style test;
++	test.add(tokens, "", container);
++	int index = 0;
++	skip_whitespace(tokens, index);
++	const css_token& name = at(tokens, index);
++	if (name.type != IDENT) return false;
++	return !std::holds_alternative<invalid>(test.get_property(_id(name.name)));
++}
++
++// https://drafts.csswg.org/css-conditional-3/#supports-condition
++// <supports-condition> = not <supports-in-parens>
++//                      | <supports-in-parens> [ and <supports-in-parens> ]*
++//                      | <supports-in-parens> [ or  <supports-in-parens> ]*
++// `known` goes false when a condition holds something this reader cannot
++// classify; the caller records such a block instead of trusting the answer.
++bool supports_condition(const css_token_vector& tokens, int& index, document_container* container, bool& known)
++{
++	bool value = false;
++	bool first = true;
++	bool is_or = false;
++	while (index < (int) tokens.size())
++	{
++		skip_whitespace(tokens, index);
++		if (index >= (int) tokens.size()) break;
++		const css_token& token = tokens[index];
++		if (token.type == IDENT)
++		{
++			const string word = lowcase(token.name);
++			if (word == "and") { index++; is_or = false; continue; }
++			if (word == "or")  { index++; is_or = true;  continue; }
++			if (word == "not")
++			{
++				index++;
++				bool inner_known = true;
++				bool inner = supports_condition(tokens, index, container, inner_known);
++				if (!inner_known) known = false;
++				const bool negated = !inner;
++				value = first ? negated : (is_or ? (value || negated) : (value && negated));
++				first = false;
++				continue;
++			}
++			break;
++		}
++		if (token.type == ROUND_BLOCK)
++		{
++			index++;
++			const css_token_vector& inner = token.value;
++			int inner_index = 0;
++			skip_whitespace(inner, inner_index);
++			const css_token& head = at(inner, inner_index);
++			bool group_value;
++			if (head.type == IDENT)
++			{
++				int probe = inner_index + 1;
++				skip_whitespace(inner, probe);
++				if (at(inner, probe).type == COLON)
++					group_value = declaration_supported(inner, container);
++				else
++					group_value = supports_condition(inner, inner_index, container, known);
++			}
++			else
++			{
++				group_value = supports_condition(inner, inner_index, container, known);
++			}
++			value = first ? group_value : (is_or ? (value || group_value) : (value && group_value));
++			first = false;
++			continue;
++		}
++		// Anything else is a condition this reader cannot classify.
++		known = false;
++		index++;
++	}
++	return value;
++}
++
++// Only for the record: the prelude's tokens as text, so a condition answered
++// false can be printed and read back. `repr` is the token's source
++// representation, which is the only field that survives for every token type -
++// `str` is empty for a delimiter, and that is what made the first version of
++// this print "or" and nothing else.
++string tokens_text(const css_token_vector& tokens)
++{
++	string text;
++	for (const auto& token : tokens)
++	{
++		switch (token.type)
++		{
++		case ROUND_BLOCK:   text += "(" + tokens_text(token.value) + ")"; break;
++		case SQUARE_BLOCK:  text += "[" + tokens_text(token.value) + "]"; break;
++		case CURLY_BLOCK:   text += "{" + tokens_text(token.value) + "}"; break;
++		case FUNCTION:
++		case CV_FUNCTION:   text += token.str + "(" + tokens_text(token.value) + ")"; break;
++		default:
++			if (!token.repr.empty()) text += token.repr;
++			else if (token.type > 0 && token.type < 128) text += (char) token.type;
++			else text += token.str;
++		}
++	}
++	return text;
++}
++
++}
++
+ // https://www.w3.org/TR/css-syntax-3/#parse-a-css-stylesheet
+ template<class Input> // Input == string or css_token_vector
+ void css::parse_css_stylesheet(const Input& input, string baseurl, document::ptr doc, media_query_list_list::ptr media, bool top_level)
+@@ -18,6 +136,29 @@ void css::parse_css_stylesheet(const Input& input, string baseurl, document::ptr
+ 	auto rules = css_parser::parse_stylesheet(input, top_level);
+ 	bool import_allowed = top_level;
+ 
++	// Cascade layers. @layer is a cascade-sorting at-rule and litehtml did not
++	// know it, so a layered sheet lost every rule inside every layer block. The
++	// blocks are parsed here, before this sheet's unlayered rules, which gives
++	// their selectors lower order numbers and so lets unlayered rules win the tie
++	// the specification says they win. That is an approximation: the layer order
++	// itself is not tracked, so a sheet whose layers are meant to beat each other
++	// by declared order rather than by source order gets the wrong winner.
++	for (auto rule : rules)
++	{
++		if (rule->type != raw_rule::at) continue;
++		if (_id(lowcase(rule->name)) != _layer_) continue;
++		if (rule->block.type != CURLY_BLOCK)
++		{
++			// @layer a, b; names layers and carries no rules.
++			g_at_rule_report.layer_statements++;
++			continue;
++		}
++		g_at_rule_report.layer_blocks++;
++		layer_depth++;
++		parse_css_stylesheet(rule->block.value, baseurl, doc, media, false);
++		layer_depth--;
++	}
++
+ 	// Interpret all of the resulting top-level qualified rules as style rules, defined below.
+ 	// If any style rule is invalid, or any at-rule is not recognized or is invalid according
+ 	// to its grammar or context, it's a parse error. Discard that rule.
+@@ -30,12 +171,40 @@ void css::parse_css_stylesheet(const Input& input, string baseurl, document::ptr
+ 			continue;
+ 		}
+ 
++		// https://drafts.csswg.org/css-conditional-3/#at-supports
++		// @supports { ... } - answered, not assumed. A condition is true only
++		// when every declaration it names is one this engine can parse, so a
++		// page cannot take a path for a feature we do not have. Blocks answered
++		// false are recorded with their text.
++		if (lowcase(rule->name) == "supports")
++		{
++			if (rule->block.type != CURLY_BLOCK) continue;
++			int index = 0;
++			bool known = true;
++			bool supported = supports_condition(rule->prelude, index, doc ? doc->container() : nullptr, known);
++			if (supported && known)
++			{
++				g_at_rule_report.supports_true++;
++			}
++			else
++			{
++				g_at_rule_report.supports_false++;
++				g_at_rule_report.supports_false_conditions.push_back(tokens_text(rule->prelude));
++			}
++			if (supported) parse_css_stylesheet(rule->block.value, baseurl, doc, media, false);
++			import_allowed = false;
++			continue;
++		}
++
+ 		// Otherwise: at-rule
+ 		switch (_id(lowcase(rule->name)))
+ 		{
+ 		case _charset_: // ignored  https://www.w3.org/TR/css-syntax-3/#charset-rule
+ 			break;
+ 
++		case _layer_: // parsed above, before this sheet's unlayered rules
++			break;
++
+ 		case _import_:
+ 			if (import_allowed)
+ 				parse_import_rule(rule, baseurl, doc, media);
+@@ -113,6 +282,7 @@ bool css::parse_style_rule(raw_rule::ptr rule, string baseurl, document::ptr doc
+ 	if (list.empty())
+ 	{
+ 		css_parse_error("invalid selector");
++		g_at_rule_report.rules_invalid_selector++;
+ 		return false;
+ 	}
+ 
+@@ -127,6 +297,8 @@ bool css::parse_style_rule(raw_rule::ptr rule, string baseurl, document::ptr doc
+ 		sel->calc_specificity();
+ 		add_selector(sel);
+ 	}
++	g_at_rule_report.rules_parsed++;
++	if (layer_depth > 0) g_at_rule_report.layer_rules++;
+ 	return true;
+ }
+ 

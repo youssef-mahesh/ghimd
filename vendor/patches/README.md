@@ -1,6 +1,6 @@
 # Patches applied to vendored code
 
-Six patches, all against **litehtml v0.10**, commit
+The patches below, all against **litehtml v0.10**, commit
 `9bc84b8b8d15a4e50f18b327aa30955048b441c2`. They are applied by
 `prog/browser/build.rs` to a copy of the tree in the build directory, so the
 vendored tree in this repository stays byte-for-byte upstream and a reader can
@@ -22,6 +22,7 @@ when they are switched off.
 | `0008-filter-group.patch` | `src/html_tag.cpp`, `src/render_item.cpp`, `include/litehtml/*.h` | one predicate, `needs_layer`, so a group opens for opacity **or** a filter and closes from the same condition in all three places | **yes** - a filtered element gets a layer; proved by `prog/browser/page/filter-probe.html` |
 | `0009-direction.patch` | `src/el_text.cpp`, `src/style.cpp`, `src/css_properties.cpp`, `include/litehtml/*.h` | carries `direction` and the `dir` attribute, and tells the container which direction each text run is in through `set_text_direction` | **yes** - the port needs the paragraph level for UAX#9; proved by `prog/browser/page/bidi-probe.html` |
 | `0010-line-bidi.patch` | `src/line_box.cpp`, `include/litehtml/line_box.h`, `include/litehtml/document_container.h` | reorders a finished line's items through `bidi_order`, keeping each item's element, font and colour - the only place the whole line exists | **yes** - proved by `prog/browser/page/bidi-probe.html` |
+| `0011-layer-and-supports.patch` | `src/stylesheet.cpp`, `include/litehtml/html.h` | parses `@layer` blocks (before the sheet's unlayered rules) and answers `@supports` by testing each declaration against litehtml's own style block, instead of discarding both at-rules with their whole block | **yes** - 417 rules of a real page arrive that used to be dropped; see `docs/measurements/css-layers.md` |
 | `0006-opacity.patch` | `src/style.cpp`, `src/css_properties.cpp`, `include/litehtml/*.h`, `src/html_tag.cpp`, `src/render_item.cpp` | carries `opacity` through as text and opens one group before the element draws and closes it after its children have | **yes** - the port composites it in an offscreen layer; proved by `prog/browser/page/layer-probe.html` |
 
 ## The one file not compiled, and why
