@@ -83,6 +83,37 @@
 
   The columns of ink are the measurement, sampled as runs rather than points: the
   leftmost and rightmost column carrying ink on each line, and the ink width.
+
+  MEASURED with the Arabic face in the tree, the joining analysis in
+  crates/type/src/arabic.rs and the glyphs baked by crates/type/build.rs from
+  IBM Plex Sans Arabic Regular 1.005 (frame /tmp/ar3.ppm, serial
+  /workspace/logs/ar3.log, one frame each, 1280x800):
+
+    #latin    rows 19..40, ink columns 21..111, 944 ink pixels. The five
+              ascender marks sit at 24, 43, 58, 79, 96 - the baseline's five,
+              one pixel of antialiasing earlier on four of them because this
+              threshold is lower. The page that was there before still renders
+              byte for byte: index.html's frame is `cmp`-identical to the
+              reference frame of 1 Jan, 3072016 bytes.
+    #arabic   rows 79..104, ink columns 21..174, 1302 ink pixels. "abc" at the
+              left, then the joined word, then "def".
+    #rtl      rows 139..164, ink columns 22..73, 358 ink pixels. One joined
+              word 51 px wide, where the baseline had five 1-pixel marks spread
+              over 55 px with 14 px between each pair.
+    #rtlpara  rows 199..224, ink columns 22..178: MMM on the left, the Arabic
+              run in the middle, iii on the right.
+    #styled   rows 259..284. Runs and their RGB at row 272:
+                x 22..86   (255,0,0)     red MMM
+                x 91..143  (254,254,254) white Arabic
+                x 147..166 (0,0,255)     blue iii
+              Each colour is still with its own text.
+
+  What the shapes are, and what they are not: the letters are joined, because
+  the joining analysis picked a form per letter and the font supplied that
+  form's glyph; lam followed by an alef is one glyph, as the script requires.
+  Marks (a shadda, a vowel) are drawn where the font puts them and not attached
+  by GPOS, and the only ligature read is lam-alef, because that is what the
+  build bakes. Those two are the named limits of this step.
 -->
 <html><head><meta charset="utf-8"><style>
   html, body { margin: 0; padding: 0; background: #000000; }

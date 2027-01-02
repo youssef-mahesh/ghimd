@@ -17,10 +17,10 @@
 //! specification, chapter on the GPOS table, lookups of type 2 in both formats),
 //! because IBM Plex has no `kern` table: its pairs live in GPOS.
 //!
-//! Deliberately not here: hinting (the bytecode interpreter), ligatures,
-//! composite glyphs, colour, variable axes, CFF outlines. A glyph with more
-//! points than the fixed buffer holds is refused rather than truncated, because
-//! a half-drawn letter is worse than a missing one.
+//! Deliberately not here: hinting (the bytecode interpreter), colour, variable
+//! axes, CFF outlines, and component placement by point matching. A glyph with
+//! more points than the fixed buffer holds is refused rather than truncated,
+//! because a half-drawn letter is worse than a missing one.
 
 #![cfg_attr(not(test), no_std)]
 
@@ -32,6 +32,11 @@ pub const MAX_CONTOURS: usize = 24;
 /// The most line segments a flattened glyph may have: every quadratic becomes
 /// eight of them.
 const MAX_SEGMENTS: usize = 512;
+/// How deep a composite may nest: a component of a component. IBM Plex Sans
+/// Arabic is one level deep; this is the ceiling, not the expectation.
+const MAX_COMPOSITE_DEPTH: u8 = 4;
+/// The most components one composite glyph may name.
+const MAX_COMPONENTS: usize = 12;
 
 fn be_u16(data: &[u8], at: usize) -> Option<u16> {
     Some(u16::from_be_bytes([*data.get(at)?, *data.get(at + 1)?]))
@@ -48,6 +53,18 @@ fn be_u32(data: &[u8], at: usize) -> Option<u32> {
         *data.get(at + 2)?,
         *data.get(at + 3)?,
     ]))
+}
+
+/// A F2Dot14: the fraction in the low fourteen bits, two's complement, so 1.0
+/// is 16384.
+fn f2dot14(value: i16) -> f32 {
+    value as f32 / 16384.0
+}
+
+/// Rounds to the nearest whole number, halves away from zero. Core has no
+/// f32::round, and a coordinate that rounds toward zero would drift.
+fn round(value: f32) -> i32 {
+    (value + if value >= 0.0 { 0.5 } else { -0.5 }) as i32
 }
 
 /// How many bytes a value record of this format takes: two for each of the
@@ -97,6 +114,54 @@ pub struct Outline {
     pub points: [Point; MAX_POINTS],
     pub count: usize,
     pub bbox: (i32, i32, i32, i32),
+}
+
+impl Outline {
+    fn empty() -> Outline {
+        Outline {
+            contours: 0,
+            ends: [0; MAX_CONTOURS],
+            points: [Point::default(); MAX_POINTS],
+            count: 0,
+            bbox: (0, 0, 0, 0),
+        }
+    }
+
+    /// Merges another glyph's outline into this one, scaled by a two-by-two
+    /// matrix and moved by an offset. `None` when the merged glyph would not
+    /// fit the fixed buffers.
+    fn append(
+        &mut self,
+        other: &Outline,
+        matrix: (f32, f32, f32, f32),
+        dx: i32,
+        dy: i32,
+    ) -> Option<()> {
+        if self.contours + other.contours > MAX_CONTOURS {
+            return None;
+        }
+        if self.count + other.count > MAX_POINTS {
+            return None;
+        }
+        let (a, b, c, d) = matrix;
+        let base = self.count;
+        for index in 0..other.count {
+            let point = other.points[index];
+            let x = a * point.x as f32 + c * point.y as f32;
+            let y = b * point.x as f32 + d * point.y as f32;
+            self.points[base + index] = Point {
+                x: round(x) + dx,
+                y: round(y) + dy,
+                on: point.on,
+            };
+        }
+        for contour in 0..other.contours {
+            self.ends[self.contours + contour] = base as u16 + other.ends[contour];
+        }
+        self.contours += other.contours;
+        self.count = base + other.count;
+        Some(())
+    }
 }
 
 /// A font, borrowed from the bytes it was read out of.
@@ -545,21 +610,51 @@ impl<'a> Font<'a> {
         Some((start, end))
     }
 
-    /// One glyph's outline in font units. `None` when the glyph is empty, is a
-    /// composite, or has more points than the fixed buffer holds.
+    /// One glyph's outline in font units. `None` when the glyph is empty or
+    /// needs more points than the fixed buffers hold.
+    ///
+    /// A composite glyph - a letter assembled from other glyphs, which is how
+    /// IBM Plex Sans Arabic draws every hamza letter and every lam-alef
+    /// ligature - is flattened here: each component's outline is read and
+    /// merged into the same point list, moved and scaled by the component
+    /// record. OpenType specification, `glyf` table, "Composite glyph
+    /// description", and the TrueType Reference Manual's `glyf` chapter.
     pub fn outline(&self, glyph: u16) -> Option<Outline> {
+        let mut outline = Outline::empty();
+        let bbox = self.outline_into(glyph, 0, &mut outline)?;
+        outline.bbox = bbox;
+        Some(outline)
+    }
+
+    /// Appends one glyph's outline to `out` and returns its bounding box.
+    fn outline_into(
+        &self,
+        glyph: u16,
+        depth: u8,
+        out: &mut Outline,
+    ) -> Option<(i32, i32, i32, i32)> {
         let (start, end) = self.glyph_data(glyph)?;
         if end == start {
             return None;
         }
         let contours = be_i16(self.data, start)?;
-        if contours < 0 {
-            // A composite glyph: a letter assembled from other glyphs. NetSurf's
-            // Latin text rarely needs one and this does not pretend to read it.
-            return None;
+        if contours > 0 {
+            return self.simple_into(start, contours as usize, out);
         }
-        let contours = contours as usize;
-        if contours == 0 || contours > MAX_CONTOURS {
+        if contours < 0 {
+            return self.composite_into(start, depth, out);
+        }
+        None
+    }
+
+    /// One glyph's own points, appended to `out`.
+    fn simple_into(
+        &self,
+        start: usize,
+        contours: usize,
+        out: &mut Outline,
+    ) -> Option<(i32, i32, i32, i32)> {
+        if contours > MAX_CONTOURS || contours + out.contours > MAX_CONTOURS {
             return None;
         }
         let bbox = (
@@ -568,21 +663,15 @@ impl<'a> Font<'a> {
             be_i16(self.data, start + 6)? as i32,
             be_i16(self.data, start + 8)? as i32,
         );
-        let mut outline = Outline {
-            contours,
-            ends: [0; MAX_CONTOURS],
-            points: [Point::default(); MAX_POINTS],
-            count: 0,
-            bbox,
-        };
+        let base = out.count;
         let mut at = start + 10;
         let mut total = 0usize;
         for index in 0..contours {
             let end = be_u16(self.data, at + index * 2)?;
-            outline.ends[index] = end;
+            out.ends[out.contours + index] = base as u16 + end;
             total = end as usize + 1;
         }
-        if total > MAX_POINTS {
+        if total + base > MAX_POINTS {
             return None;
         }
         at += contours * 2;
@@ -622,8 +711,8 @@ impl<'a> Font<'a> {
                 x += be_i16(self.data, at)? as i32;
                 at += 2;
             }
-            outline.points[index].x = x;
-            outline.points[index].on = flag & 0x01 != 0;
+            out.points[base + index].x = x;
+            out.points[base + index].on = flag & 0x01 != 0;
         }
         let mut y = 0i32;
         for index in 0..total {
@@ -636,10 +725,91 @@ impl<'a> Font<'a> {
                 y += be_i16(self.data, at)? as i32;
                 at += 2;
             }
-            outline.points[index].y = y;
+            out.points[base + index].y = y;
         }
-        outline.count = total;
-        Some(outline)
+        out.contours += contours;
+        out.count = base + total;
+        Some(bbox)
+    }
+
+    /// A glyph assembled from other glyphs, flattened into `out`.
+    ///
+    /// The component record: flags, the component's glyph index, then its
+    /// placement. ARGS_ARE_XY_VALUES says the placement is an offset; when it
+    /// is clear the two arguments are point numbers to match up, which this
+    /// refuses by name rather than guessing. The scale flags are one scale,
+    /// two scales, or a two-by-two matrix, each in F2Dot14. MORE_COMPONENTS
+    /// says another record follows.
+    fn composite_into(
+        &self,
+        start: usize,
+        depth: u8,
+        out: &mut Outline,
+    ) -> Option<(i32, i32, i32, i32)> {
+        if depth >= MAX_COMPOSITE_DEPTH {
+            return None;
+        }
+        let bbox = (
+            be_i16(self.data, start + 2)? as i32,
+            be_i16(self.data, start + 4)? as i32,
+            be_i16(self.data, start + 6)? as i32,
+            be_i16(self.data, start + 8)? as i32,
+        );
+        let mut at = start + 10;
+        let mut seen = 0usize;
+        loop {
+            if seen >= MAX_COMPONENTS {
+                return None;
+            }
+            let flags = be_u16(self.data, at)?;
+            let index = be_u16(self.data, at + 2)?;
+            at += 4;
+            // ARGS_ARE_XY_VALUES: bit 1. Clear means point matching.
+            if flags & 0x0002 == 0 {
+                return None;
+            }
+            let (dx, dy) = if flags & 0x0001 != 0 {
+                let pair = (
+                    be_i16(self.data, at)? as i32,
+                    be_i16(self.data, at + 2)? as i32,
+                );
+                at += 4;
+                pair
+            } else {
+                let pair = (
+                    *self.data.get(at)? as i8 as i32,
+                    *self.data.get(at + 1)? as i8 as i32,
+                );
+                at += 2;
+                pair
+            };
+            let mut matrix = (1.0f32, 0.0f32, 0.0f32, 1.0f32);
+            if flags & 0x0008 != 0 {
+                let scale = f2dot14(be_i16(self.data, at)?);
+                at += 2;
+                matrix = (scale, 0.0, 0.0, scale);
+            } else if flags & 0x0040 != 0 {
+                let x = f2dot14(be_i16(self.data, at)?);
+                let y = f2dot14(be_i16(self.data, at + 2)?);
+                at += 4;
+                matrix = (x, 0.0, 0.0, y);
+            } else if flags & 0x0080 != 0 {
+                let a = f2dot14(be_i16(self.data, at)?);
+                let b = f2dot14(be_i16(self.data, at + 2)?);
+                let c = f2dot14(be_i16(self.data, at + 4)?);
+                let d = f2dot14(be_i16(self.data, at + 6)?);
+                at += 8;
+                matrix = (a, b, c, d);
+            }
+            let mut component = Outline::empty();
+            self.outline_into(index, depth + 1, &mut component)?;
+            out.append(&component, matrix, dx, dy)?;
+            seen += 1;
+            if flags & 0x0020 == 0 {
+                break;
+            }
+        }
+        Some(bbox)
     }
 }
 

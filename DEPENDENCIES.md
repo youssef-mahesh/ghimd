@@ -65,6 +65,7 @@ whether or not the MIT branch is taken.
 | what | where | licence | obligation | state |
 | --- | --- | --- | --- | --- |
 | IBM Plex Sans / Mono, 5 `.ttf` | `assets/fonts/` | SIL OFL 1.1, "Copyright © 2017 IBM Corp. with Reserved Font Name Plex" | ship `OFL.txt` with the fonts; do not sell the fonts alone; a modified font may not use the reserved name | `OFL.txt` is present and ships with them |
+| IBM Plex Sans Arabic Regular 1.005, `.ttf` | `assets/fonts/` | SIL OFL 1.1, "Copyright © 2019 IBM Corp. with Reserved Font Name Plex" | the same `OFL.txt` covers it: one licence text, one reserved name, shipped with the fonts | `OFL.txt` is present and ships with them; source `https://github.com/IBM/plex` tag `v6.4.2`, path `packages/plex-sans-arabic/fonts/complete/ttf/IBMPlexSansArabic-Regular.ttf` |
 | design screenshots and the demo video | `docs/screenshots/`, `docs/video/` | this project's own | none | fine |
 
 ## 4. The compatibility verdict

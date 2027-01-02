@@ -312,6 +312,9 @@ static SPACE_WIDE: &[u8] = include_bytes!("../page/space-2400.webp");
 
 /// The typeface, in the image: IBM Plex Sans, the same face the desktop uses.
 const FONT: &[u8] = include_bytes!("../../../assets/fonts/IBMPlexSans-Regular.ttf");
+/// The Arabic face. Its glyph numbers were baked from these bytes; `install`
+/// checks the fingerprint, so a copy that drifted is refused rather than drawn.
+const ARABIC: &[u8] = include_bytes!("../../../assets/fonts/IBMPlexSansArabic-Regular.ttf");
 
 /// The surface the page is painted into, which is the screen itself.
 static mut TARGET: Option<Surface> = None;
@@ -1678,6 +1681,15 @@ pub extern "C" fn _start() -> ! {
         say("browser: the typeface is in the image\n");
     } else {
         say("browser: DEFECT, the typeface was refused\n");
+    }
+    if ty::text::install_arabic(ARABIC) {
+        say("browser: the Arabic face is in the image, ");
+        say_number(ARABIC.len());
+        say(" bytes, shaped into ");
+        say_number(ty::arabic::COUNT);
+        say(" code points\n");
+    } else {
+        say("browser: DEFECT, the Arabic face was refused: its bytes are not the ones the glyph table was baked from\n");
     }
     say("browser: arena used before the page: ");
     say_number(ghimd_used());

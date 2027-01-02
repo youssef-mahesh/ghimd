@@ -1,18 +1,29 @@
-//! Text: the pen, the atlas, and nothing else.
+//! Text: the pen, the atlas, and the Arabic face, and nothing else.
 //!
 //! A style is a size of a face, already rasterised and kerning-baked. Drawing
 //! a string walks the glyphs, adds the pair's kerning before each one, blits
 //! its coverage as alpha and moves the pen by its advance. Positions are whole
 //! pixels, so 1:1 text lands on the pixel grid and stays crisp.
 //!
-//! There is no shaping here on purpose: the atlas carries one glyph per
-//! character, and the build step has already folded in the kerning. That is
-//! the whole text stack a kernel with no allocator can afford.
+//! Latin has one glyph per character and the atlas carries it: the build step
+//! folded in the hinting and the kerning, which is what a kernel with no
+//! allocator can afford for text it draws all day at small sizes.
+//!
+//! Arabic cannot work that way. A letter's shape depends on its neighbours, so
+//! there is no "the glyph for this character" to bake - there are four, and
+//! which one is drawn is a decision taken over the word. That decision is
+//! `crate::arabic`: it walks the logical string, names a form for each letter,
+//! and hands back a glyph number. The glyph itself comes from the Arabic face
+//! as an outline, rasterised here at the size asked for, because the same
+//! outline answers every size while four baked forms at every size would cost
+//! megabytes. Above the file threshold the Latin does the same thing, for the
+//! same reason.
 
 use crate::atlas::{
     Face, MONO_11, MONO_13, SANS_12, SANS_13, SANS_14, SANS_15, SANS_16, SANS_17, SANS_18,
     SANS_20, SANS_22, SANS_24, SANS_28, SANS_32, SANS_36, SANS_48, SANS_64, WEIGHTED,
 };
+use crate::arabic;
 use gfx::Draw;
 use gfx::blend::Color;
 use gfx::surface::{Rect, Surface};
@@ -136,6 +147,58 @@ fn file_font() -> Option<&'static font::Font<'static>> {
     unsafe { (*::core::ptr::addr_of!(FILE_FONT)).as_ref() }
 }
 
+/// The Arabic face, installed once at startup, and the glyph numbers that go
+/// with it.
+///
+/// The numbers in `arabic::GLYPHS` were baked from one file: a copy that
+/// differed by a byte would draw different letters under the same numbers. So
+/// the bytes are fingerprinted before they are trusted, and a mismatch is
+/// refused loudly rather than drawn.
+static mut ARABIC_FONT: Option<font::Font<'static>> = None;
+
+pub fn install_arabic(bytes: &'static [u8]) -> bool {
+    if bytes.len() != arabic::FONT_BYTES || fnv(bytes) != arabic::FONT_FNV {
+        return false;
+    }
+    match font::Font::parse(bytes) {
+        Some(parsed) => {
+            // SAFETY: written once, before the first frame.
+            unsafe { ARABIC_FONT = Some(parsed) };
+            true
+        }
+        None => false,
+    }
+}
+
+pub fn arabic_installed() -> bool {
+    // SAFETY: written once at startup, read afterwards.
+    unsafe { (*::core::ptr::addr_of!(ARABIC_FONT)).is_some() }
+}
+
+fn arabic_font() -> Option<&'static font::Font<'static>> {
+    // SAFETY: as above.
+    unsafe { (*::core::ptr::addr_of!(ARABIC_FONT)).as_ref() }
+}
+
+/// FNV-1a 64, the hash the build prints, so two fingerprints can be compared by
+/// eye.
+fn fnv(bytes: &[u8]) -> u64 {
+    let mut hash = 0xcbf29ce484222325u64;
+    for byte in bytes {
+        hash = (hash ^ *byte as u64).wrapping_mul(0x100000001b3);
+    }
+    hash
+}
+
+/// The shaped run for a string, or `None` when there is nothing to shape: no
+/// Arabic in it, or no Arabic face installed.
+fn shaped_for(text: &str) -> Option<alloc::vec::Vec<arabic::Shaped>> {
+    if arabic_font().is_none() || !text.chars().any(arabic::is_arabic) {
+        return None;
+    }
+    Some(arabic::shape(text))
+}
+
 /// Draws `text` from the font file: the pen in 1/64 of a pixel so a line does
 /// not lose a pixel a glyph to rounding, each glyph's outline rasterised at this
 /// size and blended as coverage, and the font's own GPOS pair kerning applied
@@ -151,10 +214,8 @@ fn draw_file(
     clip: Rect,
     loaded: &font::Font<'static>,
 ) {
-    const BOX: usize = 96;
-    const BASELINE: i32 = 72;
     let mut pen = (x as i64) << 6;
-    let mut coverage = [0u8; BOX * BOX];
+    let mut coverage = [0u8; OUTLINE_BOX * OUTLINE_BOX];
     let mut previous: Option<u16> = None;
     for character in text.chars() {
         let glyph = match loaded.glyph(character) {
@@ -168,51 +229,102 @@ fn draw_file(
         previous = Some(glyph);
         let advance = loaded.advance(glyph).unwrap_or(0) as f32 * px / loaded.units_per_em as f32;
         if character != ' ' {
-            if let Some(outline) = loaded.outline(glyph) {
-                let scale = px / loaded.units_per_em as f32;
-                if let Some(ink) = font::rasterise(
-                    &outline,
-                    scale,
-                    0.0,
-                    BASELINE as f32,
-                    BOX,
-                    BOX,
-                    &mut coverage,
-                ) {
-                    let origin = (pen >> 6) as i32;
-                    let area = Rect::new(
-                        origin + ink.left,
-                        baseline - BASELINE + ink.top,
-                        ink.right - ink.left,
-                        ink.bottom - ink.top,
-                    )
-                    .intersect(clip)
-                    .intersect(target.bounds());
-                    if !area.is_empty() {
-                        for y in area.y..area.bottom() {
-                            let row = (y - (baseline - BASELINE)) as usize;
-                            for column_x in area.x..area.right() {
-                                let column = (column_x - origin) as usize;
-                                if column >= BOX || row >= BOX {
-                                    continue;
-                                }
-                                let value = coverage[row * BOX + column];
-                                if value == 0 {
-                                    continue;
-                                }
-                                target.blend(column_x, y, color.scaled_alpha(value as u32, 255));
-                            }
-                        }
-                    }
-                }
-            }
+            draw_outline(
+                target,
+                baseline,
+                (pen >> 6) as i32,
+                px,
+                glyph,
+                color,
+                clip,
+                loaded,
+                &mut coverage,
+            );
         }
         pen += (advance * 64.0) as i64;
     }
 }
 
+/// The box an outline is rasterised into: a whole pixel box wide enough for the
+/// largest size the atlas carries, with the baseline 72 px down so ascenders
+/// and descenders both land inside it.
+const OUTLINE_BOX: usize = 96;
+const OUTLINE_BASELINE: i32 = 72;
+
+/// Draws one glyph from the font file, its origin at `origin` and its baseline
+/// at `baseline`. Nothing is drawn for a glyph the font has no outline for, or
+/// one that does not fit the box.
+fn draw_outline(
+    target: &Surface,
+    baseline: i32,
+    origin: i32,
+    px: f32,
+    glyph: u16,
+    color: Color,
+    clip: Rect,
+    loaded: &font::Font<'static>,
+    coverage: &mut [u8],
+) {
+    let Some(outline) = loaded.outline(glyph) else {
+        return;
+    };
+    let scale = px / loaded.units_per_em as f32;
+    let Some(ink) = font::rasterise(
+        &outline,
+        scale,
+        0.0,
+        OUTLINE_BASELINE as f32,
+        OUTLINE_BOX,
+        OUTLINE_BOX,
+        coverage,
+    ) else {
+        return;
+    };
+    let top = baseline - OUTLINE_BASELINE;
+    let area = Rect::new(
+        origin + ink.left,
+        top + ink.top,
+        ink.right - ink.left,
+        ink.bottom - ink.top,
+    )
+    .intersect(clip)
+    .intersect(target.bounds());
+    if area.is_empty() {
+        return;
+    }
+    for y in area.y..area.bottom() {
+        let row = y - top;
+        if row < 0 || row as usize >= OUTLINE_BOX {
+            continue;
+        }
+        for column_x in area.x..area.right() {
+            let column = column_x - origin;
+            if column < 0 || column as usize >= OUTLINE_BOX {
+                continue;
+            }
+            let value = coverage[row as usize * OUTLINE_BOX + column as usize];
+            if value == 0 {
+                continue;
+            }
+            target.blend(column_x, y, color.scaled_alpha(value as u32, 255));
+        }
+    }
+}
+
+/// How far the pen moves after one glyph from the font file, in 26.6.
+fn outline_advance(loaded: &font::Font<'static>, glyph: u16, px: f32) -> i64 {
+    let units = loaded.advance(glyph).unwrap_or(0) as f32;
+    ((units * px / loaded.units_per_em as f32) * 64.0 + 0.5) as i64
+}
+
 /// How wide `text` is with this style, kerning included.
 pub fn width(text: &str, style: Style) -> i32 {
+    /* A string with Arabic in it is measured in one face, the way it is drawn:
+     * the outline at this face's size for the Arabic and the atlas for the
+     * rest. Measuring it any other way would break lines in the wrong place. */
+    if shaped_for(text).is_some() {
+        return width_face(text, style.face());
+    }
     // SAFETY: the threshold is written once at startup.
     let threshold = unsafe { FILE_THRESHOLD };
     if style.size_px() >= threshold {
@@ -235,9 +347,24 @@ pub fn width(text: &str, style: Style) -> i32 {
 
 /// How wide `text` is in one face, in pixels.
 pub fn width_face(text: &str, face: &'static Face) -> i32 {
+    let shaped = shaped_for(text);
+    let loaded = arabic_font();
+    let px = face.size_px as f32;
     let mut pen: i64 = 0;
     let mut previous: Option<char> = None;
-    for character in text.chars() {
+    for (index, character) in text.chars().enumerate() {
+        if let (Some(shaped), Some(loaded)) = (shaped.as_ref(), loaded) {
+            if let Some(step) = shaped.get(index) {
+                if step.absorbed {
+                    continue;
+                }
+                if step.glyph != u16::MAX {
+                    pen += outline_advance(loaded, step.glyph, px);
+                    previous = None;
+                    continue;
+                }
+            }
+        }
         if let Some(left) = previous {
             pen += face.kerning(left, character) as i64;
         }
@@ -257,14 +384,14 @@ pub fn width_face(text: &str, face: &'static Face) -> i32 {
 /// are reversed. What it does NOT do is shape - an Arabic letter still has one
 /// glyph per code point, joined forms come later with harfrust - so this moves
 /// the boxes to the right places and does not yet join them.
-pub fn visual_order(text: &str, base_ltr: bool) -> alloc::vec::Vec<(char, bool)> {
+pub fn visual_indices(text: &str, base_ltr: bool) -> alloc::vec::Vec<(usize, bool)> {
     use unicode_bidi::{BidiInfo, Level};
     let mut out = alloc::vec::Vec::with_capacity(text.len());
     let base = if base_ltr { Level::ltr() } else { Level::rtl() };
     let bidi = BidiInfo::new(text, Some(base));
     if bidi.paragraphs.is_empty() {
-        for character in text.chars() {
-            out.push((character, false));
+        for index in 0..text.chars().count() {
+            out.push((index, false));
         }
         return out;
     }
@@ -272,27 +399,42 @@ pub fn visual_order(text: &str, base_ltr: bool) -> alloc::vec::Vec<(char, bool)>
     let (_levels, runs) = bidi.visual_runs(para, para.range.clone());
     for run in runs {
         let rtl = bidi.levels[run.start].is_rtl();
+        /* Indices, not slices: the caller needs to look each character up in
+         * the shaped run, and a byte offset is not a character index. A run
+         * boundary is a character boundary, but every offset between them is
+         * not, and slicing at one panics - which is how the first version of
+         * this killed the render half way down the page. */
+        let mut indices: alloc::vec::Vec<usize> = alloc::vec::Vec::new();
+        let mut index = 0usize;
+        for (offset, _) in text.char_indices() {
+            if offset >= run.start && offset < run.end {
+                indices.push(index);
+            }
+            index += 1;
+        }
         if rtl {
-            /* Reversed by CHARACTER, not by byte: a run boundary is a character
-             * boundary, but every byte offset between them is not, and slicing
-             * at one panics - which is how the first version of this killed the
-             * render half way down the page. */
-            let mut starts: alloc::vec::Vec<usize> = alloc::vec::Vec::new();
-            for (offset, _) in text[run.clone()].char_indices() {
-                starts.push(run.start + offset);
-            }
-            for index in starts.into_iter().rev() {
-                if let Some(character) = text[index..].chars().next() {
-                    out.push((character, true));
-                }
-            }
-        } else {
-            for character in text[run.clone()].chars() {
-                out.push((character, false));
-            }
+            indices.reverse();
+        }
+        for index in indices {
+            out.push((index, rtl));
         }
     }
     out
+}
+
+/// The line in visual order: each character and whether it sits in a
+/// right-to-left run. Built on `visual_indices`, which is what the shaper
+/// needs.
+pub fn visual_order(text: &str, base_ltr: bool) -> alloc::vec::Vec<(char, bool)> {
+    let characters: alloc::vec::Vec<char> = text.chars().collect();
+    visual_indices(text, base_ltr)
+        .into_iter()
+        .filter_map(|(index, right_to_left)| {
+            characters
+                .get(index)
+                .map(|character| (*character, right_to_left))
+        })
+        .collect()
 }
 
 /// The order one line's items are placed in, left to right.
@@ -348,12 +490,48 @@ pub fn draw_face(
     if color.a == 0 || text.is_empty() {
         return;
     }
+    let characters: alloc::vec::Vec<char> = text.chars().collect();
+    let shaped = shaped_for(text);
+    let loaded = arabic_font();
+    let px = face.size_px as f32;
+    let mut coverage = [0u8; OUTLINE_BOX * OUTLINE_BOX];
     let mut pen = (x as i64) << 6;
     let mut previous: Option<char> = None;
-    for (character, right_to_left) in visual_order(text, base_ltr) {
+    for (index, right_to_left) in visual_indices(text, base_ltr) {
+        let character = match characters.get(index) {
+            Some(character) => *character,
+            None => continue,
+        };
+        /* Arabic comes from the font file, at this face's size: one glyph per
+         * shaped character, chosen by the joining analysis. The atlas carries
+         * no Arabic, so there is nothing to fall back to but a mark a code
+         * point wide, which is what this replaced. */
+        if let (Some(shaped), Some(loaded)) = (shaped.as_ref(), loaded) {
+            if let Some(step) = shaped.get(index) {
+                if step.absorbed {
+                    continue;
+                }
+                if step.glyph != u16::MAX {
+                    draw_outline(
+                        target,
+                        baseline,
+                        (pen >> 6) as i32,
+                        px,
+                        step.glyph,
+                        color,
+                        clip,
+                        loaded,
+                        &mut coverage,
+                    );
+                    pen += outline_advance(loaded, step.glyph, px);
+                    previous = None;
+                    continue;
+                }
+            }
+        }
         /* Kerning is a pair of neighbours in LOGICAL order; inside a reversed
          * run the neighbour relationship is different, so a right-to-left
-         * character takes its advance and no kern until shaping exists. */
+         * character takes its advance and no kern. */
         if let Some(left) = previous {
             if !right_to_left {
                 pen += face.kerning(left, character) as i64;

@@ -9,7 +9,9 @@
 
 extern crate alloc;
 
+pub mod arabic;
 pub mod atlas;
+pub mod joining_table;
 pub mod text;
 
 pub use text::{FaceOf, Style};

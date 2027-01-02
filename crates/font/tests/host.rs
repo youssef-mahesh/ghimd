@@ -115,3 +115,24 @@ fn kerning_matches_harfbuzz() {
     assert_eq!(font.kerning_px(left, right, 22.0), -1);
     assert_eq!(font.kerning_px(left, right, 28.0), -1);
 }
+
+/// A composite glyph, flattened, against fontTools flattening the same one.
+///
+/// IBM Plex Sans Arabic draws every hamza letter as a component, so this is the
+/// table that made composite support necessary rather than optional: U+0623 is
+/// alef plus a hamza above, and U+0629 is a letter built from four components.
+#[test]
+fn composite_outlines_match_fonttools() {
+    let data = std::fs::read("../../assets/fonts/IBMPlexSansArabic-Regular.ttf").expect("the font");
+    let font = Font::parse(&data).expect("a TrueType font");
+    for (character, contours, points, bbox) in [
+        ('\u{0623}', 2usize, 28usize, (10, 0, 215, 904)),
+        ('\u{0629}', 4, 65, (45, -9, 403, 629)),
+    ] {
+        let glyph = font.glyph(character).expect("a glyph");
+        let outline = font.outline(glyph).expect("an outline");
+        assert_eq!(outline.contours, contours, "contours of {:?}", character);
+        assert_eq!(outline.count, points, "points of {:?}", character);
+        assert_eq!(outline.bbox, bbox, "bbox of {:?}", character);
+    }
+}
