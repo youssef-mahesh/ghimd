@@ -1740,6 +1740,100 @@ ghimd_container_create(int width, int height)
 
 #include <litehtml.h>
 
+/* The document of the page that is on the screen. */
+static litehtml::document::ptr shown_document;
+
+/* What is at a point: the nearest element with an href, from litehtml's own
+ * box tree. Returns the href's length and copies it to `out`, or a negative
+ * number: -1 when there is no page, -2 when nothing is at the point, -3 when
+ * something is there but no link encloses it. */
+extern "C" int
+ghimd_hit_link(int x, int y, char *out, size_t size)
+{
+    if (!shown_document) return -1;
+    std::shared_ptr<litehtml::render_item> root = shown_document->root_render();
+    if (!root) return -1;
+    auto accept = [](const std::shared_ptr<litehtml::render_item> &) { return true; };
+    litehtml::element::ptr found = root->get_element_by_point(x, y, x, y, accept);
+    if (!found) return -2;
+    litehtml::element::ptr walk = found;
+    int depth = 0;
+    while (walk && depth < 64) {
+        const char *href = walk->get_attr("href");
+        if (href && href[0]) {
+            size_t length = strlen(href);
+            if (length + 1 > size) length = size - 1;
+            memcpy(out, href, length);
+            out[length] = 0;
+            return (int) length;
+        }
+        walk = walk->parent();
+        depth++;
+    }
+    return -3;
+}
+
+/* Where the nth link on the page is, and where it points. The box comes from
+ * the element's own render item - the same geometry the hit test walks - so a
+ * click at the centre of this box must resolve to this link, and if it does not
+ * the two paths have disagreed and the log says so. */
+static int
+link_walk(litehtml::element::ptr element, int want, int *seen, int *x, int *y,
+          char *out, size_t size)
+{
+    if (!element) return -1;
+    const char *href = element->get_attr("href");
+    if (href && href[0] && strcmp(element->get_tagName(), "a") == 0) {
+        if (*seen == want) {
+            std::shared_ptr<litehtml::render_item> item = element->get_render_item();
+            if (!item) return -1;
+            litehtml::position placement = item->get_placement();
+            *x = placement.x + placement.width / 2;
+            *y = placement.y + placement.height / 2;
+            size_t length = strlen(href);
+            if (length + 1 > size) length = size - 1;
+            memcpy(out, href, length);
+            out[length] = 0;
+            return (int) length;
+        }
+        (*seen)++;
+    }
+    for (const std::shared_ptr<litehtml::element> &child : element->children()) {
+        int length = link_walk(child, want, seen, x, y, out, size);
+        if (length >= 0) return length;
+    }
+    return -1;
+}
+
+extern "C" int
+ghimd_link_box(int index, int *x, int *y, char *out, size_t size)
+{
+    if (!shown_document) return -1;
+    litehtml::element::ptr root = shown_document->root();
+    if (!root) return -1;
+    int seen = 0;
+    return link_walk(root, index, &seen, x, y, out, size);
+}
+
+/* What tag is at a point, for the log line that turns "the click did nothing"
+ * into a name: the element's tag name, copied out the same way. */
+extern "C" int
+ghimd_hit_tag(int x, int y, char *out, size_t size)
+{
+    if (!shown_document) return -1;
+    std::shared_ptr<litehtml::render_item> root = shown_document->root_render();
+    if (!root) return -1;
+    auto accept = [](const std::shared_ptr<litehtml::render_item> &) { return true; };
+    litehtml::element::ptr found = root->get_element_by_point(x, y, x, y, accept);
+    if (!found) return -2;
+    litehtml::estring tag = found->get_tagName();
+    size_t length = tag.length();
+    if (length + 1 > size) length = size - 1;
+    memcpy(out, tag.c_str(), length);
+    out[length] = 0;
+    return (int) length;
+}
+
 extern "C" int
 ghimd_render_page(litehtml::document_container *container, const char *html, size_t length,
                   int width, int height)
@@ -1763,6 +1857,12 @@ ghimd_render_page(litehtml::document_container *container, const char *html, siz
         ghimd_say("\n", 1);
     }
     litehtml::estring coded(source);
+    /* The page on the screen outlives this call: a click is resolved against
+     * the boxes that were laid out, and those boxes belong to this document.
+     * A second geometry path derived from the paint calls would disagree with
+     * this one on the first page where a float or a wrapped inline moves a box,
+     * and the disagreement would look like a hit-testing bug. */
+    shown_document.reset();
     litehtml::document::ptr document = litehtml::document::createFromString(coded, container);
 
     if (!document) {
@@ -1959,6 +2059,7 @@ ghimd_render_page(litehtml::document_container *container, const char *html, siz
 
     document->draw((litehtml::uint_ptr) 0, 0, 0, 0);
     ghimd_say("page: it is painted\n", 21);
+    shown_document = document;
 
     return (int) document->height();
 }

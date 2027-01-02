@@ -296,7 +296,11 @@ extern "C" fn emit(text: *const u8, length: usize) {
 /// The page this program paints: his own site, with its stylesheet inside it,
 /// because there is no fetch here yet. It is embedded rather than served, and
 /// docs/browser-port.md says why and what that costs.
-const PAGE: &[u8] = include_bytes!("../page/index.html");
+/* The page the browser is pointed at. It is the links probe while input is
+ * being wired: his page draws itself in a canvas, so a click on it has no link
+ * to find and could not prove anything about hit-testing. */
+const PAGE: &[u8] = include_bytes!("../page/links-probe.html");
+const SECOND: &[u8] = include_bytes!("../page/second.html");
 /// His portrait, the same bytes the site serves at
 /// /assets/opt/portrait-560.webp. Bundled because this stack has no fetch: the
 /// asset travels with the page until a file system and a network are in place.
@@ -1774,6 +1778,109 @@ pub extern "C" fn _start() -> ! {
     // no sleep, and YIELD from ring 3 faults the kernel today (page fault at
     // 0xFFFFFFFF803003B8, RIP equal to the address, error 0x11), which is its
     // own bug and not something a page render should wait on.
+    /* A click, before there is a mouse to make one. The point is resolved
+     * against the boxes the layout produced - litehtml's own tree, the same one
+     * the paint walks - and the answer is printed before anything is navigated,
+     * so a click that does nothing is a name in the log rather than a silence.
+     * A grid rather than one guessed coordinate: the first link found is a
+     * measurement, and its position is in the line with it. */
+    {
+        extern "C" {
+            fn ghimd_hit_link(x: i32, y: i32, out: *mut u8, size: usize) -> i32;
+            fn ghimd_hit_tag(x: i32, y: i32, out: *mut u8, size: usize) -> i32;
+        }
+        let mut out = [0u8; 256];
+        let mut hits = 0usize;
+        let mut sampled = 0usize;
+        'grid: for y in (10..screen_height as i32).step_by(16) {
+            for x in (10..screen_width as i32).step_by(16) {
+                sampled += 1;
+                let length = unsafe { ghimd_hit_link(x, y, out.as_mut_ptr(), out.len()) };
+                if length > 0 {
+                    let href = core::str::from_utf8(&out[..length as usize]).unwrap_or("?");
+                    say("browser: a click at ");
+                    say_number(x as usize);
+                    say(",");
+                    say_number(y as usize);
+                    say(" resolves to <a href=");
+                    say(href);
+                    say(">\n");
+                    hits += 1;
+                    if hits >= 4 {
+                        break 'grid;
+                    }
+                }
+            }
+        }
+        say("browser: points sampled ");
+        say_number(sampled);
+        say(", links under them ");
+        say_number(hits);
+        say("\n");
+        // And what tag is at a fixed point, so the log names the element rather
+        // than only the link inside it.
+        let length = unsafe { ghimd_hit_tag(20, 20, out.as_mut_ptr(), out.len()) };
+        if length > 0 {
+            say("browser: the tag at 20,20 is <");
+            say(core::str::from_utf8(&out[..length as usize]).unwrap_or("?"));
+            say(">\n");
+        } else {
+            say("browser: nothing at 20,20, code ");
+            say_number((-length) as usize);
+            say("\n");
+        }
+    }
+    /* A click on a link: where the box tree says the link is, what a point
+     * inside it resolves to, and then the navigation. The href printed by the
+     * box walk and the href printed by the hit test have to be the same string;
+     * if they are not, the two geometry paths disagree and that is the bug. */
+    {
+        extern "C" {
+            fn ghimd_link_box(index: i32, x: *mut i32, y: *mut i32, out: *mut u8, size: usize) -> i32;
+            fn ghimd_hit_link(x: i32, y: i32, out: *mut u8, size: usize) -> i32;
+            fn ghimd_render_page(container: *mut core::ffi::c_void, html: *const u8, length: usize, width: i32, height: i32) -> i32;
+        }
+        let mut out = [0u8; 256];
+        let mut found = [0u8; 256];
+        let mut x = 0i32;
+        let mut y = 0i32;
+        let length = unsafe { ghimd_link_box(0, &mut x, &mut y, out.as_mut_ptr(), out.len()) };
+        if length > 0 {
+            let href = core::str::from_utf8(&out[..length as usize]).unwrap_or("?");
+            say("browser: link 0 is at ");
+            say_number(x as usize);
+            say(",");
+            say_number(y as usize);
+            say(", href ");
+            say(href);
+            say("\n");
+            let hit = unsafe { ghimd_hit_link(x, y, found.as_mut_ptr(), found.len()) };
+            if hit > 0 {
+                let target = core::str::from_utf8(&found[..hit as usize]).unwrap_or("?");
+                say("browser: a click there resolves to ");
+                say(target);
+                say(if target == href { ", the same link\n" } else { ", WHICH IS NOT THE SAME LINK\n" });
+                // Navigate: the page the link names, rendered in its place.
+                let next: &[u8] = if target.starts_with("second") { SECOND } else { PAGE };
+                let height = unsafe {
+                    ghimd_render_page(container, next.as_ptr(), next.len(), screen_width as i32, screen_height as i32)
+                };
+                say("browser: navigated to ");
+                say(target);
+                say(", the new page is ");
+                say_number(if height < 0 { 0 } else { height as usize });
+                say(" px tall\n");
+            } else {
+                say("browser: DEFECT, the centre of the link resolves to nothing, code ");
+                say_number((-hit) as usize);
+                say("\n");
+            }
+        } else {
+            say("browser: DEFECT, no link in the page, code ");
+            say_number((-length) as usize);
+            say("\n");
+        }
+    }
     say("browser: holding the page\n");
     for _ in 0..400000000u64 {
         unsafe {
