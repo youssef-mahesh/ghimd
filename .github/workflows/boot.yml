@@ -846,7 +846,13 @@ jobs:
           . "$HOME/.cargo/env"
           ./build.sh
           mkdir -p lubb/build
-          cp build/program.elf lubb/build/program.elf
+          # The browser, not the desktop. `./build.sh` writes the desktop to
+          # build/program.elf and the browser to build/browser.elf; copying
+          # program.elf put the desktop in the kernel, the boot ran it, and the
+          # serial shows "desktop: stage idle ..." and not one "browser:" line -
+          # so this job was still asserting network lines about a program that
+          # never opens a socket.
+          cp build/browser.elf lubb/build/program.elf
           cp assets/fonts/IBMPlexSans-Regular.ttf lubb/build/PLEX.TTF
 
       - name: build the kernel with the maintained stack in it
