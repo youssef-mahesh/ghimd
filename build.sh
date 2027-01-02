@@ -25,6 +25,25 @@ cargo_once() {
   fi
 }
 
+# A change to the vendored litehtml tree or to a patch is a change to every C++
+# object compiled from the copy in OUT_DIR, and the freshness rules there are
+# per file and per stamp. Three builds this week silently compiled yesterday's
+# source because the operator had to remember an rm -rf; a build whose
+# correctness depends on remembering is not a build. The caches are dropped here
+# whenever the newest thing under vendor/patches or vendor/litehtml is newer than
+# the marker this writes, and the build says so in one line.
+CACHE_MARKER=target/.vendor-stamp
+newest_vendor() {
+  find vendor/patches vendor/litehtml -type f -newer "$CACHE_MARKER" -print -quit 2>/dev/null || true
+}
+if [ ! -f "$CACHE_MARKER" ] || [ -n "$(newest_vendor)" ]; then
+  if [ -d target/cobj ] || [ -d target/x86_64-unknown-none/release/build/ghimd-prog-browser ]; then
+    echo "==> vendor changed since the last build: dropping target/cobj and the browser's copy"
+    rm -rf target/cobj target/x86_64-unknown-none/release/build/ghimd-prog-browser
+  fi
+  touch "$CACHE_MARKER"
+fi
+
 PROGRAM=target/x86_64-unknown-none/release/desktop-program
 
 echo "==> building the desktop program"
