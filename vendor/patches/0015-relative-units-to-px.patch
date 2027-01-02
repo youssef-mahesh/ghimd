@@ -1,0 +1,151 @@
+Applies to: litehtml v0.10, commit 9bc84b8b8d15a4e50f18b327aa30955048b441c2
+Files: src/css_length.cpp, include/litehtml/css_length.h
+
+His page asks for `font-size:clamp(2.9rem,11.6vw,3.8rem)` on the hero name and
+the engine gave it 16 px, the default: the declaration was refused and nothing
+said so. Two faults, and the second is the one that mattered.
+
+1. A css_length holds one number and one unit, and there was nothing to divide
+   for vw/vh/vmin/vmax and no root font size for rem, so those units were
+   unreadable in any property. They become px in css_length::from_token, at the
+   one place a token turns into a value. The viewport is handed in once per page
+   by the port through litehtml::set_unit_viewport, because a css_length has no
+   document to ask. Idea from CSS Values 4, relative lengths
+   (https://drafts.csswg.org/css-values-4/#relative-lengths): relative units are
+   resolved against the viewport and the root font size at computed-value time.
+   Blink resolves them in CSSPrimitiveValue and Servo in Length, both against a
+   viewport the style layer is given; litehtml has neither, so it is given one.
+
+2. from_token routed only the function named "calc". A bare `clamp(...)` - which
+   is what this page writes for font-size - is one CV_FUNCTION token that matched
+   nothing, so the whole declaration was dropped before a single operand was read.
+   min(), max() and clamp() now enter the same evaluator calc() already uses.
+
+Approximations, stated rather than silent:
+  - rem is 16 px. That is this engine's own default root font size; there is no
+    root element to ask for one.
+  - svh/dvh/lvh/svw/lvw/dvw are vh/vw, aliased in patch 0014: an engine with no
+    address bar has no small or large viewport to distinguish.
+  - em is deliberately not resolved here. It is a fraction of the element's own
+    font size, which is not known at the point a token becomes a value.
+
+Known limits, printed by the evaluator and left as limits rather than chased:
+`calc(2.5rem,env(safe-area-inset-bottom))` (a comma inside calc() is not
+something clamp() covers) and `calc(10*-1)` (a unitless result that is not zero)
+are still refused, and each prints the expression it refused.
+
+Measured afterwards, serial unit2.log, QEMU 1280x800: the hero name's font size
+went 16 -> 66, the hero stage stayed 800 px high, and the .wt-word spans went from
+0 wide to 225. The h1's own box is still 128x500 at font size 66, which is a
+separate fault - box and font disagree - and is not fixed here.
+
+--- src/css_length.cpp
++++ src/css_length.cpp
+@@ -279,23 +279,58 @@
+ 
+ }
+ 
++// https://drafts.csswg.org/css-values-4/#relative-lengths
++// A length here is one number and one unit, and this parser has no document to
++// ask, so the two things rem and the viewport units are fractions of are handed
++// in by the embedder once per page: litehtml::set_unit_viewport.
++static int unit_viewport_width = 0;
++static int unit_viewport_height = 0;
++
++void set_unit_viewport(int width, int height)
++{
++	unit_viewport_width = width;
++	unit_viewport_height = height;
++}
++
+ bool css_length::from_token(const css_token& token, int options, const string& keywords)
+ {
+-	if (token.type == CV_FUNCTION && lowcase(token.name) == "calc")
++	// min(), max() and clamp() are functions of their own, and the page writes
++	// font-size:clamp(2.9rem,11.6vw,3.8rem) with no calc() around it. Routing only
++	// "calc" here dropped that declaration before a single operand was read: the
++	// h1 sat at the default 16 px while the clamp asked for 46. They evaluate over
++	// the same operands calc() already handles, so one atom reads the whole call.
++	if (token.type == CV_FUNCTION && (lowcase(token.name) == "calc" ||
++	                                  lowcase(token.name) == "min" ||
++	                                  lowcase(token.name) == "max" ||
++	                                  lowcase(token.name) == "clamp"))
+ 	{
+ 		int index = 0;
+ 		calc_quantity result;
+ 		string why;
+-		if (!calc_sum(token.value, index, result, why))
++		if (lowcase(token.name) == "calc")
+ 		{
+-			calc_refused(token.value, why);
+-			return false;
+-		}
+-		skip_whitespace(token.value, index);
+-		if (index < (int) token.value.size())
+-		{
+-			calc_refused(token.value, "tokens left over");
+-			return false;
++			if (!calc_sum(token.value, index, result, why))
++			{
++				calc_refused(token.value, why);
++				return false;
++			}
++			skip_whitespace(token.value, index);
++			if (index < (int) token.value.size())
++			{
++				calc_refused(token.value, "tokens left over");
++				return false;
++			}
++		}
++		else
++		{
++			css_token_vector one;
++			one.push_back(token);
++			int at = 0;
++			if (!calc_atom(one, at, result, why))
++			{
++				calc_refused(token.value, why);
++				return false;
++			}
+ 		}
+ 		if (result.number)
+ 		{
+@@ -353,6 +388,26 @@
+ 		{
+ 			if (unit == alias.first) { unit = alias.second; break; }
+ 		}
++		// rem and the viewport units become px here, at the one place a token
++		// turns into a value and both numbers are known. em is left alone: it
++		// depends on the element's own font size, which is not known yet.
++		{
++			float factor = 0;
++			if (unit == "rem") factor = 16.0f;
++			else if (unit == "vw" && unit_viewport_width > 0) factor = (float) unit_viewport_width / 100.0f;
++			else if (unit == "vh" && unit_viewport_height > 0) factor = (float) unit_viewport_height / 100.0f;
++			else if (unit == "vmin" && unit_viewport_width > 0 && unit_viewport_height > 0)
++				factor = (float) (unit_viewport_width < unit_viewport_height ? unit_viewport_width : unit_viewport_height) / 100.0f;
++			else if (unit == "vmax" && unit_viewport_width > 0 && unit_viewport_height > 0)
++				factor = (float) (unit_viewport_width > unit_viewport_height ? unit_viewport_width : unit_viewport_height) / 100.0f;
++			if (factor > 0)
++			{
++				m_value = token.n.number * factor;
++				m_units = css_units_px;
++				m_is_predefined = false;
++				return true;
++			}
++		}
+ 		int idx = value_index(unit, css_units_strings);
+ 		// note: 1none and 1\% are invalid
+ 		if (idx == -1 || idx == css_units_none || idx == css_units_percentage)
+--- include/litehtml/css_length.h
++++ include/litehtml/css_length.h
+@@ -6,6 +6,9 @@
+ 
+ namespace litehtml
+ {
++
++// The viewport and the root font size, for rem and the vw/vh family.
++void set_unit_viewport(int width, int height);
+ 	// from_token options (flags)
+ 	enum {
+ 		f_length     = 1, // <length> (includes unitless zero)

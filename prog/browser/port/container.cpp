@@ -2049,6 +2049,11 @@ ghimd_render_page(litehtml::document_container *container, const char *html, siz
      * and the disagreement would look like a hit-testing bug. */
     shown_document.reset();
     scroll_offset = 0;
+    /* rem and the vw/vh family are fractions of something only this side knows:
+     * the root font size and the viewport. Handing them over before the document
+     * exists is what lets a font-size written as clamp(2.9rem, 11.6vw, 3.8rem)
+     * become a length instead of being dropped. */
+    litehtml::set_unit_viewport(width, height);
     litehtml::document::ptr document = litehtml::document::createFromString(coded, container);
 
     if (!document) {
