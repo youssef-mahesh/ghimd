@@ -30,9 +30,15 @@ fn main() {
     // are part of the key.
     let obj = root.join("../../target/cobj");
     std::fs::create_dir_all(&obj).unwrap();
+    // The vendored litehtml tree is an input in its own right, not only through
+    // the patches. Without it here, an edit to vendor/litehtml was invisible:
+    // this script did not re-run, so the copy in OUT_DIR kept yesterday's file
+    // and the build succeeded against source nobody had written. That cost two
+    // builds of a probe that never appeared in the binary.
     let stamp = format!(
-        "v1 patches={:?} mbedtls={:?}",
+        "v2 patches={:?} litehtml={:?} mbedtls={:?}",
         newest_in(&vendor.join("patches")),
+        newest_in(&vendor.join("litehtml")),
         newest_in(&root.join("mbedtls"))
     );
     let stamp_file = obj.join("stamp");
@@ -267,6 +273,9 @@ fn main() {
     // to re-run this script, or the object cache keeps units built from sources
     // that no longer exist. It is also what makes the cache stamp notice them.
     println!("cargo:rerun-if-changed={}", patches.display());
+    // Same reason as the stamp: a vendored source is an input to every object
+    // compiled from the copy, so touching one has to re-run this script.
+    println!("cargo:rerun-if-changed={}", vendor.join("litehtml").display());
     println!("cargo:rerun-if-changed={}", webp.join("src").display());
     println!("cargo:rerun-if-changed={}", vendor.join("lexbor/source").display());
 }

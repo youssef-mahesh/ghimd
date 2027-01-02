@@ -127,3 +127,28 @@ longhands - expanded to the physical ones at declaration time, with the
 horizontal-tb LTR mapping stated as the approximation and the RTL swap named as
 what it will get wrong until `direction` is consulted. `.end-0` also needs calc/var,
 so that path has to land too before the hero has its width.
+
+## The inset family, and the boxes it moved
+
+`vendor/patches/0013-logical-insets.patch` expands the logical insets to the
+physical offsets where a declaration is parsed. Same page, same boot recipe, the
+instrument from 0012 on both sides:
+
+| box | before | after |
+| --- | --- | --- |
+| `section.hero-min-h` | h 310 w 1264 | h 310 w 1264 |
+| `div.hero-dissolve` | h 0 w 1264 | h 310 w 1264 |
+| `div.absolute inset-0 hidden xl:block` | h 0 w 0 | h 310 w 1264 |
+| `div.hero-stage` | h 0 w 0 at y 0 | h 0 w 884 at y 310 |
+
+884 is 70% of 1264, so the hero's width arrives and the percentage resolves against
+the right box. It is 70% and not 62% because the viewport is 1280 px wide, which is
+`xl:` - the media query and the escaped class both work.
+
+The height is still zero and that is a different fault: `.hero-stage{height:calc(100vh
+* var(--stage-pct,.95))}`. Everything inside the hero now measures against 884x0.
+
+The mapping assumes horizontal-tb and left-to-right. It is wrong for right-to-left,
+where `inset-inline-start` is the right edge, and the page has an Arabic side. The
+patch header says so; fixing it means resolving per element, since a style block is
+parsed before any element exists.

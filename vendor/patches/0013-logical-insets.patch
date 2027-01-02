@@ -1,0 +1,161 @@
+Applies to: litehtml v0.10, commit 9bc84b8b8d15a4e50f18b327aa30955048b441c2
+Files: src/style.cpp, include/litehtml/style.h
+
+The page positions everything with the logical inset family and this engine has
+only the four physical offsets, so every `inset-0`, `inset-x-0`, `end-0` on it was
+dropped and every absolutely positioned box came out with four auto offsets and a
+content-sized, usually zero, box. Measured before the patch, with
+0012-abspos-probe: the hero's own `top` and `bottom` were still auto (`top_pre 1`),
+while `.bottom-0{bottom:0}` arrived - the physical longhand works, the logical
+shorthand does not exist.
+
+The properties come from CSS Logical Properties and Values Level 1,
+https://drafts.csswg.org/css-logical-1/#inset-properties. This patch expands them
+to the physical ones where a declaration is parsed:
+
+    inset: a b c d        -> top, right, bottom, left
+    inset-inline: a b     -> left, right
+    inset-block: a b      -> top, bottom
+    inset-inline-start/end, inset-block-start/end -> one physical offset each
+
+The approximation, stated plainly: the mapping assumes a horizontal-tb writing
+mode and a LEFT-TO-RIGHT direction. It is wrong for right-to-left.
+`inset-inline-start` is the right edge when direction is rtl and this expands it to
+the left edge unconditionally, so an RTL page will be mirrored wrongly: offsets
+that should hug the right edge will hug the left, and `inset-inline-end` the
+reverse. The page this was written for has an Arabic side, so this is not
+hypothetical. Doing it correctly means resolving the logical offsets per element,
+not per declaration, because a style block is parsed before any element exists.
+Patch 0009 already carries `direction` into the style, so the value is there when
+someone does that work; until then the mirror is wrong and this paragraph is where
+a reader finds that out.
+
+Measured after the patch, same page, same boot recipe:
+
+    hero-dissolve   h 0  w 1264  ->  h 310 w 1264      (containing block 1264x310)
+    div.absolute inset-0 hidden xl:block
+                    h 0  w 0     ->  h 310 w 1264
+    hero-stage      h 0  w 0     ->  h 0   w 884       (70% of 1264; y 310)
+
+The hero's height is still zero and this patch is not why: its height is
+`calc(100vh * var(--stage-pct,.95))`, which is the calc/var fault, and its width is
+70% rather than 62% because the 1280 px viewport makes `xl:w-[70%]` win - the
+media query and the escaped class both work.
+diff --git include/litehtml/style.h include/litehtml/style.h
+index e68a05b..17bcfda 100644
+--- include/litehtml/style.h
++++ include/litehtml/style.h
+@@ -68,6 +68,10 @@ namespace litehtml
+ 
+ 	private:
+ 		void inherit_property(string_id name, bool important);
++		// ghimd patch 0013: the logical inset family, expanded to the physical
++		// offsets at declaration time. Returns true when it consumed the name.
++		bool expand_inset(string_id name, const css_token_vector& value,
++						  const string& baseurl, bool important, document_container* container);
+ 
+ 		void parse_background(const css_token_vector& tokens, const string& baseurl, bool important, document_container* container);
+ 		bool parse_bg_layer(const css_token_vector& tokens, document_container* container, background& bg, bool final_layer);
+diff --git src/style.cpp src/style.cpp
+index f93745f..afb9422 100644
+--- src/style.cpp
++++ src/style.cpp
+@@ -172,8 +172,98 @@ void style::add_length_property(string_id name, css_token val, string keywords,
+ }
+ 
+ // `value` is a list of component values with all whitespace tokens removed, including those inside component values
++// https://drafts.csswg.org/css-logical-1/#inset-properties
++// The logical inset properties and their shorthands. This engine has the four
++// physical offsets and nothing else, and a Tailwind v4 build writes the logical
++// ones: `.inset-0{inset:0}`, `.inset-x-0{inset-inline:0}`,
++// `.end-0{inset-inline-end:calc(var(--spacing) * 0)}`. Every one of those was
++// dropped, which left every absolutely positioned box on such a page with four
++// auto offsets and so a content-sized, usually zero, box.
++//
++// The mapping below assumes a horizontal-tb writing mode and a left-to-right
++// direction, which is the mapping for this page's English side. It is WRONG for
++// right-to-left: `inset-inline-start` is the right edge when direction is rtl,
++// and this expands it to the left edge unconditionally. The page has an Arabic
++// side, so that is not hypothetical. Fixing it means consulting the element's
++// direction at resolution time rather than at parse time, because a style block
++// is parsed before any element exists; patch 0009 carries `direction` into the
++// style, so the value is there when someone does that work.
++bool style::expand_inset(string_id name, const css_token_vector& value, const string& baseurl, bool important, document_container* container)
++{
++	const string_id inset = _id("inset");
++	const string_id inset_inline = _id("inset-inline");
++	const string_id inset_block = _id("inset-block");
++	const string_id inset_inline_start = _id("inset-inline-start");
++	const string_id inset_inline_end = _id("inset-inline-end");
++	const string_id inset_block_start = _id("inset-block-start");
++	const string_id inset_block_end = _id("inset-block-end");
++	const string_id top = _id("top");
++	const string_id right = _id("right");
++	const string_id bottom = _id("bottom");
++	const string_id left = _id("left");
++
++	if (name != inset && name != inset_inline && name != inset_block &&
++		name != inset_inline_start && name != inset_inline_end &&
++		name != inset_block_start && name != inset_block_end)
++	{
++		return false;
++	}
++
++	// One component value per offset. calc() and var() are single tokens, so a
++	// whitespace split is a component split.
++	css_token_vector parts;
++	for (const auto& token : value)
++	{
++		if (token.type != WHITESPACE) parts.push_back(token);
++	}
++	if (parts.empty() || parts.size() > 4) return true;	// an invalid inset sets nothing
++
++	auto set = [&](string_id property, size_t index)
++	{
++		css_token_vector one { parts[index] };
++		add_property(property, one, baseurl, important, container);
++	};
++
++	if (name == inset_inline_start) { set(left, 0); return true; }
++	if (name == inset_inline_end)   { set(right, 0); return true; }
++	if (name == inset_block_start)  { set(top, 0); return true; }
++	if (name == inset_block_end)    { set(bottom, 0); return true; }
++
++	if (name == inset_inline)
++	{
++		set(left, 0);
++		set(right, parts.size() > 1 ? 1 : 0);
++		return true;
++	}
++	if (name == inset_block)
++	{
++		set(top, 0);
++		set(bottom, parts.size() > 1 ? 1 : 0);
++		return true;
++	}
++
++	switch (parts.size())
++	{
++	case 1:
++		set(top, 0); set(right, 0); set(bottom, 0); set(left, 0);
++		break;
++	case 2:
++		set(top, 0); set(right, 1); set(bottom, 0); set(left, 1);
++		break;
++	case 3:
++		set(top, 0); set(right, 1); set(bottom, 2); set(left, 1);
++		break;
++	default:
++		set(top, 0); set(right, 1); set(bottom, 2); set(left, 3);
++		break;
++	}
++	return true;
++}
++
+ void style::add_property(string_id name, const css_token_vector& value, const string& baseurl, bool important, document_container* container)
+ {
++	if (expand_inset(name, value, baseurl, important, container)) return;
++
+ 	// Note: empty value is a valid value for a custom property.
+ 	if (value.empty() && _s(name).substr(0, 2) != "--")
+ 		return;
