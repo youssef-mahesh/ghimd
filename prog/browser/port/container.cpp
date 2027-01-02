@@ -91,10 +91,21 @@ size_t text_length(const char *text)
  * thousand boxes does not fill the log with them. */
 static void report_layout(const std::shared_ptr<litehtml::render_item> &item, int depth, int *count)
 {
-    if (!item || *count >= 60) return;
+    if (!item || *count >= 120) return;
     const char *tag = item->src_el() ? item->src_el()->get_tagName() : nullptr;
     const char *klass = item->src_el() ? item->src_el()->get_attr("class") : nullptr;
     litehtml::position p = item->pos();
+    /* Anonymous line boxes have no box of their own until they are painted, and
+     * the first walk spent its whole budget inside them: sixty boxes reported,
+     * fifty-eight of them 0x0, and the hero never reached. A box with no area
+     * is walked through but not counted, so the budget goes to the boxes that
+     * decide the layout. */
+    if (p.width == 0 && p.height == 0) {
+        for (const auto &child : item->children()) {
+            report_layout(child, depth + 1, count);
+        }
+        return;
+    }
     ghimd_say("layout: ", 8);
     if (tag != nullptr) {
         size_t n = 0;
