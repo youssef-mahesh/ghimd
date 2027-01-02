@@ -32,6 +32,7 @@ extern void ghimd_say(const char *text, unsigned long length);
 extern long ghimd_net_connect(const unsigned char *name, unsigned long length, unsigned port);
 extern long ghimd_net_send(long handle, const unsigned char *bytes, unsigned long length);
 extern long ghimd_net_recv(long handle, unsigned char *out, unsigned long length);
+extern long ghimd_net_close(long handle);
 extern int snprintf(char *out, size_t size, const char *format, ...);
 
 static const char KNOWN[] =
@@ -366,6 +367,10 @@ static int handshake_over_socket(mbedtls_ssl_config *config, const char *name,
         say(line_text, (unsigned long) at);
     }
     say_verify(session);
+    /* The connection is given up as soon as the handshake is over: nothing here
+     * carries an application record, and a handle held for nothing is a handle
+     * the kernel cannot give to the page fetch that follows. */
+    ghimd_net_close(handle);
     return outcome;
 }
 

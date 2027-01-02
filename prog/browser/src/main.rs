@@ -90,6 +90,18 @@ fn net_recv(handle: i64, out: &mut [u8]) -> i64 {
     result
 }
 
+/// NET_CLOSE, number 53: handle in rdi.
+fn net_close(handle: i64) -> i64 {
+    let result: i64;
+    unsafe {
+        asm!("syscall",
+            inout("rax") 53u64 => result,
+            inout("rdi") handle as u64 => _,
+            out("rcx") _, out("r11") _, out("r8") _, out("r9") _, out("r10") _);
+    }
+    result
+}
+
 /// The socket, exported for the C side. The TLS client is C and the syscalls are
 /// here, so these three are the whole coupling between them: connect by name,
 /// send, receive - the same calls the Rust probe makes.
@@ -105,6 +117,11 @@ pub extern "C" fn ghimd_net_send(handle: i64, bytes: *const u8, length: usize) -
     // SAFETY: as above.
     let bytes = unsafe { core::slice::from_raw_parts(bytes, length) };
     net_send(handle, bytes)
+}
+
+#[no_mangle]
+pub extern "C" fn ghimd_net_close(handle: i64) -> i64 {
+    net_close(handle)
 }
 
 #[no_mangle]
@@ -155,6 +172,11 @@ fn net_probe() {
         say(line);
     }
     say("\n");
+    // The connection is given up here, not left to the next connect to
+    // overwrite: a handle the program keeps is a handle the kernel's table
+    // cannot give to anything else, and the third connection of a boot was
+    // refused because of exactly that.
+    net_close(handle);
 }
 
 /// The C and C++ side prints through this, so a line from the port and a line
