@@ -834,6 +834,20 @@ jobs:
       # at 294 seconds. The flag skips the file and disk proofs only - the card
       # comes up, the address is taken, the name resolves and the program
       # fetches - and every boot prints which kind it is.
+      # The program this job asserts about is the system's, not the kernel's. The
+      # kernel's image script embeds whatever program sits at lubb/build/program.elf
+      # and builds its own hello program when nothing is there, so without this
+      # step the boot ran a program that never opens a socket: the serial showed
+      # "hello: a program from its own image" and then 297 seconds of the kernel's
+      # own idle line, while every assertion below greps for lines that program
+      # cannot print. The job was red for that reason and not for a network fault.
+      - name: build the system, so the boot runs the program this job is about
+        run: |
+          ./build.sh
+          mkdir -p lubb/build
+          cp build/program.elf lubb/build/program.elf
+          cp assets/fonts/IBMPlexSans-Regular.ttf lubb/build/PLEX.TTF
+
       - name: build the kernel with the maintained stack in it
         run: |
           . "$HOME/.cargo/env"
@@ -999,7 +1013,10 @@ jobs:
 
       - name: boot it and let the self-tests run
         run: |
-          python3 tools/ci-boot.py \
+          # lubb/tools/, not tools/: this job checks out the kernel alone, and
+          # "python3 tools/ci-boot.py" here failed with "can't open file
+          # .../tools/ci-boot.py" - a red step that never booted anything.
+          python3 lubb/tools/ci-boot.py \
             --ready none \
             --image lubb/build/lubb-usb.img \
             --iso lubb/build/kernel.iso \
