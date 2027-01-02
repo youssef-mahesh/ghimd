@@ -1466,6 +1466,12 @@ pub extern "C" fn ghimd_image_bytes(
                     *bytes = asset.as_ptr();
                     *length = asset.len();
                 }
+                // Said out loud, because a stand-in that looks like a fetch is
+                // the kind of lie that is hard to see later: this image did not
+                // come from the server the page came from.
+                say("image: substituted from the bundle, ");
+                say(core::str::from_utf8(name).unwrap_or("a name that is not text"));
+                say("\n");
                 return 1;
             }
         }
