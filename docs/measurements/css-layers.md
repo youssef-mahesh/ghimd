@@ -152,3 +152,28 @@ The mapping assumes horizontal-tb and left-to-right. It is wrong for right-to-le
 where `inset-inline-start` is the right edge, and the page has an Arabic side. The
 patch header says so; fixing it means resolving per element, since a style block is
 parsed before any element exists.
+
+## calc(), and the hero's height
+
+`vendor/patches/0014-calc-min-max-viewport-units.patch` evaluates `calc()` with
+`+ - * /` and `min()`/`max()`/`clamp()` into one `css_length`, and aliases the
+small/large/dynamic viewport units to `vh`/`vw`/`vmin`/`vmax`. Same page, same
+boot recipe, 1280x800:
+
+| box | before | after |
+| --- | --- | --- |
+| `div.hero-stage` | h 0 w 884 at y 310 | **h 800 w 884 at y -489** |
+| `section.hero-min-h` | h 310 w 1264 | h 310 w 1264 |
+| `div.hero-dissolve` | h 310 w 1264 | h 310 w 1264 |
+| the hero's copy block | h 206 w 500 | h 206 w 500 |
+
+800 is `100svh` at that viewport times `--stage-pct`'s value of 1 on the element.
+The negative y is right: the box is anchored by `bottom-0` and is taller than the
+section it sits in. The height declaration was
+`calc(max(100svh, var(--vhpx,0px)) * var(--stage-pct,.95))`; var() substitution
+was never at fault, and `--vhpx` has no setter without JavaScript, so the `max()`
+resolves to the viewport unit every time.
+
+One unit is the limit: `calc(100% - 150px)` is refused and printed, because a
+percentage resolves against a box the parser has not seen and guessing zero is the
+fault this front started with.

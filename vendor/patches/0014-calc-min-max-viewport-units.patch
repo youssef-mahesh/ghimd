@@ -1,0 +1,401 @@
+Applies to: litehtml v0.10, commit 9bc84b8b8d15a4e50f18b327aa30955048b441c2
+Files: src/css_length.cpp
+
+The page's hero had no height and could not get one. Its height is
+`calc(max(100svh, var(--vhpx,0px)) * var(--stage-pct,.95))`, and this engine
+parsed a length from a single token: a calc() expression is one CV_FUNCTION, so
+it was not a length, the declaration was dropped, and the box came out zero. var()
+substitution itself was fine - it walked the element's own custom properties and
+the ancestors' - which was checked first and cleared before anything here was
+written.
+
+The notation is CSS Values 4, https://drafts.csswg.org/css-values-4/#calc-notation.
+The evaluator is recursive descent over the expression: numbers and lengths with
++ - * /, min(), max() and clamp() over its own operands, and a single css_length
+as the result.
+
+Two approximations, both stated because both will show:
+
+* ONE UNIT. A css_length holds one value and one unit, so a sum of two different
+  units is refused and printed. `calc(100% - 150px)` on this page is refused for
+  exactly that reason and stays unset, which is honest: a percentage resolves
+  against a box this parser has never seen, and guessing zero is the fault this
+  whole front started with. min()/max() of mixed units are refused too, with one
+  exception that is exact: a zero argument does not constrain a maximum and always
+  wins a minimum, so max(100svh, 0px) is 100svh and min(100svh, 0px) is 0.
+* VIEWPORT UNITS. svh/lvh/dvh are treated as vh, svw/lvw/dvw as vw, and the same
+  for vmin/vmax. An engine with no address bar to hide has no difference between
+  the small, large and dynamic viewport, so the alias is exact here and wrong on a
+  phone browser where the toolbar moves.
+
+One thing to know before reading the result: nothing sets --vhpx without
+JavaScript, so `max(100svh, var(--vhpx,0px))` resolves to the viewport unit every
+time on this page. That is correct behaviour for this engine and is not a bug to
+chase later.
+
+Measured on youssef-mahesh.pages.dev, 1280x800, one boot:
+
+    div.hero-stage   h 0 w 884 at y 310   ->   h 800 w 884 at y -489
+    section.hero-min-h   h 310 w 1264         unchanged
+    div.hero-dissolve    h 310 w 1264         unchanged
+
+800 is 100svh at that viewport, times --stage-pct's value of 1 on the element. The
+negative y is correct: the box is anchored by bottom-0 and is taller than the
+section it sits in.
+diff --git src/css_length.cpp src/css_length.cpp
+index 798eb0b..8b72326 100644
+--- src/css_length.cpp
++++ src/css_length.cpp
+@@ -1,11 +1,328 @@
+ #include "html.h"
+ #include "css_length.h"
++#include "css_parser.h"
+ 
+ namespace litehtml
+ {
+ 
++// https://drafts.csswg.org/css-values-4/#calc-notation
++// calc() over lengths. This engine parses a length from a single token, so a
++// calc() expression - which is one CV_FUNCTION token - was not a length at all
++// and every property written with one was dropped. That is what kept the hero's
++// stage at zero height: `.hero-stage{height:calc(100vh * var(--stage-pct,.95))}`
++// arrives here as calc(100vh * 0.95) once var() has been substituted.
++//
++// The evaluator collapses the expression to ONE css_length, which is all a
++// css_length can hold. That covers what a utility build writes - a length times
++// a number, or lengths of the same unit added - and it cannot represent
++// `calc(100% - 150px)`, where the percentage resolves against a box this parser
++// has never seen. Those are refused and printed, because a value silently
++// treated as zero is the fault this whole front started with.
++namespace
++{
++
++extern "C" void ghimd_say(const char* text, size_t length);
++
++struct calc_quantity
++{
++	float		value = 0;
++	css_units	units = css_units_none;
++	bool		number = true;	// no unit at all: a pure number
++};
++
++string calc_inner(const css_token_vector& tokens);
++
++string calc_text(const css_token_vector& tokens)
++{
++	return "calc(" + calc_inner(tokens) + ")";
++}
++
++string calc_inner(const css_token_vector& tokens)
++{
++	string text;
++	for (const auto& token : tokens)
++	{
++		switch (token.type)
++		{
++		case ROUND_BLOCK:  text += "(" + calc_inner(token.value) + ")"; break;
++		case SQUARE_BLOCK: text += "[" + calc_inner(token.value) + "]"; break;
++		case CV_FUNCTION:  text += token.name + "(" + calc_inner(token.value) + ")"; break;
++		default:
++			if (!token.repr.empty()) text += token.repr;
++			else if (token.type > 0 && token.type < 128) text += (char) token.type;
++			else text += token.str;
++		}
++	}
++	return text;
++}
++
++void calc_refused(const css_token_vector& tokens, const string& why)
++{
++	string line = "calc: cannot evaluate " + calc_text(tokens) + " - " + why + "\n";
++	ghimd_say(line.c_str(), line.size());
++}
++
++bool calc_atom(const css_token_vector& tokens, int& index, calc_quantity& out, string& why);
++
++bool calc_product(const css_token_vector& tokens, int& index, calc_quantity& out, string& why)
++{
++	if (!calc_atom(tokens, index, out, why)) return false;
++	for (;;)
++	{
++		skip_whitespace(tokens, index);
++		if (index >= (int) tokens.size()) return true;
++		const css_token& op = tokens[index];
++		if (op.type != '*' && op.type != '/') return true;
++		index++;
++		calc_quantity right;
++		if (!calc_atom(tokens, index, right, why)) return false;
++		if (op.type == '*')
++		{
++			if (out.number)
++			{
++				out.value *= right.value;
++				out.number = right.number;
++				out.units = right.units;
++			}
++			else if (right.number)
++			{
++				out.value *= right.value;
++			}
++			else
++			{
++				why = "two lengths multiplied";
++				return false;
++			}
++		}
++		else
++		{
++			if (!right.number)
++			{
++				why = "divided by a length";
++				return false;
++			}
++			if (right.value == 0)
++			{
++				why = "divided by zero";
++				return false;
++			}
++			out.value /= right.value;
++		}
++	}
++}
++
++bool calc_sum(const css_token_vector& tokens, int& index, calc_quantity& out, string& why)
++{
++	if (!calc_product(tokens, index, out, why)) return false;
++	for (;;)
++	{
++		skip_whitespace(tokens, index);
++		if (index >= (int) tokens.size()) return true;
++		const css_token& op = tokens[index];
++		if (op.type != '+' && op.type != '-') return true;
++		index++;
++		calc_quantity right;
++		if (!calc_product(tokens, index, right, why)) return false;
++		if (out.number != right.number || out.units != right.units)
++		{
++			why = "mixed units, and a css_length holds one unit";
++			return false;
++		}
++		out.value = op.type == '+' ? out.value + right.value : out.value - right.value;
++	}
++}
++
++bool calc_atom(const css_token_vector& tokens, int& index, calc_quantity& out, string& why)
++{
++	skip_whitespace(tokens, index);
++	if (index >= (int) tokens.size())
++	{
++		why = "nothing left to read";
++		return false;
++	}
++	const css_token& token = tokens[index];
++	if (token.type == ROUND_BLOCK)
++	{
++		index++;
++		int inner = 0;
++		return calc_sum(token.value, inner, out, why);
++	}
++	if (token.type == '-')
++	{
++		index++;
++		calc_quantity value;
++		if (!calc_atom(tokens, index, value, why)) return false;
++		value.value = -value.value;
++		out = value;
++		return true;
++	}
++	// https://drafts.csswg.org/css-values-4/#calc-notation
++	// min(), max() and clamp() over the same operands calc() already handles.
++	// The page's hero is `calc(max(100svh, var(--vhpx,0px)) * .95)`, so without
++	// these three the one declaration that gives the stage its height is
++	// refused. The operands are comma separated; clamp() is min(max(a,b),c).
++	if (token.type == CV_FUNCTION)
++	{
++		const string name = lowcase(token.name);
++		if (name == "min" || name == "max" || name == "clamp")
++		{
++			index++;
++			css_token_vector rest = token.value;
++			calc_quantity best;
++			bool have = false;
++			int count = 0;
++			int at = 0;
++			for (;;)
++			{
++				// one operand: everything up to the next top-level comma
++				css_token_vector operand;
++				int depth = 0;
++				while (at < (int) rest.size())
++				{
++					const css_token& piece = rest[at];
++					if (piece.type == ',' && depth == 0) break;
++					if (piece.type == ROUND_BLOCK) depth++;
++					operand.push_back(piece);
++					at++;
++				}
++				if (operand.empty())
++				{
++					why = "an empty argument";
++					return false;
++				}
++				calc_quantity value;
++				int inner = 0;
++				if (!calc_sum(operand, inner, value, why)) return false;
++				if (!have)
++				{
++					best = value;
++					have = true;
++				}
++				else if (best.number != value.number || best.units != value.units)
++				{
++					// Two units cannot be compared here, because a css_length
++					// holds one. A zero does not constrain a maximum and always
++					// wins a minimum, so the answer is still exact when every
++					// argument but one is zero - which is this page's case:
++					// max(100svh, var(--vhpx,0px)) with --vhpx at its fallback,
++					// because nothing sets it without JavaScript.
++					const bool best_zero = best.value == 0;
++					const bool value_zero = value.value == 0;
++					if (name == "max")
++					{
++						// A zero argument does not constrain a maximum: keep the
++						// one already held. Not `continue` - that would skip the
++						// separator advance below and read the comma as the next
++						// argument, which is how this cost a boot.
++						if (!value_zero)
++						{
++							if (best_zero) { best = value; }
++							else { why = "arguments with different units"; return false; }
++						}
++					}
++					else if (name == "min")
++					{
++						if (value_zero) { best = value; }
++						else if (!best_zero) { why = "arguments with different units"; return false; }
++					}
++					else
++					{
++						why = "arguments with different units";
++						return false;
++					}
++				}
++				else if (name == "min" && value.value < best.value) best.value = value.value;
++				else if (name == "max" && value.value > best.value) best.value = value.value;
++				else if (name == "clamp")
++				{
++					// clamp(lo, val, hi): the second argument is the value.
++					if (count == 1) best.value = value.value;
++					else if (count == 2)
++					{
++						if (best.value > value.value) best.value = value.value;
++					}
++				}
++				count++;
++				if (at >= (int) rest.size()) break;
++				at++;	// the comma
++				if (at >= (int) rest.size()) break;	// a trailing comma is not an operand
++			}
++			if (name == "clamp" && count != 3)
++			{
++				why = "clamp needs three arguments";
++				return false;
++			}
++			out = best;
++			return true;
++		}
++	}
++	if (token.type == NUMBER)
++	{
++		out.value = token.n.number;
++		out.units = css_units_none;
++		out.number = true;
++		index++;
++		return true;
++	}
++	css_length length;
++	if (length.from_token(token, f_length | f_percentage))
++	{
++		out.value = length.val();
++		out.units = length.units();
++		out.number = false;
++		index++;
++		return true;
++	}
++	why = "not a number or a length";
++	return false;
++}
++
++}
++
+ bool css_length::from_token(const css_token& token, int options, const string& keywords)
+ {
++	if (token.type == CV_FUNCTION && lowcase(token.name) == "calc")
++	{
++		int index = 0;
++		calc_quantity result;
++		string why;
++		if (!calc_sum(token.value, index, result, why))
++		{
++			calc_refused(token.value, why);
++			return false;
++		}
++		skip_whitespace(token.value, index);
++		if (index < (int) token.value.size())
++		{
++			calc_refused(token.value, "tokens left over");
++			return false;
++		}
++		if (result.number)
++		{
++			// A unitless result is a length only when it is zero.
++			if (result.value != 0) { calc_refused(token.value, "a number, not a length"); return false; }
++			if (!(options & (f_number | f_integer | f_length))) { calc_refused(token.value, "a number where a length is required"); return false; }
++			m_value = result.value;
++			m_units = css_units_none;
++			m_is_predefined = false;
++			return true;
++		}
++		if (result.units == css_units_percentage && !(options & f_percentage))
++		{
++			calc_refused(token.value, "a percentage where one is not allowed");
++			return false;
++		}
++		if ((options & f_positive) && result.value < 0)
++		{
++			calc_refused(token.value, "negative where a positive length is required");
++			return false;
++		}
++		m_value = result.value;
++		m_units = result.units;
++		m_is_predefined = false;
++		return true;
++	}
++
+ 	if ((options & f_positive) && is_one_of(token.type, NUMBER, DIMENSION, PERCENTAGE) && token.n.number < 0)
+ 		return false;
+ 
+@@ -21,7 +338,22 @@ bool css_length::from_token(const css_token& token, int options, const string& k
+ 	{
+ 		if (!(options & f_length)) return false;
+ 
+-		int idx = value_index(lowcase(token.unit), css_units_strings);
++		// The dynamic/small/large viewport units are the same measurement as vh
++		// and vw in an engine that has no address bar to hide. Tailwind v4 writes
++		// 100svh; without this alias the unit is unknown and the declaration is
++		// dropped, which is exactly how the hero's stage lost its height.
++		static const std::pair<const char*, const char*> viewport_aliases[] = {
++			{"svh", "vh"}, {"lvh", "vh"}, {"dvh", "vh"},
++			{"svw", "vw"}, {"lvw", "vw"}, {"dvw", "vw"},
++			{"svmin", "vmin"}, {"lvmin", "vmin"}, {"dvmin", "vmin"},
++			{"svmax", "vmax"}, {"lvmax", "vmax"}, {"dvmax", "vmax"},
++		};
++		string unit = lowcase(token.unit);
++		for (const auto& alias : viewport_aliases)
++		{
++			if (unit == alias.first) { unit = alias.second; break; }
++		}
++		int idx = value_index(unit, css_units_strings);
+ 		// note: 1none and 1\% are invalid
+ 		if (idx == -1 || idx == css_units_none || idx == css_units_percentage)
+ 			return false;
