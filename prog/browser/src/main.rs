@@ -280,6 +280,17 @@ extern "C" {
     /// mbedTLS on this target: the version, and SHA-256 of "abc" checked against
     /// the published digest, so the link is proved rather than assumed.
     fn ghimd_tls_probe();
+    /// A page fetched over TLS with the same configuration the probe verified:
+    /// headers and body together, or a negative number with the reason already
+    /// in the log.
+    fn ghimd_https_get(
+        host: *const u8,
+        host_length: usize,
+        path: *const u8,
+        path_length: usize,
+        out: *mut u8,
+        capacity: usize,
+    ) -> i32;
 
 }
 
@@ -328,6 +339,26 @@ static mut FIELD: [u8; 64] = [0; 64];
 static mut FIELD_LEN: usize = 0;
 
 const PAGE: &[u8] = include_bytes!("../page/form-probe.html");
+
+/// The site this boot fetches over https. His own, not a fixture: the fixture
+/// above is the controlled case, and a page nobody chose proves the transport
+/// and nothing about the renderer.
+const SITE_HOST: &[u8] = b"youssef-mahesh.pages.dev";
+const SITE_PATH: &[u8] = b"/";
+
+/// Where the response's headers end and the page begins. The boundary is the
+/// protocol's: an empty line, first occurrence, and everything after it is what
+/// the renderer gets.
+fn body_of(response: &[u8]) -> Option<&[u8]> {
+    let mut at = 0usize;
+    while at + 3 < response.len() {
+        if &response[at..at + 4] == b"\r\n\r\n" {
+            return Some(&response[at + 4..]);
+        }
+        at += 1;
+    }
+    None
+}
 const LINKS: &[u8] = include_bytes!("../page/links-probe.html");
 const SECOND: &[u8] = include_bytes!("../page/second.html");
 /// His portrait, the same bytes the site serves at
@@ -1749,6 +1780,38 @@ pub extern "C" fn _start() -> ! {
         }
     }
     unsafe { ghimd_image_probe(PORTRAIT.as_ptr(), PORTRAIT.len()) };
+    /* The page over https, and then the page on the screen. The fixture stays
+     * the controlled case: if the fetch fails the boot still renders, and says
+     * which of the two it rendered. A boot that showed the fixture while
+     * claiming a fetched page would be the one thing this tree must not do. */
+    let mut fetched = [0u8; 96 * 1024];
+    let received = unsafe {
+        ghimd_https_get(
+            SITE_HOST.as_ptr(),
+            SITE_HOST.len(),
+            SITE_PATH.as_ptr(),
+            SITE_PATH.len(),
+            fetched.as_mut_ptr(),
+            fetched.len(),
+        )
+    };
+    let mut page_source: &[u8] = PAGE;
+    if received > 0 {
+        let bytes = &fetched[..received as usize];
+        match body_of(bytes) {
+            Some(body) if body.len() > 0 => {
+                say("browser: the page is the fetched one, ");
+                say_number(body.len());
+                say(" bytes of body\n");
+                page_source = body;
+            }
+            _ => say("browser: DEFECT, the fetched page had no body\n"),
+        }
+    } else {
+        say("browser: the page is the fixture, the fetch gave ");
+        say_number(if received < 0 { 0 } else { received as usize });
+        say("\n");
+    }
     /* The frame region is opened around the page render and closed after it:
      * everything a library allocates while drawing - a shaped run, a bidi level
      * vector - dies at the next frame rather than leaking. */
@@ -1757,8 +1820,8 @@ pub extern "C" fn _start() -> ! {
     let height = unsafe {
         ghimd_render_page(
             container,
-            PAGE.as_ptr(),
-            PAGE.len(),
+            page_source.as_ptr(),
+            page_source.len(),
             screen_width as i32,
             screen_height as i32,
         )

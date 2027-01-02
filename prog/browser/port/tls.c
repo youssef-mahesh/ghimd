@@ -321,6 +321,12 @@ static void say_verify(mbedtls_ssl_context *session)
  * certificate out of it after the handshake. One live connection at a time, so
  * one context. */
 static mbedtls_ssl_context live;
+/* The configuration the probe builds: file scope, because the page fetch opens
+ * a second session with the same anchors, the same auth mode and the same rng
+ * rather than a second, quietly different one. */
+static mbedtls_ssl_config page_config;
+static mbedtls_entropy_context page_entropy;
+static mbedtls_ctr_drbg_context page_drbg;
 
 static int handshake_over_socket(mbedtls_ssl_config *config, const char *name,
                                  unsigned long name_length, const char *hostname)
@@ -381,9 +387,9 @@ void ghimd_tls_probe(void)
     char sha[96];
     static struct sink sink;
     static mbedtls_ssl_context ssl;
-    static mbedtls_ssl_config conf;
-    static mbedtls_entropy_context entropy;
-    static mbedtls_ctr_drbg_context drbg;
+    mbedtls_ssl_config *conf = &page_config;
+    mbedtls_entropy_context *entropy = &page_entropy;
+    mbedtls_ctr_drbg_context *drbg = &page_drbg;
     const char *personal = "ghimd";
     int at;
     int result;
@@ -412,16 +418,16 @@ void ghimd_tls_probe(void)
     }
 
     mbedtls_ssl_init(&ssl);
-    mbedtls_ssl_config_init(&conf);
-    mbedtls_entropy_init(&entropy);
-    mbedtls_ctr_drbg_init(&drbg);
+    mbedtls_ssl_config_init(conf);
+    mbedtls_entropy_init(entropy);
+    mbedtls_ctr_drbg_init(drbg);
 
-    if (mbedtls_entropy_add_source(&entropy, entropy_poll, NULL, 32,
+    if (mbedtls_entropy_add_source(entropy, entropy_poll, NULL, 32,
                                    MBEDTLS_ENTROPY_SOURCE_STRONG) != 0) {
         say("tls: DEFECT, the entropy source was refused\n", 40);
         return;
     }
-    result = mbedtls_ctr_drbg_seed(&drbg, mbedtls_entropy_func, &entropy,
+    result = mbedtls_ctr_drbg_seed(drbg, mbedtls_entropy_func, entropy,
                                    (const unsigned char *) personal, 5);
     if (result != 0) {
         at = snprintf(line, sizeof line,
@@ -432,7 +438,7 @@ void ghimd_tls_probe(void)
         return;
     }
 
-    result = mbedtls_ssl_config_defaults(&conf, MBEDTLS_SSL_IS_CLIENT,
+    result = mbedtls_ssl_config_defaults(conf, MBEDTLS_SSL_IS_CLIENT,
                                          MBEDTLS_SSL_TRANSPORT_STREAM,
                                          MBEDTLS_SSL_PRESET_DEFAULT);
     if (result != 0) {
@@ -444,7 +450,7 @@ void ghimd_tls_probe(void)
         }
         return;
     }
-    mbedtls_ssl_conf_min_tls_version(&conf, MBEDTLS_SSL_VERSION_TLS1_3);
+    mbedtls_ssl_conf_min_tls_version(conf, MBEDTLS_SSL_VERSION_TLS1_3);
 
     /* The anchors, parsed once, and the auth mode that uses them. A handshake
      * that completes under VERIFY_REQUIRED has a chain that reaches a root this
@@ -467,13 +473,13 @@ void ghimd_tls_probe(void)
      * the chain it built. The count is printed rather than swallowed, and
      * verification then says whether the chain in front of us reaches one of
      * them - which is the only question that matters. */
-    mbedtls_ssl_conf_ca_chain(&conf, &anchors, NULL);
-    mbedtls_ssl_conf_authmode(&conf, MBEDTLS_SSL_VERIFY_REQUIRED);
-    mbedtls_ssl_conf_rng(&conf, mbedtls_ctr_drbg_random, &drbg);
-    mbedtls_ssl_conf_dbg(&conf, trace, NULL);
+    mbedtls_ssl_conf_ca_chain(conf, &anchors, NULL);
+    mbedtls_ssl_conf_authmode(conf, MBEDTLS_SSL_VERIFY_REQUIRED);
+    mbedtls_ssl_conf_rng(conf, mbedtls_ctr_drbg_random, drbg);
+    mbedtls_ssl_conf_dbg(conf, trace, NULL);
     mbedtls_debug_set_threshold(2);
 
-    result = mbedtls_ssl_setup(&ssl, &conf);
+    result = mbedtls_ssl_setup(&ssl, conf);
     if (result != 0) {
         at = snprintf(line, sizeof line,
                       "tls: DEFECT, the session would not set up (-0x%04x)\n", -result);
@@ -520,7 +526,7 @@ void ghimd_tls_probe(void)
      * alone cannot tell "verified" apart from "not verified", and a check that
      * never refuses is not a check. */
     {
-        int outcome = handshake_over_socket(&conf, "example.com", 11, "example.com");
+        int outcome = handshake_over_socket(conf, "example.com", 11, "example.com");
         if (outcome != 0) {
             say("tls: DEFECT, the verified handshake did not complete\n", 49);
             set_line("TLS not verified - the certificate did not check out");
@@ -573,7 +579,7 @@ void ghimd_tls_probe(void)
                     "does not carry\n", 69);
             }
         }
-        outcome = handshake_over_socket(&conf, "example.com", 11, "wrong.example");
+        outcome = handshake_over_socket(conf, "example.com", 11, "wrong.example");
         if (outcome == 0) {
             say("tls: DEFECT, a certificate for example.com was accepted for "
                 "wrong.example\n", 67);
@@ -607,4 +613,137 @@ void ghimd_tls_probe(void)
             }
         }
     }
+}
+
+/* A page fetched over TLS, for the renderer.
+ *
+ * The probe above proves the handshake, the chain and the name check and then
+ * closes the connection; this is the same handshake used for something. The
+ * session is a second context on the same configuration, so the anchors and the
+ * auth mode that verified example.com verify this page too - a page fetched
+ * under a different configuration would prove nothing about the one that was
+ * checked.
+ *
+ * Returns the bytes received, headers and body together, or a negative number
+ * with the reason already said. The caller splits them: the boundary is the
+ * protocol's, not this function's.
+ */
+int ghimd_https_get(const char *host, unsigned long host_length,
+                    const char *path, unsigned long path_length,
+                    unsigned char *out, unsigned long capacity)
+{
+    static mbedtls_ssl_context page_session;
+    char line[256];
+    char request[320];
+    /* The name and the path arrive as a pointer and a length, and mbedTLS wants
+     * a string: the first boot of this passed the slice straight to %s and to
+     * mbedtls_ssl_set_hostname, which read the next static in memory and sent
+     * "youssef-mahesh.pages.dev/" as the server name. The server answered with a
+     * fatal alert, which is the correct answer to a name nobody holds. */
+    char host_text[192];
+    char path_text[192];
+    int at;
+    long handle;
+    int outcome = MBEDTLS_ERR_SSL_WANT_READ;
+    unsigned long attempts = 0;
+    unsigned long total = 0;
+    unsigned long empty = 0;
+    int written;
+
+    if (host_length == 0 || host_length >= sizeof host_text ||
+        path_length >= sizeof path_text) {
+        say("page: DEFECT, the name or the path is not a string this can send\n", 62);
+        return -5;
+    }
+    memcpy(host_text, host, host_length);
+    host_text[host_length] = '\0';
+    memcpy(path_text, path, path_length);
+    path_text[path_length] = '\0';
+
+    handle = ghimd_net_connect((const unsigned char *) host_text, host_length, 443);
+    if (handle < 0) {
+        at = snprintf(line, sizeof line, "page: DEFECT, no connection to 443 for %s\n", host_text);
+        if (at > 0) say(line, (unsigned long) at);
+        return -1;
+    }
+    mbedtls_ssl_init(&page_session);
+    if (mbedtls_ssl_setup(&page_session, &page_config) != 0) {
+        at = snprintf(line, sizeof line, "page: DEFECT, the page session would not set up\n");
+        if (at > 0) say(line, (unsigned long) at);
+        ghimd_net_close(handle);
+        return -2;
+    }
+    mbedtls_ssl_set_hostname(&page_session, host_text);
+    mbedtls_ssl_set_bio(&page_session, (void *) (size_t) handle, bio_net_send, bio_net_recv, NULL);
+    while (attempts < 4000 && (outcome == MBEDTLS_ERR_SSL_WANT_READ ||
+                               outcome == MBEDTLS_ERR_SSL_WANT_WRITE)) {
+        outcome = mbedtls_ssl_handshake(&page_session);
+        attempts++;
+    }
+    if (outcome != 0) {
+        at = snprintf(line, sizeof line,
+                      "page: the handshake for %s stopped at -0x%04x after %lu attempts\n",
+                      host_text, -outcome, attempts);
+        if (at > 0) say(line, (unsigned long) at);
+        ghimd_net_close(handle);
+        return -3;
+    }
+    at = snprintf(line, sizeof line,
+                  "page: %s over %s, %s, verified against a bundled anchor\n",
+                  host_text, mbedtls_ssl_get_version(&page_session),
+                  mbedtls_ssl_get_ciphersuite(&page_session));
+    if (at > 0) say(line, (unsigned long) at);
+    say_verify(&page_session);
+
+    at = snprintf(request, sizeof request,
+                  "GET %s HTTP/1.1\r\nHost: %s\r\nConnection: close\r\n"
+                  "User-Agent: ghimd\r\nAccept: text/html\r\n\r\n", path_text, host_text);
+    if (at <= 0) {
+        ghimd_net_close(handle);
+        return -4;
+    }
+    written = 0;
+    attempts = 0;
+    while (written < at && attempts < 4000) {
+        int took = mbedtls_ssl_write(&page_session,
+                                     (const unsigned char *) request + written,
+                                     (size_t) (at - written));
+        if (took > 0) {
+            written += took;
+        }
+        attempts++;
+    }
+    at = snprintf(line, sizeof line, "page: the request is %d bytes out\n", written);
+    if (at > 0) say(line, (unsigned long) at);
+
+    /* Bounded, and bounded in a way the log can be read from: the socket says
+     * "nothing yet" rather than blocking, so the loop stops on a run of empty
+     * reads and says how many it had. A silent spin here would look like a
+     * hang, and a hang is not a measurement. */
+    while (total < capacity) {
+        int took = mbedtls_ssl_read(&page_session, out + total, (size_t) (capacity - total));
+        if (took > 0) {
+            total += (unsigned long) took;
+            empty = 0;
+            continue;
+        }
+        if (took == MBEDTLS_ERR_SSL_WANT_READ || took == MBEDTLS_ERR_SSL_WANT_WRITE) {
+            empty++;
+            if (empty > 2000) {
+                break;
+            }
+            continue;
+        }
+        at = snprintf(line, sizeof line, "page: the read stopped at -0x%04x after %lu bytes\n",
+                      -took, total);
+        if (at > 0) say(line, (unsigned long) at);
+        break;
+    }
+    at = snprintf(line, sizeof line, "page: %lu bytes read, %lu empty polls at the end\n",
+                  total, empty);
+    if (at > 0) say(line, (unsigned long) at);
+    mbedtls_ssl_close_notify(&page_session);
+    mbedtls_ssl_free(&page_session);
+    ghimd_net_close(handle);
+    return (int) total;
 }
