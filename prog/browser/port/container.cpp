@@ -89,6 +89,8 @@ size_t text_length(const char *text)
  * answer: which element is 810 wide and which rule made it so. Printed once per
  * render, tag and class and rect, depth first, and capped so a page with a
  * thousand boxes does not fill the log with them. */
+static int report_viewport_height;
+
 static void report_layout(const std::shared_ptr<litehtml::render_item> &item, int depth, int *count)
 {
     if (!item || *count >= 120) return;
@@ -118,10 +120,41 @@ static void report_layout(const std::shared_ptr<litehtml::render_item> &item, in
         ghimd_say(".", 1);
         ghimd_say(klass, k);
     }
+    /* The element's own name and its inline style, because a box that is not
+     * the element's own reports no class, and the hero's stage carries its
+     * height in a custom property on the element rather than in the sheet. */
+    {
+        const char *id = item->src_el() ? item->src_el()->get_attr("id") : nullptr;
+        const char *style = item->src_el() ? item->src_el()->get_attr("style") : nullptr;
+        if (id != nullptr && id[0] != '\0') {
+            size_t n = 0;
+            while (id[n] != '\0' && n < 40) n++;
+            ghimd_say("#", 1);
+            ghimd_say(id, n);
+        }
+        if (style != nullptr && style[0] != '\0') {
+            size_t n = 0;
+            while (style[n] != '\0' && n < 60) n++;
+            ghimd_say(" [", 2);
+            ghimd_say(style, n);
+            ghimd_say("]", 1);
+        }
+    }
     say_number(" x ", (long long) p.x);
     say_number(" y ", (long long) p.y);
     say_number(" w ", (long long) p.width);
     say_number(" h ", (long long) p.height);
+    /* The hero's stage is 1900 px tall where `calc(100vh * var(--stage-pct))`
+     * on an 800 px viewport should be 800. Two numbers say which of the two
+     * possible faults it is: the height as the CSS engine parsed it (value and
+     * unit code), and the viewport height this container reports back. */
+    if (klass != nullptr && strstr(klass, "hero-stage") != nullptr) {
+        litehtml::css_length height = item->src_el()->css().get_height();
+        say_number("hero: css height value ", (long long) height.val());
+        say_number("hero: css height units ", (long long) height.units());
+        say_number("hero: viewport height ", (long long) report_viewport_height);
+        say_number("hero: box height ", (long long) p.height);
+    }
     (*count)++;
     for (const auto &child : item->children()) {
         report_layout(child, depth + 1, count);
@@ -2167,6 +2200,7 @@ ghimd_render_page(litehtml::document_container *container, const char *html, siz
     ghimd_say("page: it is laid out\n", 22);
     {
         int boxes = 0;
+        report_viewport_height = height;
         report_layout(document->root_render(), 0, &boxes);
         say_number("layout: boxes reported ", (long long) boxes);
     }
