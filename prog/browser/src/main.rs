@@ -299,7 +299,14 @@ extern "C" fn emit(text: *const u8, length: usize) {
 /* The page the browser is pointed at. It is the links probe while input is
  * being wired: his page draws itself in a canvas, so a click on it has no link
  * to find and could not prove anything about hit-testing. */
-const PAGE: &[u8] = include_bytes!("../page/links-probe.html");
+/// What has been typed into the field: bytes, and how many. A page's field in a
+/// browser with no allocator is a fixed buffer, and a field longer than this is
+/// a field this program cannot hold.
+static mut FIELD: [u8; 64] = [0; 64];
+static mut FIELD_LEN: usize = 0;
+
+const PAGE: &[u8] = include_bytes!("../page/form-probe.html");
+const LINKS: &[u8] = include_bytes!("../page/links-probe.html");
 const SECOND: &[u8] = include_bytes!("../page/second.html");
 /// His portrait, the same bytes the site serves at
 /// /assets/opt/portrait-560.webp. Bundled because this stack has no fetch: the
@@ -1867,7 +1874,7 @@ pub extern "C" fn _start() -> ! {
                 say(target);
                 say(if target == href { ", the same link\n" } else { ", WHICH IS NOT THE SAME LINK\n" });
                 // Navigate: the page the link names, rendered in its place.
-                let next: &[u8] = if target.starts_with("second") { SECOND } else { PAGE };
+                let next: &[u8] = if target.starts_with("second") { SECOND } else { LINKS };
                 let height = unsafe {
                     ghimd_render_page(container, next.as_ptr(), next.len(), screen_width as i32, screen_height as i32)
                 };
@@ -1925,6 +1932,25 @@ pub extern "C" fn _start() -> ! {
                             say(",");
                             say_number(button.y as usize);
                             say("\n");
+                            if button.pressed {
+                                extern "C" {
+                                    fn ghimd_focus(x: i32, y: i32, out: *mut u8, size: usize) -> i32;
+                                    fn ghimd_field_focused() -> i32;
+                                }
+                                let mut tag = [0u8; 64];
+                                let length = unsafe { ghimd_focus(button.x, button.y, tag.as_mut_ptr(), tag.len()) };
+                                if length > 0 {
+                                    say("browser: the click landed on <");
+                                    say(core::str::from_utf8(&tag[..length as usize]).unwrap_or("?"));
+                                    say(">, ");
+                                    let focused = unsafe { ghimd_field_focused() };
+                                    say(if focused == 1 { "the field has focus\n" } else { "not a field\n" });
+                                } else {
+                                    say("browser: the click landed on nothing, code ");
+                                    say_number((-length) as usize);
+                                    say("\n");
+                                }
+                            }
                             if button.pressed && !navigated {
                                 extern "C" {
                                     fn ghimd_hit_link(x: i32, y: i32, out: *mut u8, size: usize) -> i32;
@@ -1937,7 +1963,7 @@ pub extern "C" fn _start() -> ! {
                                     say("browser: the click resolved to ");
                                     say(target);
                                     say("\n");
-                                    let next: &[u8] = if target.starts_with("second") { SECOND } else { PAGE };
+                                    let next: &[u8] = if target.starts_with("second") { SECOND } else { LINKS };
                                     let height = unsafe { ghimd_render_page(container, next.as_ptr(), next.len(), screen_width as i32, screen_height as i32) };
                                     say("browser: navigated to ");
                                     say(target);
@@ -1953,6 +1979,33 @@ pub extern "C" fn _start() -> ! {
                             }
                         }
                         abi::service::Event::Key(key) => {
+                            if key.pressed {
+                                if let abi::service::Key::Character(character) = key.key {
+                                    unsafe {
+                                        if FIELD_LEN < FIELD.len() && character != '\0' {
+                                            FIELD[FIELD_LEN] = character as u8;
+                                            FIELD_LEN += 1;
+                                        }
+                                        let text = core::str::from_utf8(&FIELD[..FIELD_LEN]).unwrap_or("?");
+                                        say("browser: the field holds ");
+                                        say_number(FIELD_LEN);
+                                        say(" characters: ");
+                                        say(text);
+                                        say("\n");
+                                    }
+                                }
+                                if key.key == abi::service::Key::Backspace {
+                                    unsafe {
+                                        if FIELD_LEN > 0 {
+                                            FIELD_LEN -= 1;
+                                        }
+                                        let text = core::str::from_utf8(&FIELD[..FIELD_LEN]).unwrap_or("?");
+                                        say("browser: backspace, the field holds ");
+                                        say(text);
+                                        say("\n");
+                                    }
+                                }
+                            }
                             // The page scrolls on the arrow keys, which is the
                             // same offset a wheel would move: the Scroll event
                             // exists for a machine with a wheel, and this

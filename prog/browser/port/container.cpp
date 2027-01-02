@@ -1842,6 +1842,38 @@ ghimd_link_box(int index, int *x, int *y, char *out, size_t size)
     return link_walk(root, index, &seen, x, y, out, size);
 }
 
+/* What a click focused: the tag at the point, and whether it is a field that
+ * takes typing. The focused element is kept here so the program does not have
+ * to know how a page is built. */
+static bool field_focused = false;
+
+extern "C" int
+ghimd_focus(int x, int y, char *out, size_t size)
+{
+    field_focused = false;
+    if (!shown_document) return -1;
+    std::shared_ptr<litehtml::render_item> root = shown_document->root_render();
+    if (!root) return -1;
+    auto accept = [](const std::shared_ptr<litehtml::render_item> &) { return true; };
+    litehtml::element::ptr found = root->get_element_by_point(x, y + scroll_offset, x, y + scroll_offset, accept);
+    if (!found) return -2;
+    const char *tag = found->get_tagName();
+    if (tag && strcmp(tag, "input") == 0) {
+        field_focused = true;
+    }
+    size_t length = strlen(tag ? tag : "");
+    if (length + 1 > size) length = size - 1;
+    memcpy(out, tag, length);
+    out[length] = 0;
+    return (int) length;
+}
+
+extern "C" int
+ghimd_field_focused(void)
+{
+    return field_focused ? 1 : 0;
+}
+
 /* What tag is at a point, for the log line that turns "the click did nothing"
  * into a name: the element's tag name, copied out the same way. */
 extern "C" int
