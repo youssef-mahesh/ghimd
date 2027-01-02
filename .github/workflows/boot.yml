@@ -789,7 +789,7 @@ jobs:
           LUBB_FEATURES=smoltcp-net ./build.sh
 
   smoltcp-fit-check:
-    name: the maintained stack drives the card, from a program
+    name: the network path, from a program, with the disk proofs skipped
     runs-on: ubuntu-24.04
     container: ubuntu:25.10
     timeout-minutes: 30
@@ -828,11 +828,17 @@ jobs:
       # LUBB_FEATURES is what puts the maintained stack into the image; without
       # it a program has no network at all, and the boot below would prove
       # nothing about the stack it names.
+      # The disk proofs are skipped here and proved in their own job: on this
+      # runner the same kernel does about 6.5x the disk polling per command as
+      # on a developer host, and this boot was still inside the self-test suite
+      # at 294 seconds. The flag skips the file and disk proofs only - the card
+      # comes up, the address is taken, the name resolves and the program
+      # fetches - and every boot prints which kind it is.
       - name: build the kernel with the maintained stack in it
         run: |
           . "$HOME/.cargo/env"
           cd lubb
-          LUBB_FEATURES=smoltcp-net ./build.sh
+          LUBB_CMDLINE=no-selftests LUBB_FEATURES=smoltcp-net ./build.sh
           ./tools/make-usb-image.sh
 
       # A boot-time budget measured on a developer host does not transfer here.
@@ -955,6 +961,88 @@ jobs:
   # boot must fail, and it must fail with the fault a real machine reported: a
   # General Protection fault at 0xFFFFFFFF800215D1 with error 0x28. If this job
   # ever passes, the newer-QEMU job above is testing nothing.
+  disk-self-tests:
+    name: the disk self-tests still run, in their own boot
+    runs-on: ubuntu-24.04
+    container: ubuntu:25.10
+    timeout-minutes: 45
+    steps:
+      - name: the kernel
+        uses: actions/checkout@v4
+        with:
+          repository: youssef-mahesh/lubb
+          path: lubb
+
+      - name: the tools a build needs
+        run: |
+          apt-get update
+          apt-get install -y --no-install-recommends \
+            qemu-system-x86 ovmf python3 ca-certificates git curl \
+            xorriso mtools dosfstools fdisk build-essential
+
+      - name: rust
+        run: |
+          curl --proto '=https' --tlsv1.2 -sSf https://sh.rustup.rs -o /tmp/rustup.sh
+          sh /tmp/rustup.sh -y --no-modify-path --default-toolchain nightly --profile minimal
+          . "$HOME/.cargo/env"
+          rustup target add x86_64-unknown-none
+
+      # No command line flag: this boot runs the suite the network job skips,
+      # and the window is sized for the container's disk rather than for a
+      # developer host. Measured: 7240 ahci polls here against 1106 there.
+      - name: build the kernel, self-tests included
+        run: |
+          . "$HOME/.cargo/env"
+          cd lubb
+          LUBB_FEATURES=smoltcp-net ./build.sh
+          ./tools/make-usb-image.sh
+
+      - name: boot it and let the self-tests run
+        run: |
+          python3 tools/ci-boot.py \
+            --ready none \
+            --image lubb/build/lubb-usb.img \
+            --iso lubb/build/kernel.iso \
+            --serial build/disk-serial.log \
+            --log build/disk-serial.txt \
+            --dump build/disk-frame.ppm \
+            --timeout 900
+
+      - name: the boot says the self-tests ran
+        run: |
+          grep -a "boot: the self-tests run" build/disk-serial.txt \
+            || { echo "this boot did not run the self-tests, so it proves nothing about them"; exit 1; }
+
+      - name: the file program entered ring 3 twenty times
+        run: |
+          rounds=$(grep -a -c "file program: a program that is not the desktop enters ring 3" build/disk-serial.txt || true)
+          echo "rounds: $rounds"
+          test "$rounds" -ge 20 || { echo "fewer than twenty rounds of the file program"; exit 1; }
+
+      - name: the volume mounted and a name resolved on it
+        run: |
+          grep -a "file: mounted for programs" build/disk-serial.txt \
+            || { echo "the volume the programs get never mounted"; exit 1; }
+          grep -a "file: the name resolves to" build/disk-serial.txt \
+            || { echo "a name never resolved on that volume"; exit 1; }
+
+      - name: the file path reported no defect
+        run: |
+          if grep -a -q "file: DEFECT" build/disk-serial.txt; then
+            grep -a "file: DEFECT" build/disk-serial.txt
+            exit 1
+          fi
+
+      - name: keep the guest's serial
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: disk-serial
+          path: |
+            build/disk-serial.txt
+            build/disk-frame.ppm
+          if-no-files-found: warn
+
   reproduce-the-old-fault:
     name: the old kernel must still fail on a newer QEMU
     runs-on: ubuntu-24.04
