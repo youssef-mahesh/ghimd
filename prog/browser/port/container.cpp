@@ -85,6 +85,38 @@ size_t text_length(const char *text)
     return length;
 }
 
+/* The boxes the page actually got, for the questions a screenshot cannot
+ * answer: which element is 810 wide and which rule made it so. Printed once per
+ * render, tag and class and rect, depth first, and capped so a page with a
+ * thousand boxes does not fill the log with them. */
+static void report_layout(const std::shared_ptr<litehtml::render_item> &item, int depth, int *count)
+{
+    if (!item || *count >= 60) return;
+    const char *tag = item->src_el() ? item->src_el()->get_tagName() : nullptr;
+    const char *klass = item->src_el() ? item->src_el()->get_attr("class") : nullptr;
+    litehtml::position p = item->pos();
+    ghimd_say("layout: ", 8);
+    if (tag != nullptr) {
+        size_t n = 0;
+        while (tag[n] != '\0' && n < 40) n++;
+        ghimd_say(tag, n);
+    }
+    if (klass != nullptr) {
+        size_t k = 0;
+        while (klass[k] != '\0' && k < 70) k++;
+        ghimd_say(".", 1);
+        ghimd_say(klass, k);
+    }
+    say_number(" x ", (long long) p.x);
+    say_number(" y ", (long long) p.y);
+    say_number(" w ", (long long) p.width);
+    say_number(" h ", (long long) p.height);
+    (*count)++;
+    for (const auto &child : item->children()) {
+        report_layout(child, depth + 1, count);
+    }
+}
+
 void probe_walk(const std::shared_ptr<litehtml::render_item> &item, int depth)
 {
     if (!item) return;
@@ -2122,6 +2154,11 @@ ghimd_render_page(litehtml::document_container *container, const char *html, siz
         ghimd_say("\n", 1);
     }
     ghimd_say("page: it is laid out\n", 22);
+    {
+        int boxes = 0;
+        report_layout(document->root_render(), 0, &boxes);
+        say_number("layout: boxes reported ", (long long) boxes);
+    }
 
     /* Masks are read from the DOM after layout and before the paint: the boxes
      * only exist once the page is laid out, and the paint is what needs them. */
