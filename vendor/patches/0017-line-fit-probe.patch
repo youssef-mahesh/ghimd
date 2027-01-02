@@ -1,0 +1,64 @@
+Applies to: litehtml v0.10, commit 9bc84b8b8d15a4e50f18b327aa30955048b441c2
+Files: src/line_box.cpp
+
+An instrument, not a fix. His page breaks a line after every word - a plain
+inline paragraph of fourteen px text, no inline-block in it, laid out one word
+per line at the same left edge - so the line breaker is refusing the second word
+of every line and starting a new one.
+
+The decision is one comparison in litehtml's line_box::can_hold:
+
+    if (m_left + m_width + item->width() > m_right) return false;
+
+which is the right test. What is not yet known is which of the four numbers is
+wrong: m_right set to about one word's width, m_width never advancing past the
+first item, or the item width arriving far too large. The port's text_width is
+already measured and sane (a space at 16 px is 4, a four-character run 38), so
+the numbers printed here are the next thing to know rather than the next guess.
+
+Prints, for the first fourteen text decisions: m_left, m_width, the item's width,
+m_right, and whether the line already holds a text part. Read down it: the first
+item of a line has last = 0 and is always accepted, so the fault shows in the
+rows where last = 1.
+--- src/line_box.cpp
++++ src/line_box.cpp
+@@ -816,8 +816,39 @@
+ }
+ 
+ 
++extern "C" void ghimd_say(const char* text, size_t length);
++
++namespace
++{
++void lbox_number(const char* label, long long value)
++{
++	ghimd_say(label, strlen(label));
++	char digits[24];
++	size_t at = sizeof(digits);
++	bool negative = value < 0;
++	unsigned long long magnitude = negative ? (unsigned long long) (-value) : (unsigned long long) value;
++	if (magnitude == 0) digits[--at] = '0';
++	while (magnitude > 0) { digits[--at] = (char) ('0' + (magnitude % 10)); magnitude /= 10; }
++	if (negative) digits[--at] = '-';
++	ghimd_say(&digits[at], sizeof(digits) - at);
++	ghimd_say("\n", 1);
++}
++}
++
+ bool litehtml::line_box::can_hold(const std::unique_ptr<line_box_item>& item, white_space ws) const
+ {
++	{
++		static int seen = 0;
++		if (seen < 14 && item->get_type() == line_box_item::type_text_part)
++		{
++			seen++;
++			lbox_number("fit: left ", m_left);
++			lbox_number("fit: width ", m_width);
++			lbox_number("fit: item ", item->width());
++			lbox_number("fit: right ", m_right);
++			lbox_number("fit: last ", get_last_text_part() ? 1 : 0);
++		}
++	}
+     if(!item->get_el()->src_el()->is_inline()) return false;
+ 
+ 	if(item->get_type() == line_box_item::type_text_part)
