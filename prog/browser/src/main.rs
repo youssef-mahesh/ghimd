@@ -1830,6 +1830,12 @@ pub extern "C" fn _start() -> ! {
             say("\n");
         }
     }
+    /* The synthesised click, kept as a harness and switched off while the real
+     * pointer is being proved: a run that navigates twice proves the second
+     * click against a page it was not aimed at. Turn this on to test the hit
+     * test without a mouse. */
+    const SYNTHESISED_CLICK: bool = false;
+    if SYNTHESISED_CLICK {
     /* A click on a link: where the box tree says the link is, what a point
      * inside it resolves to, and then the navigation. The href printed by the
      * box walk and the href printed by the hit test have to be the same string;
@@ -1881,11 +1887,88 @@ pub extern "C" fn _start() -> ! {
             say("\n");
         }
     }
+    }
     say("browser: holding the page\n");
-    for _ in 0..400000000u64 {
-        unsafe {
-            asm!("pause");
+    /* The input ring the desktop reads, polled here: a button press arrives as
+     * an event carrying the place it happened at, and the click goes through the
+     * same hit test the synthesised one did. Nothing here knows how a mouse
+     * works - it knows what an event is. */
+    {
+        const PAGE_AT: usize = 0x0000_0000_7000_0000;
+        let page = PAGE_AT as *const u64;
+        let mut seen = unsafe { core::ptr::read_volatile(page.add(abi::machine::KEY_COUNT)) };
+        let start = seen;
+        say("browser: input ring at ");
+        say_number(seen as usize);
+        say(" events\n");
+        let mut printed = 0usize;
+        let mut navigated = false;
+        for _ in 0..400000000u64 {
+            unsafe { asm!("pause"); }
+            let head = unsafe { core::ptr::read_volatile(page.add(abi::machine::KEY_COUNT)) };
+            while seen < head {
+                let slot = abi::machine::KEY_RING + (seen as usize % abi::machine::KEY_RING_SLOTS);
+                let event = abi::machine::decode_event(unsafe { core::ptr::read_volatile(page.add(slot)) });
+                seen += 1;
+                if printed < 8 {
+                    printed += 1;
+                    match event {
+                        abi::service::Event::Button(button) => {
+                            say("browser: button ");
+                            say_number(match button.button {
+                                abi::service::Button::Left => 1,
+                                abi::service::Button::Right => 2,
+                                abi::service::Button::Middle => 3,
+                            } as usize);
+                            say(if button.pressed { " down at " } else { " up at " });
+                            say_number(button.x as usize);
+                            say(",");
+                            say_number(button.y as usize);
+                            say("\n");
+                            if button.pressed && !navigated {
+                                extern "C" {
+                                    fn ghimd_hit_link(x: i32, y: i32, out: *mut u8, size: usize) -> i32;
+                                    fn ghimd_render_page(container: *mut core::ffi::c_void, html: *const u8, length: usize, width: i32, height: i32) -> i32;
+                                }
+                                let mut found = [0u8; 256];
+                                let hit = unsafe { ghimd_hit_link(button.x, button.y, found.as_mut_ptr(), found.len()) };
+                                if hit > 0 {
+                                    let target = core::str::from_utf8(&found[..hit as usize]).unwrap_or("?");
+                                    say("browser: the click resolved to ");
+                                    say(target);
+                                    say("\n");
+                                    let next: &[u8] = if target.starts_with("second") { SECOND } else { PAGE };
+                                    let height = unsafe { ghimd_render_page(container, next.as_ptr(), next.len(), screen_width as i32, screen_height as i32) };
+                                    say("browser: navigated to ");
+                                    say(target);
+                                    say(", ");
+                                    say_number(if height < 0 { 0 } else { height as usize });
+                                    say(" px tall\n");
+                                    navigated = true;
+                                } else {
+                                    say("browser: the click resolved to nothing, code ");
+                                    say_number((-hit) as usize);
+                                    say("\n");
+                                }
+                            }
+                        }
+                        abi::service::Event::Key(key) => {
+                            say("browser: a key arrived, pressed ");
+                            say_number(key.pressed as usize);
+                            say("\n");
+                        }
+                        abi::service::Event::Scroll(scroll) => {
+                            say("browser: a scroll arrived, delta ");
+                            say_number(scroll.delta as usize);
+                            say("\n");
+                        }
+                    }
+                }
+            }
         }
+        say("browser: events since the ring was read ");
+        say_number((seen - start) as usize);
+        say("\n");
     }
     say("browser: the parse is up\n");
     exit()

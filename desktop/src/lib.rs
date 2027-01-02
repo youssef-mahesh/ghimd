@@ -1237,7 +1237,11 @@ impl Desktop {
         self.modifiers = input.modifiers();
 
         for event in events.iter() {
-            self.handle_key(*event, power, damage);
+            // A key is handled as a key; a button or a scroll is a different
+            // thing to do and is not this loop's yet.
+            if let Some(key) = event.as_key() {
+                self.handle_key(key, power, damage);
+            }
         }
 
         // The pointer: hover, press, release, drag.

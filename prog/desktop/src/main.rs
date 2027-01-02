@@ -645,7 +645,7 @@ impl abi::service::InputService for PageInput {
         while self.seen < head {
             let slot =
                 abi::machine::KEY_RING + (self.seen as usize % abi::machine::KEY_RING_SLOTS);
-            events.push(abi::machine::decode_key(self.page.read(slot)));
+            events.push(abi::machine::decode_event(self.page.read(slot)));
             self.seen += 1;
         }
     }
