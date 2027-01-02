@@ -747,7 +747,7 @@ jobs:
           if-no-files-found: warn
 
   smoltcp-fit-check:
-    name: a maintained stack drives the same card
+    name: the maintained stack drives the card, from a program
     runs-on: ubuntu-24.04
     container: ubuntu:25.10
     timeout-minutes: 30
@@ -783,16 +783,17 @@ jobs:
           . "$HOME/.cargo/env"
           rustup target add x86_64-unknown-none
 
-      # LUBB_FEATURES is what puts the fit check into the image; without it this
-      # builds the boot path and the boot below would prove the wrong stack.
-      - name: build the kernel with the fit check in it
+      # LUBB_FEATURES is what puts the maintained stack into the image; without
+      # it a program has no network at all, and the boot below would prove
+      # nothing about the stack it names.
+      - name: build the kernel with the maintained stack in it
         run: |
           . "$HOME/.cargo/env"
           cd lubb
           LUBB_FEATURES=smoltcp-net ./build.sh
           ./tools/make-usb-image.sh
 
-      - name: boot it with the card, and let both stacks run
+      - name: boot it with the card, and let a program drive it
         run: |
           python3 tools/ci-boot.py \
             --ready none \
@@ -804,35 +805,37 @@ jobs:
             --dump build/fit-frame.ppm \
             --timeout 300
 
-      - name: smoltcp took the same lease the hand-written stack takes
+      # The assertions are the program's own path now, not a comparison
+      # against a second stack. The fit check was how this job proved the
+      # maintained stack worked while the hand-written one still existed; both
+      # are gone, and what is left is the only path there is: a program asks
+      # the kernel for a connection, and the kernel asks smoltcp.
+      - name: a program took the lease
         run: |
-          grep -a "fit: smoltcp dhcp gave" build/fit-serial.txt
-          grep -a -q "fit: smoltcp dhcp gave 10.0.2.15" build/fit-serial.txt \
-            || { echo "smoltcp did not take the lease 10.0.2.15"; exit 1; }
+          grep -a "net: the address is" build/fit-serial.txt
+          grep -a -q "net: the address is 10.0.2.15" build/fit-serial.txt \
+            || { echo "no program was given the lease 10.0.2.15"; exit 1; }
 
-      - name: smoltcp found the same gateway
+      - name: a program's name resolved
         run: |
-          grep -a "fit: smoltcp dhcp gateway" build/fit-serial.txt
-          grep -a -q "fit: smoltcp dhcp gateway 10.0.2.2" build/fit-serial.txt \
-            || { echo "smoltcp did not take the gateway 10.0.2.2"; exit 1; }
+          grep -a "net: the name resolves to" build/fit-serial.txt \
+            || { echo "the dns query never answered"; exit 1; }
 
-      - name: smoltcp resolved the same name
+      - name: a program's connection was established, sent and received on
         run: |
-          grep -a "fit: smoltcp dns answered" build/fit-serial.txt \
-            || { echo "smoltcp never answered the dns query"; exit 1; }
-
-      - name: smoltcp fetched the same 512 bytes with a 200
-        run: |
-          grep -a "fit: smoltcp fetched" build/fit-serial.txt
-          grep -a -q "fit: smoltcp fetched 512 bytes" build/fit-serial.txt \
-            || { echo "smoltcp did not fetch the 512 bytes the other stack fetches"; exit 1; }
-          grep -a -q "first line: HTTP/1.1 200 OK" build/fit-serial.txt \
+          grep -a "net: connected to" build/fit-serial.txt \
+            || { echo "the connection was never established"; exit 1; }
+          grep -a -q "net: the program sent " build/fit-serial.txt \
+            || { echo "the program sent nothing"; exit 1; }
+          grep -a -q "net: the program received 512 bytes" build/fit-serial.txt \
+            || { echo "the program received no page"; exit 1; }
+          grep -a -q "HTTP/1.1 200 OK" build/fit-serial.txt \
             || { echo "the response did not start with a 200"; exit 1; }
 
-      - name: the fit check reported no defect
+      - name: the network path reported no defect
         run: |
-          if grep -a -q "fit: DEFECT" build/fit-serial.txt; then
-            grep -a "fit: DEFECT" build/fit-serial.txt
+          if grep -a -q "net: DEFECT" build/fit-serial.txt; then
+            grep -a "net: DEFECT" build/fit-serial.txt
             exit 1
           fi
 
@@ -847,7 +850,7 @@ jobs:
           ls -l ci-logs
           if [ -f ci-logs/smoltcp-fit.txt ]; then
             echo "== the fit check's own lines =="
-            grep -a -E "fit: |net: dhcp acknowledged|net: dns answered|net: http finished" ci-logs/smoltcp-fit.txt | head -40 || true
+            grep -a -E "net: the address is|net: the name resolves to|net: connected to|net: the program |net: DEFECT" ci-logs/smoltcp-fit.txt | head -40 || true
           fi
           if [ ! -d .git ]; then
             git clone --depth 1 \
