@@ -33,6 +33,17 @@ FNV_OFFSET = 0xCBF29CE484222325
 FNV_PRIME = 0x100000001B3
 
 
+# The programs a job can put in the image, and the first line each prints. The
+# kernel's own loader-proof program runs before either of them in every boot, so
+# it cannot tell them apart and is not in this table: "kernel" means neither of
+# these two ran.
+PROGRAMS = {
+    "browser": b"browser: ",
+    "desktop": b"program: the frame is up",
+}
+KERNEL_PROGRAM = b"hello: a program from its own image"
+
+
 def fnv1a(data: bytes) -> int:
     value = FNV_OFFSET
     for byte in data:
@@ -180,6 +191,17 @@ def boot(args) -> tuple:
             # readback, which the program prints on its next frame, and a job
             # that dumps a second after "the frame is up" quits before that line
             # exists - which is exactly what its first run did.
+            # Which program this boot is running, checked against the one the job
+            # says it booted. Three runs in a row failed here by booting the
+            # wrong program and reporting it 300 seconds later as a missing
+            # network line; this says it at the second it happens, by name.
+            if args.expect_program:
+                for name, marker in PROGRAMS.items():
+                    if name == args.expect_program or marker not in log:
+                        continue
+                    raise SystemExit(
+                        "this boot is running the %s, the job asked for the %s: "
+                        "the serial says %r" % (name, args.expect_program, marker.decode()))
             if args.ready != "none" and args.ready.encode() in log:
                 # The mouse, when the check asks for it: movement injected
                 # through the monitor, which is the same path a hand on a
@@ -240,6 +262,24 @@ def boot(args) -> tuple:
         f.write(text)
     if not dumped:
         print("the desktop never reported a frame inside %s seconds" % args.timeout)
+    if args.expect_program:
+        wanted = PROGRAMS.get(args.expect_program)
+        if wanted is None:
+            # "kernel": the boot must not have run a program of its own at all.
+            for name, marker in PROGRAMS.items():
+                if marker in log:
+                    raise SystemExit(
+                        "this boot ran the %s; the job asked for the kernel's own program"
+                        % name)
+            if KERNEL_PROGRAM not in log:
+                raise SystemExit(
+                    "the kernel's own program never ran: %r is not in the serial"
+                    % KERNEL_PROGRAM.decode())
+        elif wanted not in log:
+            raise SystemExit(
+                "the boot never ran the %s: %r is not in the serial"
+                % (args.expect_program, wanted.decode()))
+        print("the boot ran the %s, as the job said it would" % args.expect_program)
     return text, dumped
 
 
@@ -298,6 +338,10 @@ def main() -> int:
     parser.add_argument("--qemu-lib", default="")
     parser.add_argument("--accel", default="auto")
     parser.add_argument("--timeout", type=float, default=180.0)
+    parser.add_argument("--expect-program", default="", choices=["", "kernel", "browser", "desktop"],
+                        help="the program this job believes it booted: 'browser' or 'desktop' "
+                             "fail as soon as the other one's line appears, and 'kernel' means "
+                             "neither ran and the kernel's own program did")
     parser.add_argument("--check", default="")
     parser.add_argument("--write", default="")
     args = parser.parse_args()

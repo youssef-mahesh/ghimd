@@ -105,6 +105,7 @@ jobs:
             --iso lubb/build/kernel.iso \
             --dump build/ci-frame.ppm \
             --check expected/boot.txt
+            --expect-program desktop \
 
       - name: the composition fills the screen it was drawn for
         run: python3 tools/check-borders.py --ppm build/ci-frame.ppm
@@ -126,6 +127,7 @@ jobs:
         if: failure()
         run: |
           python3 tools/ci-boot.py \
+            --expect-program desktop \
             --image lubb/build/lubb-usb.img \
             --iso lubb/build/kernel.iso \
             --dump build/ci-frame.ppm \
@@ -154,6 +156,7 @@ jobs:
       - name: boot with the image as a stick, and read a file through it
         run: |
           python3 tools/ci-boot.py --usb \
+            --expect-program desktop \
             --image lubb/build/lubb-usb.img \
             --iso lubb/build/kernel.iso \
             --serial build/usb-serial.log \
@@ -292,6 +295,7 @@ jobs:
       - name: boot it and check the frame
         run: |
           python3 tools/ci-boot.py \
+            --expect-program desktop \
             --image boot-image/lubb-usb.img \
             --iso boot-image/kernel.iso \
             --check expected/boot.txt
@@ -354,6 +358,7 @@ jobs:
       - name: boot it with no PS/2 controller and a USB keyboard, and press keys
         run: |
           python3 tools/ci-boot.py \
+            --expect-program desktop \
             --usb \
             --usb-keyboard \
             --image boot-image/lubb-usb.img \
@@ -510,6 +515,7 @@ jobs:
       - name: boot it with a codec, recording what the codec is given
         run: |
           python3 tools/ci-boot.py \
+            --expect-program desktop \
             --image boot-image/lubb-usb.img \
             --iso boot-image/kernel.iso \
             --audio build/sound.wav \
@@ -618,6 +624,7 @@ jobs:
       - name: boot it on a 1024x768 screen
         run: |
           python3 tools/ci-boot.py \
+            --expect-program desktop \
             --ready "canvas and screen differ at " \
             --image lubb/build/lubb-usb.img \
             --iso lubb/build/kernel.iso \
@@ -712,6 +719,7 @@ jobs:
       - name: boot it on that screen
         run: |
           python3 tools/ci-boot.py \
+            --expect-program desktop \
             --ready "canvas and screen differ at " \
             --image lubb/build/lubb-usb.img \
             --iso lubb/build/kernel.iso \
@@ -874,6 +882,7 @@ jobs:
       - name: boot it with the card, and let a program drive it
         run: |
           python3 tools/ci-boot.py \
+            --expect-program browser \
             --ready none \
             --network \
             --image lubb/build/lubb-usb.img \
@@ -1030,6 +1039,7 @@ jobs:
       - name: boot it and let the self-tests run
         run: |
           python3 tools/ci-boot.py \
+            --expect-program kernel \
             --ready none \
             --image lubb/build/lubb-usb.img \
             --iso lubb/build/kernel.iso \
