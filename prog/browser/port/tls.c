@@ -24,6 +24,9 @@
 #include "mbedtls/x509_crt.h"
 #include "psa/crypto.h"
 #include "psa/crypto_platform.h"
+/* memcpy, for the two terminated copies in ghimd_https_get: the CI container's
+ * gcc refuses an implicit declaration where the local one only warns. */
+#include <string.h>
 
 /* The port's line out, implemented on the Rust side, and the port's formatter,
  * which is ours and has been compared against the host's. */

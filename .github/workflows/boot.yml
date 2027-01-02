@@ -881,6 +881,33 @@ jobs:
             exit 1
           fi
 
+      # The job's own log does not carry the guest's serial, which is why the
+      # first failure of this job was a red job nobody could explain. The log is
+      # kept as an artifact and its last lines are printed here, so a failure
+      # says which stage the boot reached instead of leaving it to a reader.
+      - name: keep the guest's log
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: fit-serial
+          path: |
+            build/fit-serial.txt
+            build/fit-serial.log
+            build/fit-frame.ppm
+          if-no-files-found: warn
+
+      - name: where the boot reached
+        if: always()
+        run: |
+          if [ -f build/fit-serial.txt ]; then
+            echo "== the last lines of the guest's serial =="
+            tail -60 build/fit-serial.txt
+            echo "== the network and the program, if any =="
+            grep -a -E "net: |browser: |page: |program: |fault|PANIC" build/fit-serial.txt | tail -30 || true
+          else
+            echo "no serial was written at all: the boot did not get that far"
+          fi
+
       - name: hand the guest's log back through the branch
         if: always()
         env:
