@@ -655,7 +655,7 @@ int ghimd_https_get(const char *host, unsigned long host_length,
 
     if (host_length == 0 || host_length >= sizeof host_text ||
         path_length >= sizeof path_text) {
-        say("page: DEFECT, the name or the path is not a string this can send\n", 62);
+        say("fetch: DEFECT, the name or the path is not a string this can send\n", 63);
         return -5;
     }
     memcpy(host_text, host, host_length);
@@ -665,13 +665,13 @@ int ghimd_https_get(const char *host, unsigned long host_length,
 
     handle = ghimd_net_connect((const unsigned char *) host_text, host_length, 443);
     if (handle < 0) {
-        at = snprintf(line, sizeof line, "page: DEFECT, no connection to 443 for %s\n", host_text);
+        at = snprintf(line, sizeof line, "fetch: DEFECT, no connection to 443 for %s\n", host_text);
         if (at > 0) say(line, (unsigned long) at);
         return -1;
     }
     mbedtls_ssl_init(&page_session);
     if (mbedtls_ssl_setup(&page_session, &page_config) != 0) {
-        at = snprintf(line, sizeof line, "page: DEFECT, the page session would not set up\n");
+        at = snprintf(line, sizeof line, "fetch: DEFECT, the session would not set up\n");
         if (at > 0) say(line, (unsigned long) at);
         ghimd_net_close(handle);
         return -2;
@@ -685,15 +685,15 @@ int ghimd_https_get(const char *host, unsigned long host_length,
     }
     if (outcome != 0) {
         at = snprintf(line, sizeof line,
-                      "page: the handshake for %s stopped at -0x%04x after %lu attempts\n",
+                      "fetch: the handshake for %s stopped at -0x%04x after %lu attempts\n",
                       host_text, -outcome, attempts);
         if (at > 0) say(line, (unsigned long) at);
         ghimd_net_close(handle);
         return -3;
     }
     at = snprintf(line, sizeof line,
-                  "page: %s over %s, %s, verified against a bundled anchor\n",
-                  host_text, mbedtls_ssl_get_version(&page_session),
+                  "fetch: %s%s over %s, %s, verified against a bundled anchor\n",
+                  host_text, path_text, mbedtls_ssl_get_version(&page_session),
                   mbedtls_ssl_get_ciphersuite(&page_session));
     if (at > 0) say(line, (unsigned long) at);
     say_verify(&page_session);
@@ -716,7 +716,7 @@ int ghimd_https_get(const char *host, unsigned long host_length,
         }
         attempts++;
     }
-    at = snprintf(line, sizeof line, "page: the request is %d bytes out\n", written);
+    at = snprintf(line, sizeof line, "fetch: the request is %d bytes out\n", written);
     if (at > 0) say(line, (unsigned long) at);
 
     /* Bounded, and bounded in a way the log can be read from: the socket says
@@ -732,21 +732,135 @@ int ghimd_https_get(const char *host, unsigned long host_length,
         }
         if (took == MBEDTLS_ERR_SSL_WANT_READ || took == MBEDTLS_ERR_SSL_WANT_WRITE) {
             empty++;
-            if (empty > 2000) {
+            // A server that keeps the connection open after the last byte is
+            // not an error, and waiting 2000 polls for a close it will not send
+            // cost this boot forty seconds on the fonts stylesheet. The bytes
+            // are already in hand by then; the limit only decides when to stop
+            // asking.
+            if (empty > 300) {
                 break;
             }
             continue;
         }
-        at = snprintf(line, sizeof line, "page: the read stopped at -0x%04x after %lu bytes\n",
+        at = snprintf(line, sizeof line, "fetch: the read stopped at -0x%04x after %lu bytes\n",
                       -took, total);
         if (at > 0) say(line, (unsigned long) at);
         break;
     }
-    at = snprintf(line, sizeof line, "page: %lu bytes read, %lu empty polls at the end\n",
+    at = snprintf(line, sizeof line, "fetch: %lu bytes read, %lu empty polls at the end\n",
                   total, empty);
     if (at > 0) say(line, (unsigned long) at);
     mbedtls_ssl_close_notify(&page_session);
     mbedtls_ssl_free(&page_session);
     ghimd_net_close(handle);
     return (int) total;
+}
+
+/* The subresource budget.
+ *
+ * A page may pull this many resources and this many bytes, and the count is
+ * printed after every fetch: a page with fifty images has to fail visibly at a
+ * limit, not look like a hang. The stylesheet is the first caller; fonts and
+ * images come through the same door when they land.
+ */
+#define RESOURCE_LIMIT 8
+#define RESOURCE_BUDGET (512u * 1024u)
+static unsigned long resources_fetched;
+static unsigned long resource_bytes;
+static unsigned char fetch_buffer[160 * 1024];
+
+/* A stylesheet, fetched over the stack that verified the page.
+ *
+ * The URL arrives the way the page wrote it: absolute, scheme-relative, or a
+ * path. The page came from one host, so a path is that host's, and an absolute
+ * URL is taken apart here rather than assumed to be the same origin.
+ */
+int ghimd_fetch_style(const char *url, unsigned long url_length,
+                      unsigned char *out, unsigned long capacity)
+{
+    char host_text[192];
+    char path_text[192];
+    unsigned long host_length = 0;
+    unsigned long path_length = 0;
+    unsigned long at = 0;
+    char line[256];
+    int say_at;
+    int received;
+    unsigned long body_start = 0;
+    unsigned long body_length;
+
+    if (resources_fetched >= RESOURCE_LIMIT || resource_bytes >= RESOURCE_BUDGET) {
+        say_at = snprintf(line, sizeof line,
+                          "resources: %lu of %d, %lu of %u bytes - this one is not fetched\n",
+                          resources_fetched, RESOURCE_LIMIT, resource_bytes,
+                          (unsigned) RESOURCE_BUDGET);
+        if (say_at > 0) say(line, (unsigned long) say_at);
+        return -1;
+    }
+
+    if (url_length > 8 && url[0] == 'h' && url[1] == 't' && url[2] == 't' && url[3] == 'p' &&
+        url[4] == 's' && url[5] == ':' && url[6] == '/' && url[7] == '/') {
+        at = 8;
+    } else if (url_length > 7 && url[0] == 'h' && url[1] == 't' && url[2] == 't' &&
+               url[3] == 'p' && url[4] == ':' && url[5] == '/' && url[6] == '/') {
+        at = 7;
+    } else if (url_length > 2 && url[0] == '/' && url[1] == '/') {
+        at = 2;
+    } else {
+        /* A path on the host the page came from. */
+        memcpy(host_text, "youssef-mahesh.pages.dev", 24);
+        host_length = 24;
+        path_length = url_length < sizeof path_text ? url_length : sizeof path_text - 1;
+        memcpy(path_text, url, path_length);
+        path_text[path_length] = '\0';
+    }
+    if (at > 0) {
+        while (at < url_length && url[at] != '/' && host_length < sizeof host_text - 1) {
+            host_text[host_length++] = url[at++];
+        }
+        host_text[host_length] = '\0';
+        if (at == url_length) {
+            path_text[0] = '/';
+            path_text[1] = '\0';
+            path_length = 1;
+        } else {
+            path_length = url_length - at < sizeof path_text ? url_length - at : sizeof path_text - 1;
+            memcpy(path_text, url + at, path_length);
+            path_text[path_length] = '\0';
+        }
+    }
+
+    received = ghimd_https_get(host_text, host_length, path_text, path_length,
+                               fetch_buffer, sizeof fetch_buffer);
+    if (received <= 0) {
+        say_at = snprintf(line, sizeof line, "style: not fetched, %s answered %d\n",
+                          path_text, received);
+        if (say_at > 0) say(line, (unsigned long) say_at);
+        return -2;
+    }
+    while (body_start + 3 < (unsigned long) received) {
+        if (fetch_buffer[body_start] == '\r' && fetch_buffer[body_start + 1] == '\n' &&
+            fetch_buffer[body_start + 2] == '\r' && fetch_buffer[body_start + 3] == '\n') {
+            body_start += 4;
+            break;
+        }
+        body_start++;
+    }
+    if (body_start + 4 > (unsigned long) received) {
+        say("style: DEFECT, no body in the response\n", 37);
+        return -3;
+    }
+    body_length = (unsigned long) received - body_start;
+    if (body_length > capacity) {
+        body_length = capacity;
+    }
+    memcpy(out, fetch_buffer + body_start, body_length);
+    resources_fetched++;
+    resource_bytes += body_length;
+    say_at = snprintf(line, sizeof line,
+                      "style: %s, %lu bytes of body; resources %lu of %d, %lu of %u bytes\n",
+                      path_text, body_length, resources_fetched, RESOURCE_LIMIT,
+                      resource_bytes, (unsigned) RESOURCE_BUDGET);
+    if (say_at > 0) say(line, (unsigned long) say_at);
+    return (int) body_length;
 }

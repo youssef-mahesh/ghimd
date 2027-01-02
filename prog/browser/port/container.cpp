@@ -26,6 +26,10 @@
 
 extern "C" {
 void ghimd_say(const char *text, size_t length);
+/* A stylesheet, fetched over the same TLS stack the page came from. Returns the
+ * bytes of the body, or a negative number with the reason already in the log. */
+int ghimd_fetch_style(const char *url, unsigned long url_length, unsigned char *out,
+                      unsigned long capacity);
 void ghimd_paint_rect(int x, int y, int width, int height, unsigned int rgba);
 void ghimd_paint_text(int x, int baseline, const char *text, size_t length, int px, int weight,
                       unsigned int rgba);
@@ -1645,11 +1649,19 @@ public:
     void import_css(litehtml::string &text, const litehtml::string &url,
                     litehtml::string &baseurl) override
     {
-        /* The page arrives as one file with its stylesheet inside it, because
-         * there is no fetch here yet. */
-        (void) url;
+        /* The stylesheet is a second request, and it is the one that decides
+         * the layout: without it every other decision on the page is made
+         * against the wrong boxes. litehtml asks for it here, so this is where
+         * it is fetched - over the same verified stack, one connection for this
+         * resource, with the budget counted and printed by the fetch itself. */
+        static unsigned char style[128 * 1024];
+        int took = ghimd_fetch_style(url.c_str(), (unsigned long) url.length(), style,
+                                     sizeof style);
         text.clear();
         baseurl.clear();
+        if (took > 0) {
+            text.assign((const char *) style, (size_t) took);
+        }
     }
 
     void set_clip(const litehtml::position &pos, const litehtml::border_radiuses &) override
